@@ -1,160 +1,140 @@
-# LarProg · 0.5.0
+# LarProg
 
-Нативный компилятор larc на C17 для x86-64. Входной файл и его модули → типизированное дерево → собственный MIR → LLVM IR → объектный код и линковка через Zig cc или Clang. Без VM и GC.
+**Статически типизированный язык для нативных программ на Windows и Linux x86‑64.** Компилятор `larc` проверяет типы и владение памятью, строит собственное промежуточное представление MIR и выпускает машинный код через LLVM. Готовым программам не нужны виртуальная машина и сборщик мусора.
+
+[Быстрый старт](#быстрый-старт) · [Примеры](#примеры) · [Спецификация](docs/specification/README.md) · [Библиотека](std/README.md) · [План разработки](ROADMAP.md) · [MIT](LICENSE)
 
 ```text
+use std.collections as seq;
+
 task main() -> i64 {
-    vary sum = 0;
-    vary n = read();
-    cycle n > 0 {
-        sum <- sum + n;
-        n <- n - 1;
-    }
-    show sum;
+    vary data = [12, 20, 10];
+    bind count = seq::reverse[i64](edit(data));
+    show "LarProg";
+    show seq::sum(data[:count]);
     give 0;
 }
 ```
 
-## Этот компьютер, PowerShell из корня
+[Эта программа](examples/freestanding.larp) печатает `LarProg` и `42`. Функция `reverse` получает исключительный доступ к массиву через `edit`. После вызова `sum` читает срез того же массива. Копировать элементы для передачи в функцию не нужно.
+
+> **Статус проекта** · Экспериментальная версия 0.5.0. Основной компилятор написан на C17. Отдельный [анализатор на LarProg](bootstrap/check.larp) уже проверяет собственные исходники. Генерация исполняемых файлов по-прежнему требует компилятора на C.
+
+## Быстрый старт
+
+Для сборки нужны CMake 3.20+, Ninja, Python 3.9+ для тестов и Zig с поддержкой LLVM IR. С Zig можно собирать программы для обеих целевых ОС. Для нативной сборки также подходит Clang 16+ с системным линкером и CRT.
+
+Все команды выполняются из корня репозитория.
+
+### Windows · PowerShell
 
 ```powershell
-$env:ZIG_GLOBAL_CACHE_DIR = "$PWD\build\zig-cache"
+.\scripts\build.ps1
 $larc = ".\build\local\compiler\larc.exe"
-& $larc run examples/main.larp -O2
-"12" | & $larc run examples/input.lar
-& $larc test
+& $larc --version
+& $larc run examples/freestanding.larp -O2
 ```
 
-Ожидается LarProg и 37, затем 144. Первая сборка Zig для нового режима может занять несколько минут. Для пересборки с локальным CMake используйте `./scripts/build.ps1`.
+Скрипт настраивает CMake, собирает компилятор и запускает CTest. При первой сборке Zig создаёт кеш в `build/zig-cache`.
 
-## Чистая сборка
+### Linux · Bash
 
-Нужны CMake ≥ 3.20, Python ≥ 3.9 для тестов, компилятор C17 и Zig с поддержкой LLVM IR или Clang ≥ 16 с системным линкером и CRT. Вариант для Ninja и Zig (проверен с 0.17.1 на Windows):
-
-```sh
+```bash
 cmake -S . -B build/native -G Ninja "-DCMAKE_C_COMPILER=zig;cc" -DCMAKE_BUILD_TYPE=Release
 cmake --build build/native
 ctest --test-dir build/native --output-on-failure
-build/native/compiler/larc run examples/main.larp
+larc=./build/native/compiler/larc
+"$larc" run examples/freestanding.larp -O2
 ```
 
-Linux с Clang и санитайзерами:
+<details>
+<summary>Linux с Clang, AddressSanitizer и UndefinedBehaviorSanitizer</summary>
 
-```sh
-cmake -S . -B build/check -DCMAKE_C_COMPILER=clang -DLP_CC="$(command -v clang)" -DSANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
+```bash
+cmake -S . -B build/check -DCMAKE_C_COMPILER=clang \
+  -DLP_CC="$(command -v clang)" -DSANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/check
 ctest --test-dir build/check --output-on-failure
 ```
 
-Пути к backend, исходникам runtime и CTest фиксируются при конфигурации. После переноса каталога пересоберите компилятор. Готовые программы от дерева проекта не зависят.
+Санитайзеры применяются к целям CMake. Отдельные программы, которые `larc` компилирует во время тестов, используют собственные параметры сборки.
 
-## Команды
+</details>
 
-```sh
-larc --help
-larc --version
-larc check examples/main.larp
-larc fmt examples/main.larp
-larc run examples/input.lar
-larc run examples/source.larp -- examples/main.larp
-larc build examples/main.larp -O3 --emit-ir --emit-asm
-larc build examples/main.larp --target x86_64-linux
-larc build examples/main.larp --target x86_64-windows
-larc test
+## Примеры
+
+Начните с [многомодульной программы](examples/modules/main.larp). Она читает число, вызывает функцию из соседнего файла и обрабатывает результат через `match`. Оператор `?` передаёт ошибку из вложенного вызова.
+
+```powershell
+"2" | & $larc run examples/modules/main.larp
+"0" | & $larc run examples/modules/main.larp
 ```
 
-build заменяет одноимённый исполняемый файл в текущей папке, дополнительные .ll и .s содержат LLVM IR до проходов LLVM и итоговый ассемблер. Используйте отдельную папку вывода, если имена совпадают с существующими файлами. run запускает временный бинарник для своей ОС. Кросс-сборка требует Zig. Уровни -O0 по умолчанию, -O1, -O2, -O3, -Os. fmt нормализует отступы и конечные пробелы, результат идёт в stdout. test запускает CTest этого проекта.
+В первом случае программа выводит `score` и `43`, во втором — `zero denominator`. В Linux замените `& $larc` на `"$larc"` и используйте `echo 2 |` или `echo 0 |` для подачи ввода.
 
-## Чтение исходного файла
+| Что попробовать | Исходники | На что обратить внимание |
+|---|---|---|
+| Значения и типы | [Константы](examples/constants.larp) · [Обобщения](examples/generics.larp) | Вычисление размеров массивов, параметрические записи и функции |
+| Варианты и ошибки | [choice](examples/choice.larp) · [match](examples/match.larp) · [Result](examples/result.larp) | Полезная нагрузка варианта, полнота разбора и ранний возврат |
+| Память | [Срезы](examples/edit.larp) · [Владение](examples/branches.larp) · [Арены и пулы](examples/typed_memory.larp) | Изменяемый доступ, перенос владельца между ветвями, время жизни блоков |
+| Текст и файлы | [UTF-8](examples/text.larp) · [Чтение файла](examples/source.larp) | Разница между `len` и `bytes`, передача пути после `--` |
+| Системное программирование | [C FFI](examples/ffi.larp) · [Код на C](examples/ffi.c) | Импорт, экспорт и вызовы внутри `unsafe` |
+| Параллельность и сеть | [Потоки](examples/threads.larp) · [Мьютекс](examples/sync.larp) · [TCP](examples/network.larp) | Результат потока, общий счётчик и обмен байтами через loopback |
 
-[source.larp](examples/source.larp) получает путь через `os::arg(0)`, читает файл с помощью `fs::read_text` и выводит содержимое. При запуске через `larc run` ставьте параметры компилятора до `--`, а аргументы программы после него. Готовому исполняемому файлу передавайте путь напрямую.
+### Как выглядит ошибка владения
 
-## Парсер и загрузчик на LarProg
+В [тесте E411](tests/memory/E411.larp) буфер освобождается только в одной ветви. После объединения ветвей компилятор не может гарантировать, что чтение безопасно.
+
+```text
+bind b = heap(1);
+when read() == 1 { free(b); }
+give b[0];
+```
+
+Чтобы исправить пример, завершите ветвь с `free(b)` через `give 0`. Тогда до чтения дойдёт только путь, на котором буфер жив. Сравните с [рабочим примером](examples/branches.larp).
+
+## Команды larc
+
+В таблице `larc` обозначает путь к собранному компилятору. Поддерживаются файлы `.larp` и `.lar`.
+
+| Команда | Результат |
+|---|---|
+| `larc check examples/main.larp` | Проверка программы без генерации кода |
+| `larc check examples/modules/ratio.larp --lib` | Проверка модуля без точки входа |
+| `larc run examples/source.larp -- examples/main.larp` | Запуск с аргументом программы |
+| `larc run examples/ffi.larp --link examples/ffi.c` | Компиляция и линковка с C |
+| `larc build examples/main.larp -O3 --emit-ir --emit-asm` | Исполняемый файл, LLVM IR и ассемблер |
+| `larc build examples/freestanding.larp --freestanding --target x86_64-linux` | Программа без CRT для Linux |
+| `larc fmt examples/main.larp` | Форматированный исходник в stdout |
+| `larc test` | Запуск тестов текущей сборки |
+
+Уровни оптимизации — `-O0` по умолчанию, `-O1`, `-O2`, `-O3` и `-Os`. Целевые платформы — `x86_64-windows` и `x86_64-linux`. Для экспорта функций C доступен `build --emit-obj`. Подробности в [спецификации](docs/specification/README.md).
+
+**Файлы сборки.** Команда `build` заменяет одноимённый исполняемый файл в текущем каталоге. Команда `run` использует временный файл. Пути к инструментам и исходникам стандартной библиотеки фиксируются при конфигурации CMake. После переноса каталога проекта пересоберите компилятор.
+
+## Компилятор на LarProg
+
+Код в [bootstrap/](bootstrap/README.md) реализует первые этапы компиляции на самом языке. Для проверки одного файла, графа зависимостей или всего анализатора выполните соответствующую команду.
 
 ```powershell
 & $larc run bootstrap/parse.larp -O2 -- examples/main.larp --ast
 & $larc run bootstrap/load.larp -O2 -- examples/modules/main.larp
+& $larc run bootstrap/check.larp -O2 -- examples/main.larp --symbols
+& $larc run bootstrap/check.larp -O2 -- bootstrap/check.larp
 ```
 
-Первая команда выводит дерево одного файла. Вторая загружает три модуля и выводит зависимости перед главным файлом. [Формат вывода и устройство AST](bootstrap/README.md).
+Последняя команда проверяет собственный граф модулей анализатора и выводит количество объявлений. Тест [bootstrap/analysis](tests/integration/analysis.py) сравнивает его диагностику с `larc check`. Следующая цель — построение MIR из проверенного дерева.
 
-## Потоки и TCP
+## Границы текущей реализации
 
-```powershell
-& $larc run examples/threads.larp
-& $larc run examples/sync.larp -O3
-& $larc run examples/network.larp -O2
-```
+- Граф программы ограничен 128 файлами, 1 МиБ исходных данных и 32 768 токенами. Смещения в диагностике считаются в байтах.
+- [Режим без CRT](docs/specification/README.md#freestanding) требует ОС и поддерживает статические данные, вычисления и вывод. Динамическая память, ввод и внешние вызовы требуют обычной сборки.
+- [Сетевой модуль](std/README.md#tcp) поддерживает блокирующий TCP/IPv4. Сокеты и мьютексы закрываются явно. Потоки требуют `join`.
 
-[Два потока](examples/threads.larp) возвращают в сумме 42. [Общий счётчик](examples/sync.larp) достигает 4000. [TCP-клиент](examples/network.larp) обменивается байтами с локальным сервером и получает 255. Все три примера требуют обычной сборки. [Справочник](std/README.md#потоки-и-синхронизация) описывает управление ресурсами.
+## Документация и разработка
 
-## Сборка без CRT
+[Грамматика EBNF](docs/grammar/0.5.ebnf) · [Архитектура](docs/architecture/README.md) · [Тесты](tests/) · [Бенчмарки](benchmarks/README.md) · [История изменений](CHANGELOG.md) · [GitHub Actions](https://github.com/Myrmix456/LarProg/actions/workflows/test.yml)
 
-```powershell
-& $larc check examples/freestanding.larp --freestanding
-& $larc run examples/freestanding.larp --freestanding -O3
-& $larc build examples/freestanding.larp --freestanding --target x86_64-linux
-```
+## Лицензия
 
-[Пример](examples/freestanding.larp) разворачивает массив через изменяемый срез и выводит `LarProg` и `42`. Для кросс-сборки нужен Zig. Программа использует системные вызовы Linux или Kernel32 в Windows. [Ограничения режима](docs/specification/README.md#freestanding) проверяются и в команде check.
-
-## Возможности 0.5.0
-
-```powershell
-& $larc run examples/constants.larp -O0 --emit-ir
-& $larc run examples/ffi.larp --link examples/ffi.c -O2
-"40" | & $larc run examples/stdlib.larp -O2
-```
-
-[Константы](examples/constants.larp) задают размер массива и собирают строку LarProg при компиляции. [Программа FFI](examples/ffi.larp) передаёт адрес в [C](examples/ffi.c) и принимает обратный вызов. Она выводит 7, −42 и 42. [Пример библиотеки](examples/stdlib.larp) разбирает ввод, изменяет срез и возвращает сумму 42. [Справочник по модулям](std/README.md).
-
-## Возможности 0.4.0
-
-В [примере из нескольких модулей](examples/modules/main.larp) функции возвращают Result. Оператор `?` передаёт ошибку вызывающему коду, а match разбирает оба возможных исхода.
-
-```powershell
-$larc = ".\build\local\compiler\larc.exe"
-& $larc check examples/modules/ratio.larp --lib
-"2" | & $larc run examples/modules/main.larp -O3
-"0" | & $larc run examples/modules/main.larp -O3
-```
-
-При вводе 2 программа выводит `score` и `43`, при вводе 0 выводит `zero denominator`. Отдельные примеры показывают [choice](examples/choice.larp), [match](examples/match.larp) и [Result](examples/result.larp). Импорты `use core.model;` разрешаются относительно каталога входного файла. Экспортируемые имена отмечаются pub.
-
-## Возможности 0.3.0
-
-[Склад](examples/warehouse.larp) объединяет обобщённые структуры, типизированный буфер, исключительный доступ, пользовательское размещение и передачу владения в ветвях.
-
-```powershell
-& $larc run examples/warehouse.larp -O3
-```
-
-Ожидаются четыре строки `empty`, `LP`, `42` и `0`. Отдельные примеры показывают [обобщения](examples/generics.larp), [аллокатор](examples/allocator.larp), [изменяемые срезы](examples/edit.larp) и [ветвления](examples/branches.larp).
-
-## Совместимость с 0.2.0
-
-[Общий пример](examples/catalog.larp) объединяет структуры, массивы, срезы, UTF-8 и владение буфером.
-
-```powershell
-& $larc run examples/catalog.larp -O3
-& $larc run examples/memory.larp
-"LP" | & $larc run examples/text.larp
-```
-
-[Структуры](examples/records.larp) и [массивы](examples/arrays.larp) копируются по значению. [Срезы](examples/slices.larp) по умолчанию доступны для чтения. Для записи используйте edit. Для буферов `heap[T]`, арен `arena[T]` и пулов `allocator[T]` можно указать тип элемента. [Пример](examples/typed_memory.larp) хранит в арене записи, а в пуле пары чисел. Жизненный цикл владельцев и регионов строк описан в спецификации.
-
-## Лексер на LarProg
-
-[Лексер](bootstrap/lexer.larp) уже может разобрать собственный исходный файл. Запустите его из корня проекта, чтобы получить число токенов без завершающего End.
-
-```powershell
-& $larc run bootstrap/lex.larp -O2 -- bootstrap/lexer.larp
-```
-
-Сам компилятор larc пока использует лексер на C. [Инструкция по запуску и сравнению](bootstrap/README.md) описывает формат вывода и ограничения.
-
-## Ограничения
-
-Скалярные типы, локальные привязки, вызовы, рекурсия, условия, циклы, адреса локальных i64, числовой ввод и строковый или числовой вывод. Ввод read ограничен 127 байтами до перевода строки. До 128 файлов, 1 МиБ исходников и 32768 токенов на весь граф, глубина разбора 128, дерева выражения 192. Столбцы в байтах. Синтаксические и семантические ошибки останавливают обработку на первой диагностике. Экспорт в C ограничен функциями с поддерживаемой сигнатурой.
-
-[Спецификация](docs/specification/README.md) · [EBNF](docs/grammar/0.5.ebnf) · [Архитектура и Goose](docs/architecture/README.md) · [Измерения](benchmarks/README.md) · [Этапы](ROADMAP.md)
+[MIT](LICENSE) © 2026 Myrmix456.

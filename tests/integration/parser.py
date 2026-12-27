@@ -58,4 +58,6 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     sample.write_text("task f() -> i64 { give xs[i].field; }")
     assert check(sample, "--ast")[1::7] == [
         "type", "name", "name", "index", "field", "action", "block", "task", "module"]
+    sample.write_text("task f() -> i64 { give xs[indices[i]].field; }")
+    assert check(sample, "--ast")[1::7].count("index") == 2
     print("Parsed", len(corpus), "sources including parser.larp")

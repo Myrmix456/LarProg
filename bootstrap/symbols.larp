@@ -1,0 +1,230 @@
+use lexer;
+use ast;
+use modules;
+
+// Index zero is the null link. Every other slot describes the AST node
+// with that same index. Scopes have intrusive lists of declarations.
+pub record Info {
+    kind: text;
+    word: text;
+    op: i64;
+    lead: i64;
+    pos: i64;
+    pivot: i64;
+    first: i64;
+    child: i64;
+    next: i64;
+    base: i64;
+    parent: i64;
+    scope: i64;
+    head: i64;
+    prev: i64;
+    ref: i64;
+    fn: i64;
+    raw: bool;
+    stops: bool;
+    number: i64;
+    known: bool;
+    ty: i64;
+}
+
+pub task empty() -> Info {
+    give Info("", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, 0, false, 0);
+}
+
+pub task problem(s: []Info, i: i64, code: i64) -> lexer::Issue {
+    give lexer::Issue(code, s[i].pos);
+}
+
+pub task either(k: text, a: text, b: text) -> bool {
+    when k == a { give true; }
+    give k == b;
+}
+
+pub task function(k: text) -> bool {
+    when k == "task" { give true; }
+    give either(k, "extern", "export");
+}
+
+pub task global(k: text) -> bool {
+    when function(k) { give true; }
+    when k == "constant" { give true; }
+    give either(k, "record", "choice");
+}
+
+task opens(k: text) -> bool {
+    when either(k, "block", "arm") { give true; }
+    when k == "module" { give true; }
+    when k == "constant" { give false; }
+    give global(k);
+}
+
+pub task local(k: text) -> bool {
+    when k == "binding" { give true; }
+    give either(k, "parameter", "payload");
+}
+
+pub task find(s: []Info, scope: i64, name: text) -> i64 {
+    vary d = s[scope].head;
+    cycle d != 0 {
+        when s[d].word == name { give d; }
+        d <- s[d].prev;
+    }
+    give 0;
+}
+
+pub task builtin(name: text) -> bool {
+    bind names = ["heap", "arena", "allocator", "alloc", "borrow", "move", "edit",
+                  "input", "read", "len", "bytes", "tag", "Ok", "Err", "Result"];
+    vary i = 0;
+    cycle i < len(names) {
+        when names[i] == name { give true; }
+        i <- i + 1;
+    }
+    give false;
+}
+
+task declare(s: mut []Info, i: i64) -> Result[i64, lexer::Issue] {
+    bind k = s[i].kind;
+    bind name = s[i].word;
+    bind scope = s[i].scope;
+    bind pos = s[i].pos;
+    when k == "binding" {
+        when s[s[i].parent].kind == "constant" { give Ok(0); }
+    }
+    when k == "payload" { when name == "_" { give Ok(0); } }
+    when global(k) {
+        when builtin(name) { give Err(lexer::Issue(311, pos)); }
+    } else {
+        when !local(k) {
+            when !either(k, "generic", "member") { give Ok(0); }
+        }
+    }
+    when k == "member" {
+        when s[scope].kind == "choice" {
+            when name == "_" { give Err(lexer::Issue(351, pos)); }
+        }
+    }
+    bind older = find(s[:], scope, name);
+    when older != 0 {
+        when k == "generic" { give Err(lexer::Issue(339, pos)); }
+        when k == "member" {
+            when s[scope].kind == "choice" { give Err(lexer::Issue(350, pos)); }
+            give Err(lexer::Issue(316, pos));
+        }
+        when local(k) { give Err(lexer::Issue(303, pos)); }
+        when k == "record" { give Err(lexer::Issue(319, pos)); }
+        when k == "constant" { give Err(lexer::Issue(371, pos)); }
+        give Err(lexer::Issue(312, pos));
+    }
+    when local(k) {
+        vary p = s[scope].scope;
+        cycle p != 0 {
+            bind outer = find(s[:], p, name);
+            when local(s[outer].kind) { give Err(lexer::Issue(303, pos)); }
+            p <- s[p].scope;
+        }
+    }
+    s[i].prev <- s[scope].head;
+    s[scope].head <- i;
+    give Ok(1);
+}
+
+task number(data: []i64, t: lexer::Token) -> Result[i64, lexer::Issue] {
+    vary value = 0;
+    vary i = t.pos;
+    cycle i < t.pos + t.size {
+        bind digit = data[i] - 48;
+        when value > (9223372036854775807 - digit) / 10 {
+            give Err(lexer::Issue(305, t.pos));
+        }
+        value <- value * 10 + digit;
+        i <- i + 1;
+    }
+    give Ok(value);
+}
+
+pub task index_tree(nodes: []ast::Node, tokens: []lexer::Token, data: []i64, s: mut []Info) -> Result[i64, lexer::Issue] {
+    when len(s) < len(nodes) { give Err(lexer::Issue(204, 0)); }
+    vary i = 1;
+    cycle i < len(nodes) {
+        bind n = nodes[i];
+        bind t = tokens[n.pivot];
+        s[i] <- empty();
+        s[i].kind <- n.kind;
+        s[i].pos <- t.pos;
+        s[i].op <- t.kind;
+        s[i].lead <- tokens[n.first].kind;
+        s[i].pivot <- n.pivot;
+        s[i].first <- n.first;
+        s[i].child <- n.child;
+        s[i].next <- n.next;
+        s[i].ref <- n.target;
+        s[i].base <- i;
+        when n.child != 0 { s[i].base <- s[n.child].base; }
+        when t.kind == lexer::Identifier {
+            s[i].word <- modules::spelling(data, t.pos, t.pos + t.size);
+        }
+        when t.kind == lexer::Number {
+            s[i].number <- number(data, t)?;
+            s[i].known <- true;
+            s[i].ty <- 1;
+        }
+        when t.kind == lexer::String {
+            // Pack byte and scalar lengths for constant bytes() and len().
+            vary cursor = t.pos + 1;
+            vary size = 0;
+            cycle cursor < t.pos + t.size - 1 {
+                bind c = data[cursor];
+                when c == 92 { cursor <- cursor + 1; }
+                size <- size + 2097152;
+                when c < 128 { size <- size + 1; }
+                when c >= 192 { size <- size + 1; }
+                cursor <- cursor + 1;
+            }
+            s[i].number <- size;
+        }
+        vary child = n.child;
+        cycle child != 0 {
+            s[child].parent <- i;
+            child <- nodes[child].next;
+        }
+        i <- i + 1;
+    }
+    // Postorder makes every parent available before its descendants here.
+    cycle i > 1 {
+        i <- i - 1;
+        bind p = s[i].parent;
+        s[i].scope <- s[p].scope;
+        when opens(s[p].kind) { s[i].scope <- p; }
+        s[i].fn <- s[p].fn;
+        when function(s[i].kind) { s[i].fn <- i; }
+        s[i].raw <- s[p].raw;
+        when s[p].kind == "control" {
+            when s[p].op == 273 { s[i].raw <- true; }
+        }
+    }
+    vary count = 0;
+    cycle i < len(nodes) {
+        bind added = declare(s, i)?;
+        count <- count + added;
+        i <- i + 1;
+    }
+    give Ok(count);
+}
+
+pub task dump(s: []Info) -> i64 {
+    vary i = 1;
+    cycle i < len(s) {
+        vary d = s[i].head;
+        cycle d != 0 {
+            show i;
+            show d;
+            show s[d].kind;
+            show s[d].word;
+            d <- s[d].prev;
+        }
+        i <- i + 1;
+    }
+    give 0;
+}

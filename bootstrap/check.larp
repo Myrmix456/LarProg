@@ -1,0 +1,72 @@
+use std.os;
+use lexer;
+use ast;
+use modules;
+use symbols;
+use semantic;
+use types;
+use ownership;
+
+task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []modules::Unit, dump: bool, library: bool) -> Result[i64, lexer::Issue] {
+    vary table = heap[symbols::Info](len(nodes), symbols::empty());
+    bind count = symbols::index_tree(nodes, t, data, edit(table))?;
+    when dump { give Ok(symbols::dump(table[:])); }
+    bind references = semantic::analyze(edit(table), units[1].root, library)?;
+    vary pool = heap[types::Type](len(nodes) * 8 + 16);
+    bind type_count = types::check(edit(table), edit(pool))?;
+    bind verified = ownership::check(table[:], pool[:])?;
+    show count;
+    give Ok(0);
+}
+
+task report(path: text, code: i64, pos: i64) -> i64 {
+    show path;
+    show code;
+    show pos;
+    give 1;
+}
+
+task run() -> Result[i64, text] {
+    bind entry = os::arg(0)?;
+    vary dir = "std";
+    vary dump = false;
+    vary library = false;
+    vary i = 1;
+    cycle i < os::arg_count() {
+        bind option = os::arg(i)?;
+        when option == "--symbols" { dump <- true; }
+        else {
+            when option == "--lib" { library <- true; }
+            else {
+                when option != "--std" { give Err("usage: check FILE [--std DIR] [--lib] [--symbols]"); }
+                i <- i + 1;
+                dir <- os::arg(i)?;
+            }
+        }
+        i <- i + 1;
+    }
+    vary units = heap[modules::Unit](modules::MaxFiles + 1, modules::empty());
+    vary nodes = heap[ast::Node](modules::NodeSlots, ast::empty());
+    vary tokens = heap[lexer::Token](modules::TokenSlots);
+    vary data = heap(lexer::MaxBytes);
+    match modules::load(entry, dir, edit(units), edit(nodes), edit(tokens), edit(data)) {
+        Err(issue) { give Ok(report(issue.path, issue.code, issue.pos)); }
+        Ok(size) {
+            match analyze(nodes[:size.nodes + 1], tokens[:size.tokens], data[:], units[:size.files + 1], dump, library) {
+                Ok(status) { give Ok(status); }
+                Err(problem) {
+                    vary file = size.files;
+                    cycle units[file].raw > problem.pos { file <- file - 1; }
+                    give Ok(report(units[file].path, problem.code, problem.pos - units[file].raw));
+                }
+            }
+        }
+    }
+}
+
+task main() -> i64 {
+    match run() {
+        Ok(status) { give status; }
+        Err(message) { show message; give 2; }
+    }
+}

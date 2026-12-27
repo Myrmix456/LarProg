@@ -1,0 +1,154 @@
+use symbols as sy;
+use lexer;
+
+// Lookup separates calls and type names from value bindings.
+// Local bindings come into scope only after their initializer.
+task lookup(s: []sy::Info, i: i64) -> i64 {
+    when s[i].ref != 0 { give s[i].ref; }
+    bind k = s[i].kind;
+    vary scope = s[i].scope;
+    cycle scope > 0 {
+        bind d = sy::find(s, scope, s[i].word);
+        bind kind = s[d].kind;
+        when sy::global(kind) { give d; }
+        when k == "type" {
+            when kind == "generic" { give d; }
+        } else {
+            when k != "call" {
+                when sy::local(kind) {
+                    when d < i { give d; }
+                }
+            }
+        }
+        scope <- s[scope].scope;
+    }
+    give 0;
+}
+
+task link(s: []sy::Info, i: i64) -> Result[i64, lexer::Issue] {
+    bind k = s[i].kind;
+    bind name = s[i].word;
+    bind d = lookup(s, i);
+    bind target = s[d].kind;
+    when k == "call" {
+        when d == 0 {
+            when sy::builtin(name) { give Ok(0); }
+            give Err(sy::problem(s, i, 307));
+        }
+        when target == "record" { give Ok(d); }
+        when target == "choice" { give Err(sy::problem(s, i, 359)); }
+        when !sy::function(target) { give Err(sy::problem(s, i, 307)); }
+        when target == "extern" {
+            when !s[i].raw { give Err(sy::problem(s, i, 424)); }
+        }
+        give Ok(d);
+    }
+    when k == "type" {
+        when s[i].op != lexer::Identifier { give Ok(0); }
+        when name == "Result" { give Ok(0); }
+        when sy::either(target, "record", "choice") { give Ok(d); }
+        when target == "generic" { give Ok(d); }
+        give Err(sy::problem(s, i, 318));
+    }
+    when sy::local(target) { give Ok(d); }
+    when target == "constant" { give Ok(d); }
+    bind p = s[i].parent;
+    when sy::either(s[p].kind, "field", "variant") {
+        when target == "choice" { give Ok(d); }
+        when name == "Result" { give Ok(0); }
+    }
+    when s[p].kind == "call" {
+        when sy::either(s[p].word, "allocator", "spawn") {
+            when sy::function(target) { give Ok(d); }
+        }
+    }
+    give Err(sy::problem(s, i, 302));
+}
+
+pub task skip(s: []sy::Info, first: i64, kind: text) -> i64 {
+    vary i = first;
+    cycle s[i].kind == kind { i <- s[i].next; }
+    give i;
+}
+
+pub task return_node(s: []sy::Info, fn: i64) -> i64 {
+    give skip(s, skip(s, s[fn].child, "generic"), "parameter");
+}
+
+task flow(s: []sy::Info, i: i64) -> Result[bool, lexer::Issue] {
+    bind k = s[i].kind;
+    bind a = s[i].child;
+    when k == "action" { give Ok(s[i].op == 269); }
+    when k == "block" {
+        vary item = a;
+        vary done = false;
+        cycle item != 0 {
+            when done { give Err(sy::problem(s, item, 309)); }
+            done <- s[item].stops;
+            item <- s[item].next;
+        }
+        give Ok(done);
+    }
+    when k == "control" {
+        when s[i].op == 273 { give Ok(s[a].stops); }
+        when s[i].op == 272 { give Ok(false); }
+        bind left = s[a].next;
+        when !s[left].stops { give Ok(false); }
+        give Ok(s[s[left].next].stops);
+    }
+    when k == "arm" {
+        when s[a].kind == "payload" { give Ok(s[s[a].next].stops); }
+        give Ok(s[a].stops);
+    }
+    when k == "match" {
+        vary arm = s[a].next;
+        vary all = true;
+        cycle arm != 0 {
+            when !s[arm].stops { all <- false; }
+            when s[arm].word == "_" {
+                when s[arm].next != 0 { give Err(sy::problem(s, arm, 361)); }
+                when s[s[arm].child].kind == "payload" { give Err(sy::problem(s, arm, 361)); }
+            }
+            vary prev = s[a].next;
+            cycle prev != arm {
+                when s[prev].word == s[arm].word { give Err(sy::problem(s, arm, 362)); }
+                prev <- s[prev].next;
+            }
+            arm <- s[arm].next;
+        }
+        give Ok(all);
+    }
+    when sy::either(k, "task", "export") {
+        bind result = return_node(s, i);
+        when !s[s[result].next].stops { give Err(sy::problem(s, i, 314)); }
+    }
+    when k == "discard" {
+        when s[s[a].ref].kind != "extern" { give Err(sy::problem(s, i, 381)); }
+    }
+    give Ok(false);
+}
+
+pub task analyze(s: mut []sy::Info, root: i64, library: bool) -> Result[i64, lexer::Issue] {
+    when !library {
+        bind entry = sy::find(s[:], root, "main");
+        when s[entry].kind != "task" { give Err(sy::problem(s[:], root, 313)); }
+        bind result = s[entry].child;
+        when s[result].op != 277 { give Err(sy::problem(s[:], entry, 313)); }
+    }
+    vary i = 1;
+    vary references = 0;
+    cycle i < len(s) {
+        bind k = s[i].kind;
+        vary use_name = sy::either(k, "type", "call");
+        when sy::either(k, "name", "address") { use_name <- true; }
+        when use_name {
+            bind target = link(s[:], i)?;
+            s[i].ref <- target;
+            when target != 0 { references <- references + 1; }
+        }
+        bind stop = flow(s[:], i)?;
+        s[i].stops <- stop;
+        i <- i + 1;
+    }
+    give Ok(references);
+}

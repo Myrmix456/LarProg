@@ -137,18 +137,18 @@ task typ(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64,
 
 // A bracket before an argument list introduces a specialization.
 // For Type[T].Variant, try parsing types before falling back to an index.
-task follows(t: []lexer::Token, start: i64) -> i64 {
+task after_brackets(t: []lexer::Token, start: i64) -> i64 {
     vary level = 1;
     vary pos = start + 1;
     cycle t[pos].kind != lexer::End {
         when t[pos].kind == Open { level <- level + 1; }
         when t[pos].kind == Close {
             level <- level - 1;
-            when level == 0 { give t[pos + 1].kind; }
+            when level == 0 { give pos + 1; }
         }
         pos <- pos + 1;
     }
-    give lexer::End;
+    give pos;
 }
 
 task arguments(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
@@ -195,16 +195,17 @@ task primary(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[
     j <- name_end(t, j)?;
     bind pivot = j - 1;
     when t[j].kind == Open {
-        bind next = follows(t, j);
+        bind after = after_brackets(t, j);
+        bind next = t[after].kind;
         when next == Left { j <- type_args(t, out, j, depth + 1)?; }
         // xs[i].field defaults to indexing. A payload constructor
         // Type[T].Case(value) is unambiguous in this grammar.
         vary specialized = next == Dot;
         when specialized {
             when t[j + 1].kind == Id {
-                when t[j + 2].kind == Close {
+                when pair(t[j + 2].kind, Close, Open) {
                     specialized <- false;
-                    when t[j + 4].kind == Id { specialized <- t[j + 5].kind == Left; }
+                    when t[after + 1].kind == Id { specialized <- t[after + 2].kind == Left; }
                 }
             }
         }

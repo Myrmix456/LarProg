@@ -1,0 +1,326 @@
+use symbols as sy;
+use semantic;
+use lexer;
+use types as ty;
+
+// A loan belongs to a lexical binding. A pool lease also keeps its pool
+// alive across move. Only status varies between paths through a branch.
+const Live = 0;
+const Dead = 1;
+const Maybe = 2;
+const Max = 9223372036854775807;
+record State { status: i64; origin: i64; access: i64; }
+record Span { lo: i64; hi: i64; }
+
+task root(s: []sy::Info, expr: i64) -> i64 {
+    vary i = expr;
+    cycle i != 0 {
+        bind k = s[i].kind;
+        when k == "name" { give s[i].ref; }
+        when k == "call" {
+            when !sy::either(s[i].word, "edit", "borrow") { give 0; }
+        } else {
+            when k != "field" {
+                when !sy::either(k, "slice", "index") { give 0; }
+            }
+        }
+        i <- s[i].child;
+    }
+    give 0;
+}
+
+task span(s: []sy::Info, expr: i64) -> Span {
+    vary i = expr;
+    when s[i].kind == "call" { i <- s[i].child; }
+    bind unknown = Span(-1, -1);
+    when !sy::either(s[i].kind, "slice", "index") { give unknown; }
+    bind base = s[i].child;
+    when s[base].kind != "name" { give unknown; }
+    vary bound = s[base].next;
+    vary lo = 0;
+    vary hi = Max;
+    when bound != 0 {
+        when !s[bound].known { give unknown; }
+        when s[i].kind == "index" {
+            bind index = s[bound].number;
+            when index == Max { give unknown; }
+            give Span(index, index + 1);
+        }
+        when s[bound].first < s[i].pivot {
+            lo <- s[bound].number;
+            bound <- s[bound].next;
+        }
+    }
+    when bound != 0 {
+        when !s[bound].known { give unknown; }
+        hi <- s[bound].number;
+    }
+    when hi < lo { give unknown; }
+    give Span(lo, hi);
+}
+
+task separate(s: []sy::Info, a: i64, b: i64) -> bool {
+    bind x = span(s, a);
+    bind y = span(s, b);
+    when x.lo < 0 { give false; }
+    when y.lo < 0 { give false; }
+    when x.lo == x.hi { give true; }
+    when y.lo == y.hi { give true; }
+    when x.hi <= y.lo { give true; }
+    give y.hi <= x.lo;
+}
+
+task projection(s: []sy::Info, name: i64) -> i64 {
+    bind p = s[name].parent;
+    when s[p].child == name {
+        when sy::either(s[p].kind, "index", "slice") { give p; }
+    }
+    give name;
+}
+
+// A mutable argument excludes reads in subsequent arguments, including
+// references in nested calls and in the bounds of another slice.
+task arguments(s: []sy::Info, t: []ty::Type, call: i64) -> Result[i64, lexer::Issue] {
+    vary a = ty::args_start(s, call);
+    cycle a != 0 {
+        bind tag = t[s[a].ty].tag;
+        when ty::view(tag) {
+            bind owner = root(s, a);
+            vary b = s[a].next;
+            cycle b != 0 {
+                bind pos = s[b].pos;
+                when tag == ty::Mutable {
+                    vary node = s[b].base;
+                    cycle node <= b {
+                        when s[node].kind == "name" {
+                            when s[node].ref == owner {
+                                when !separate(s, a, projection(s, node)) { give Err(lexer::Issue(419, pos)); }
+                            }
+                        }
+                        node <- node + 1;
+                    }
+                } else {
+                    when t[s[b].ty].tag == ty::Mutable {
+                        when root(s, b) == owner { when !separate(s, a, b) { give Err(lexer::Issue(419, pos)); } }
+                    }
+                }
+                b <- s[b].next;
+            }
+        }
+        a <- s[a].next;
+    }
+    give Ok(0);
+}
+
+task access(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, owner: i64, expr: i64, write: bool) -> Result[i64, lexer::Issue] {
+    bind pos = s[expr].pos;
+    when state[owner].status == Dead { give Err(lexer::Issue(413, pos)); }
+    when state[owner].status == Maybe { give Err(lexer::Issue(411, pos)); }
+    vary j = 1;
+    cycle j <= active[0] {
+        bind slot = active[j];
+        bind loan = state[slot];
+        when loan.origin == owner {
+            when loan.status != Dead {
+                bind tag = t[s[slot].ty].tag;
+                when tag == ty::Lease {
+                    when write { give Err(lexer::Issue(417, pos)); }
+                } else {
+                    when !separate(s, loan.access, expr) {
+                        when tag == ty::Mutable { give Err(lexer::Issue(420, pos)); }
+                        when write { give Err(lexer::Issue(407, pos)); }
+                    }
+                }
+            }
+        }
+        j <- j + 1;
+    }
+    give Ok(owner);
+}
+
+task writable(s: []sy::Info, t: []ty::Type, slot: i64, expr: i64) -> Result[i64, lexer::Issue] {
+    bind pos = s[expr].pos;
+    when t[s[slot].ty].tag == ty::Mutable { give Ok(slot); }
+    when s[slot].lead != 268 { give Err(lexer::Issue(403, pos)); }
+    give Ok(slot);
+}
+
+task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64) -> Result[i64, lexer::Issue] {
+    bind k = s[i].kind;
+    bind pos = s[i].pos;
+    bind a = s[i].child;
+    when k == "name" {
+        bind d = s[i].ref;
+        when sy::local(s[d].kind) {
+            give access(s, t, state, active, d, projection(s, i), false);
+        }
+    }
+    when k == "address" { give writable(s, t, s[i].ref, i); }
+    when k == "unary" {
+        when s[i].op == 42 { when !s[i].raw { give Err(lexer::Issue(402, pos)); } }
+    }
+    when k == "slice" {
+        when s[i].ty != ty::Text { when root(s, i) == 0 { give Err(lexer::Issue(406, pos)); } }
+    }
+    when k == "call" {
+        when sy::either(s[i].word, "edit", "borrow") {
+            bind slot = root(s, i);
+            when slot == 0 { give Err(lexer::Issue(406, pos)); }
+            when s[i].word == "edit" {
+                bind checked = writable(s, t, slot, i)?;
+                give access(s, t, state, active, slot, i, true);
+            }
+        }
+        give arguments(s, t, i);
+    }
+    when k == "assign" {
+        when s[a].kind == "unary" { give Ok(0); }
+        bind slot = root(s, a);
+        when slot == 0 { give Err(lexer::Issue(403, pos)); }
+        bind checked = writable(s, t, slot, a)?;
+        when s[a].kind == "name" {
+            when t[s[slot].ty].tag >= ty::Slice { give Err(lexer::Issue(416, pos)); }
+        }
+        vary part = a;
+        cycle part != 0 {
+            when s[part].kind == "slice" { give Err(lexer::Issue(408, pos)); }
+            when s[part].kind == "index" {
+                when s[s[part].child].ty == ty::Text { give Err(lexer::Issue(409, pos)); }
+            }
+            part <- s[part].child;
+        }
+        give access(s, t, state, active, slot, a, true);
+    }
+    give Ok(0);
+}
+
+task consume(s: []sy::Info, t: []ty::Type, state: mut []State, active: []i64, operand: i64) -> Result[i64, lexer::Issue] {
+    bind pos = s[operand].pos;
+    when s[operand].kind != "name" { give Err(lexer::Issue(415, pos)); }
+    bind slot = s[operand].ref;
+    bind tag = t[s[slot].ty].tag;
+    when tag < ty::Heap { give Err(lexer::Issue(410, pos)); }
+    when tag == ty::Region { give Err(lexer::Issue(410, pos)); }
+    bind checked = access(s, t, state[:], active, slot, operand, true)?;
+    state[slot].status <- Dead;
+    give Ok(slot);
+}
+
+task declare(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, i: i64) -> Result[i64, lexer::Issue] {
+    bind pos = s[i].pos;
+    bind tag = t[s[i].ty].tag;
+    bind init = i - 1;
+    bind op = s[init].word;
+    vary origin = 0;
+    when tag >= ty::Heap {
+        when s[init].kind != "call" { give Err(lexer::Issue(412, pos)); }
+        bind source = ty::args_start(s, init);
+        when op == "move" {
+            bind slot = consume(s, t, state, active[:], source)?;
+            origin <- state[slot].origin;
+        }
+        when op == "alloc" { origin <- s[source].ref; }
+    } else {
+        when tag == ty::Pointer { when s[i].lead == 268 { give Err(lexer::Issue(401, pos)); } }
+        when !ty::view(tag) { give Ok(0); }
+        when s[i].lead == 268 { give Err(lexer::Issue(401, pos)); }
+        when tag == ty::Mutable { when op != "edit" { give Err(lexer::Issue(418, pos)); } }
+        origin <- root(s, init);
+        when s[init].kind == "name" {
+            when state[origin].origin != 0 { origin <- state[origin].origin; }
+        }
+    }
+    state[i] <- State(Live, origin, init);
+    active[0] <- active[0] + 1;
+    active[active[0]] <- i;
+    give Ok(i);
+}
+
+// Branch-local owners are popped at block exit. Snapshot only slots that
+// were live in the enclosing scope. A returning path has no successor.
+task branches(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, i: i64) -> Result[i64, lexer::Issue] {
+    bind pos = s[i].pos;
+    bind first = s[s[i].child].next;
+    bind count = active[0];
+    vary before = heap(count + 1);
+    vary merged = heap(count + 1);
+    vary j = 1;
+    cycle j <= count {
+        before[j] <- state[active[j]].status;
+        merged[j] <- before[j];
+        j <- j + 1;
+    }
+    vary falls = false;
+    when s[i].op == 270 { falls <- s[first].next == 0; }
+    bind loop = s[i].op == 272;
+    vary arm = first;
+    cycle arm != 0 {
+        vary body = arm;
+        when s[arm].kind == "arm" {
+            body <- semantic::skip(s, s[arm].child, "payload");
+        }
+        bind checked = walk(s, t, state, active, body)?;
+        j <- 1;
+        cycle j <= count {
+            bind slot = active[j];
+            bind after = state[slot].status;
+            state[slot].status <- before[j];
+            when !s[body].stops {
+                when loop { when after != before[j] { give Err(lexer::Issue(423, pos)); } }
+                when falls {
+                    when merged[j] != after { merged[j] <- Maybe; }
+                } else { merged[j] <- after; }
+            }
+            j <- j + 1;
+        }
+        when !s[body].stops { falls <- true; }
+        arm <- s[arm].next;
+    }
+    j <- 1;
+    cycle j <= count {
+        state[active[j]].status <- merged[j];
+        j <- j + 1;
+    }
+    give Ok(0);
+}
+
+task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, block: i64) -> Result[i64, lexer::Issue] {
+    bind saved = active[0];
+    vary i = s[block].child;
+    cycle i != 0 {
+        bind k = s[i].kind;
+        bind a = s[i].child;
+        bind branch = sy::either(k, "control", "match");
+        when s[i].op == 273 {
+            bind checked = walk(s, t, state, active, a)?;
+        } else {
+            vary last = i;
+            when branch { last <- a; }
+            vary j = s[last].base;
+            cycle j <= last {
+                bind checked = inspect(s, t, state[:], active[:], j)?;
+                j <- j + 1;
+            }
+            when branch { bind joined = branches(s, t, state, active, i)?; }
+            when k == "binding" { bind slot = declare(s, t, state, active, i)?; }
+            when s[i].op == 281 { bind consumed = consume(s, t, state, active[:], a)?; }
+        }
+        i <- s[i].next;
+    }
+    active[0] <- saved;
+    give Ok(0);
+}
+
+pub task check(s: []sy::Info, t: []ty::Type) -> Result[i64, lexer::Issue] {
+    vary state = heap[State](len(s));
+    vary active = heap(len(s));
+    vary i = 1;
+    cycle i < len(s) {
+        when sy::either(s[i].kind, "task", "export") {
+            bind body = s[semantic::return_node(s, i)].next;
+            bind checked = walk(s, t, edit(state), edit(active), body)?;
+        }
+        i <- i + 1;
+    }
+    give Ok(0);
+}

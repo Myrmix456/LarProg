@@ -45,7 +45,7 @@ task same(data: []i64, a: lexer::Token, b: lexer::Token) -> bool {
 
 // Only identifiers can occur in an import path. Build names from ASCII
 // token bytes so a Unicode comment before the import cannot shift offsets.
-task spelling(data: []i64, lo: i64, hi: i64) -> text {
+pub task spelling(data: []i64, lo: i64, hi: i64) -> text {
     when hi - lo > 1 {
         bind mid = (lo + hi) / 2;
         give spelling(data, lo, mid) + spelling(data, mid, hi);
