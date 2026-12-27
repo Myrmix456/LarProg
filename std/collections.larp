@@ -1,0 +1,21 @@
+pub task reverse[T](xs: mut []T) -> i64 {
+    vary i = 0;
+    cycle i < len(xs) / 2 {
+        bind j = len(xs) - i - 1;
+        bind tmp = xs[i];
+        xs[i] <- xs[j];
+        xs[j] <- tmp;
+        i <- i + 1;
+    }
+    give len(xs);
+}
+
+pub task sum(xs: []i64) -> i64 {
+    vary total = 0;
+    vary i = 0;
+    cycle i < len(xs) {
+        total <- total + xs[i];
+        i <- i + 1;
+    }
+    give total;
+}

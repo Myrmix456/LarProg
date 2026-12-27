@@ -1,0 +1,2 @@
+extern task wrong() -> text;
+task main() -> i64 { give 0; }

@@ -1,0 +1,2 @@
+task f(a: []i64, b: mut []i64) -> i64 { give 0; }
+task main() -> i64 { vary a = [1]; give f(a[:], edit(a)); }

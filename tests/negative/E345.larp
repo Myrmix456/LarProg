@@ -1,0 +1,1 @@
+task main() -> i64 { bind pool = allocator(8, main); give 0; }

@@ -1,0 +1,23 @@
+use core.model as data;
+use ratio;
+
+task adjust(n: i64) -> i64 { give n + 1; }
+
+task load(n: i64) -> Result[data::Status, text] {
+    bind item: data::Entry[i64] = ratio::compute(n)?;
+    show item.name;
+    give Ok(data::Status.Ready(adjust(item.value)));
+}
+
+task main() -> i64 {
+    match load(read()) {
+        Ok(status) {
+            match status {
+                Ready(n) { show n; }
+                Empty { show "empty"; }
+            }
+        }
+        Err(reason) { show reason; }
+    }
+    give 0;
+}

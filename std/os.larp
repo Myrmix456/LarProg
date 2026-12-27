@@ -1,0 +1,4 @@
+extern "C" task larstd_has_env(name: text) -> i64;
+pub task has_env(name: text) -> bool {
+    unsafe { give larstd_has_env(name) != 0; }
+}

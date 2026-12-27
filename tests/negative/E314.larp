@@ -1,0 +1,1 @@
+task main() -> i64 { cycle true { give 1; } }

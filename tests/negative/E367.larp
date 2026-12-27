@@ -1,0 +1,2 @@
+task wrong() -> Result[i64,bool] { give Ok(Result[i64,text].Err("bad")?); }
+task main() -> i64 { give 0; }

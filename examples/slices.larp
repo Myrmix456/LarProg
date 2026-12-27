@@ -1,0 +1,21 @@
+task sum(xs: []i64) -> i64 {
+    vary result = 0;
+    vary i = 0;
+    cycle i < len(xs) {
+        result <- result + xs[i];
+        i <- i + 1;
+    }
+    give result;
+}
+task main() -> i64 {
+    vary data = [1, 4, 8, 16];
+    when true {
+        bind window: []i64 = data[1:read()];
+        show sum(window[:]);
+        show len(window[1:]);
+        show len(data[4:4]);
+    }
+    data[0] <- 9;
+    show sum(data[:2]);
+    give 0;
+}

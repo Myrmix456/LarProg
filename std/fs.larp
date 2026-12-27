@@ -1,0 +1,26 @@
+extern "C" task larstd_write(path: text, data: text, append_mode: i64) -> i64;
+extern "C" task larstd_size(path: text) -> i64;
+
+task store(path: text, data: text, mode: i64) -> Result[i64, text] {
+    unsafe {
+        bind n = larstd_write(path, data, mode);
+        when n < 0 { give Err("write failed"); }
+        give Ok(n);
+    }
+}
+
+pub task write(path: text, data: text) -> Result[i64, text] {
+    give store(path, data, 0);
+}
+
+pub task append(path: text, data: text) -> Result[i64, text] {
+    give store(path, data, 1);
+}
+
+pub task size(path: text) -> Result[i64, text] {
+    unsafe {
+        bind n = larstd_size(path);
+        when n < 0 { give Err("size failed"); }
+        give Ok(n);
+    }
+}

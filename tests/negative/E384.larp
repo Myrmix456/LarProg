@@ -1,0 +1,2 @@
+extern task broken(n: []i64) -> i64;
+task main() -> i64 { give 0; }

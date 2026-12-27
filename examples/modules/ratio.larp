@@ -1,0 +1,8 @@
+use core.model;
+
+task adjust(n: i64) -> i64 { give n * 2; }
+
+pub task compute(n: i64) -> Result[model::Entry[i64], text] {
+    when n == 0 { give Err("zero denominator"); }
+    give Ok(model::entry[i64]("score", adjust(42) / n));
+}

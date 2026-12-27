@@ -1,0 +1,2 @@
+record Bad[T] { x:Bad[T]; }
+task main() -> i64 { give 0; }

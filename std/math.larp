@@ -1,0 +1,17 @@
+pub const MaxI64 = 9223372036854775807;
+pub const MinI64 = -MaxI64 - 1;
+
+pub task min(a: i64, b: i64) -> i64 {
+    when a < b { give a; }
+    give b;
+}
+
+pub task max(a: i64, b: i64) -> i64 {
+    when a > b { give a; }
+    give b;
+}
+
+pub task clamp(x: i64, low: i64, high: i64) -> Result[i64, text] {
+    when low > high { give Err("inverted range"); }
+    give Ok(min(max(x, low), high));
+}

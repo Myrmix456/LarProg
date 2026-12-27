@@ -1,0 +1,8 @@
+pub task require(condition: bool, message: text) -> Result[bool, text] {
+    when !condition { give Err(message); }
+    give Ok(true);
+}
+
+pub task equal[T](actual: T, expected: T) -> Result[bool, text] {
+    give require(actual == expected, "values differ");
+}

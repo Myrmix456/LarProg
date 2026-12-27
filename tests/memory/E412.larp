@@ -1,0 +1,1 @@
+task main() -> i64 { bind b = heap(1); bind c = b; give 0; }

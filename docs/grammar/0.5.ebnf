@@ -1,0 +1,45 @@
+module = {import}, {["pub"], (constant | record | choice | task | foreign)} ;
+import = "use", id, {".", id}, ["as", id], ";" ;
+name = [id, "::"], id ;
+choice = "choice", id, [type_params], "{", variant, {variant}, "}" ;
+variant = id, ["(", type, ")"], ";" ;
+arm = id, ["(", id, ")"], block ;
+record = "record", id, [type_params], "{", field, {field}, "}" ;
+field = id, ":", type, ";" ;
+task = "task", id, [type_params], "(", [param, {",", param}], ")", "->", type, block ;
+constant = "const", id, [":", type], "=", expr, ";" ;
+foreign = "extern", ctask, ("i64" | "c_int" | "void"), ";"
+        | "export", ctask, ("i64" | "c_int"), block ;
+ctask = ['"C"'], "task", id, "(", [cparam, {",", cparam}], ")", "->" ;
+cparam = id, ":", ("i64" | "c_int" | "text" | "*", "i64") ;
+type_params = "[", id, {",", id}, "]" ;
+type_args = "[", type, {",", type}, "]" ;
+param = id, ":", type ;
+type = "i64" | "bool" | "text" | "*", "i64" | name, [type_args]
+     | "[", type, ";", expr, "]" | ["mut"], "[", "]", type ;
+block = "{", {statement}, "}" ;
+statement = constant | name, "(", [args], ")", ";"
+ | ("bind" | "vary"), id, [":", type], "=", expr, ";"
+ | ("*", id | id, {selector}), "<-", expr, ";"
+ | ("give" | "show" | "free"), expr, ";"
+ | "match", expr, "{", arm, {arm}, "}"
+ | "when", expr, block, ["else", block]
+ | "cycle", expr, block
+ | "unsafe", block ;
+expr = sum, [ ("==" | "!=" | "<" | ">" | "<=" | ">="), sum ] ;
+sum = product, { ("+" | "-"), product } ;
+product = unary, { ("*" | "/" | "%"), unary } ;
+unary = ("-" | "!" | "*"), unary | "&", id | atom, {selector | "?"} ;
+selector = ".", id | "[", (expr, [":", [expr]] | ":", [expr]), "]" ;
+atom = integer | string | "true" | "false" | "(", expr, ")"
+     | name, [[type_args], "(", [args], ")"]
+ | choice_name, [type_args], ".", id, ["(", [expr], ")"]
+ | "[", args, "]" ;
+choice_name = ? name resolving to a choice or Result ? ;
+args = expr, {",", expr} ;
+integer = digit, { digit } ;
+id = letter, { letter | digit } ;
+letter = "A"… "Z" | "a"… "z" | "_" ;
+digit = "0"… "9" ;
+string = '"', { ? UTF-8 scalar except NUL, quote, CR, LF and backslash ? | escape }, '"' ;
+escape = '\', ('"' | '\' | 'n' | 'r' | 't') ;

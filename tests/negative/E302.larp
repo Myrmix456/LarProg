@@ -1,0 +1,1 @@
+task main() -> i64 { when true { bind a = 1; } give a; }

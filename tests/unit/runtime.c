@@ -1,0 +1,59 @@
+#include <stdint.h>
+#include <string.h>
+void *lp_mark(void);
+void lp_reset(void *);
+const char *lp_concat(const char *, const char *);
+const char *lp_sub(const char *, int64_t, int64_t);
+int64_t lp_chars(const char *);
+int64_t lp_code(const char *, int64_t);
+void *lp_buffer(int64_t, int64_t, const void *);
+void *lp_heap(int64_t);
+void *lp_arena(int64_t);
+void *lp_alloc(void *, int64_t);
+void lp_free(void *);
+void *lp_pool(int64_t);
+void *lp_claim(void *, int64_t, int64_t);
+void *lp_map(void *);
+void lp_return(void *, void *, int64_t);
+int main(void) {
+  int64_t init[] = {4, 8};
+  int64_t *cells = lp_buffer(5, sizeof(init), init);
+  cells[2] = 6;
+  if (cells[0] != 4 || cells[9] != 8)
+    return 7;
+  lp_free(cells);
+  void *pool0 = lp_pool(3);
+  int64_t *data = lp_claim(pool0, 1, 2);
+  data[1] = 7;
+  if (((int64_t *)lp_map(pool0))[2] != 1)
+    return 5;
+  lp_return(pool0, data, 2);
+  data = lp_claim(pool0, 1, 2);
+  if (data[1] != 0)
+    return 6;
+  lp_return(pool0, data, 2);
+  lp_free(pool0);
+  const char *root = lp_concat("a", "\xf0\x9f\x8c\x8d");
+  void *outer = lp_mark();
+  for (int i = 0; i < 1000; i++) {
+    const char *s = lp_sub(root, 1, 2);
+    if (lp_chars(s) != 1 || lp_code(s, 0) != 127757)
+      return 1;
+    lp_reset(outer);
+    if (lp_mark() != outer || strlen(root) != 5)
+      return 2;
+    int64_t *a = lp_heap(4);
+    if (a[3])
+      return 3;
+    lp_free(a);
+    void *pool = lp_arena(4);
+    int64_t *x = lp_alloc(pool, 2), *y = lp_alloc(pool, 2);
+    x[1] = 5;
+    y[1] = 9;
+    if (x[1] != 5 || x[0] || y[0])
+      return 4;
+    lp_free(pool);
+  }
+  lp_reset(NULL);
+  return lp_mark() != NULL;
+}

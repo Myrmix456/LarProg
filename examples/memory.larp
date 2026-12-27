@@ -1,0 +1,28 @@
+task first(xs: []i64) -> i64 { give xs[0]; }
+
+task work(n: i64) -> i64 {
+    vary data = heap(n);
+    data[0] <- 40;
+    vary other = move(data);
+    when true {
+        bind view = borrow(other);
+        show first(view);
+    }
+    other[0] <- other[0] + 2;
+    bind result = other[0];
+    free(other);
+
+    bind pool = arena(8);
+    when n > 0 {
+        vary x = alloc(pool, 3);
+        vary y = alloc(pool, 5);
+        x[0] <- result;
+        show y[0];
+        give first(x[:]);
+    }
+    give 0;
+}
+task main() -> i64 {
+    show work(4);
+    give 0;
+}

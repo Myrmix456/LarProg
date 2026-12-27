@@ -1,0 +1,40 @@
+use std.math;
+
+pub task starts_with(s: text, prefix: text) -> bool {
+    when len(prefix) > len(s) { give false; }
+    give s[:len(prefix)] == prefix;
+}
+
+pub task ends_with(s: text, suffix: text) -> bool {
+    when len(suffix) > len(s) { give false; }
+    give s[len(s) - len(suffix):] == suffix;
+}
+
+pub task parse_i64(s: text) -> Result[i64, text] {
+    bind count = len(s);
+    when count == 0 { give Err("empty number"); }
+    bind negative = s[0] == 45;
+    vary i = 0;
+    vary limit = -math::MaxI64;
+    when negative {
+        limit <- math::MinI64;
+        i <- 1;
+    } else {
+        when s[0] == 43 { i <- 1; }
+    }
+    when i == count { give Err("missing digits"); }
+    // Accumulate below zero so MinI64 stays representable.
+    vary value = 0;
+    cycle i < count {
+        bind digit = s[i] - 48;
+        when digit < 0 { give Err("invalid digit"); }
+        when digit > 9 { give Err("invalid digit"); }
+        when value < limit / 10 { give Err("overflow"); }
+        value <- value * 10;
+        when value < limit + digit { give Err("overflow"); }
+        value <- value - digit;
+        i <- i + 1;
+    }
+    when negative { give Ok(value); }
+    give Ok(-value);
+}

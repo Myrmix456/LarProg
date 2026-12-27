@@ -1,0 +1,2 @@
+task place(m: []i64, n: i64) -> i64 { give 0; }
+task main() -> i64 { bind pool = allocator(3, place); bind a = alloc(pool, 1); free(pool); give 0; }

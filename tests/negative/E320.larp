@@ -1,0 +1,1 @@
+record Box { x: i64; } task main() -> i64 { give Box(1).y; }

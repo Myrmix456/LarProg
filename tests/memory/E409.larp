@@ -1,0 +1,1 @@
+task main() -> i64 { vary a = "a"; a[0] <- 65; give 0; }

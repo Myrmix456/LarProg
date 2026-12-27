@@ -1,0 +1,2 @@
+task id[T](x:T) -> T { give x; }
+task main() -> i64 { give id[i64,bool](1); }

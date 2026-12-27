@@ -1,0 +1,17 @@
+record Point { x: i64; y: i64; }
+record Mark { point: Point; active: bool; }
+
+task offset(p: Point) -> Point {
+    give Point(p.x + 1, p.y);
+}
+
+task main() -> i64 {
+    vary m = Mark(Point(3, 5), true);
+    bind copy = m;
+    m.point.x <- 9;
+    when m.active {
+        show offset(m.point).x;
+        show copy.point.x;
+    }
+    give 0;
+}

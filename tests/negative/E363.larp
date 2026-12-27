@@ -1,0 +1,1 @@
+choice C { A(bool); } task main() -> i64 { match C.A(true) { A {} } give 0; }

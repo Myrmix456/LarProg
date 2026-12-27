@@ -1,0 +1,8 @@
+extern "C" task larstd_now() -> i64;
+pub task unix_seconds() -> Result[i64, text] {
+    unsafe {
+        bind seconds = larstd_now();
+        when seconds == -1 { give Err("clock unavailable"); }
+        give Ok(seconds);
+    }
+}

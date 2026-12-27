@@ -1,0 +1,1 @@
+task main() -> i64 { vary x = 1; bind p = &x; give *p; }

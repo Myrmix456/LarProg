@@ -1,0 +1,22 @@
+task bump(p: *i64) -> i64 {
+    unsafe {
+        *p <- *p + 1;
+        give *p;
+    }
+}
+
+task main() -> i64 {
+    vary total = 0;
+    vary i = 1;
+    cycle i <= 8 {
+        total <- total + i;
+        i <- i + 1;
+    }
+    when total == 36 {
+        show "LarProg";
+        show bump(&total);
+    } else {
+        give 1;
+    }
+    give 0;
+}

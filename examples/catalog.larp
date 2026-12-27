@@ -1,0 +1,30 @@
+record Entry { name: text; prices: [i64; 2]; }
+task create(name: text) -> Entry {
+    give Entry("LP " + name, [12, 19]);
+}
+task sum(xs: []i64) -> i64 {
+    vary i = 0;
+    vary total = 0;
+    cycle i < len(xs) {
+        total <- total + xs[i];
+        i <- i + 1;
+    }
+    give total;
+}
+task main() -> i64 {
+    bind items = [create("A"), create("B")];
+    vary amounts = heap(len(items));
+    vary i = 0;
+    vary title = "";
+    cycle i < len(items) {
+        bind row = items[i];
+        title <- title + row.name;
+        amounts[i] <- sum(row.prices[:]);
+        i <- i + 1;
+    }
+    show title;
+    bind ready = move(amounts);
+    show sum(borrow(ready));
+    free(ready);
+    give 0;
+}

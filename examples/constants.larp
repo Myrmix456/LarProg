@@ -1,0 +1,14 @@
+const Count: i64 = Base * 2;
+const Base = 2;
+const Banner = "Lar" + "Prog";
+const Enabled: bool = len(Banner) == 7;
+
+task main() -> i64 {
+    const Last = Count - 1;
+    bind numbers: [i64; Last + 1] = [1, 2, 3, 42];
+    when Enabled {
+        show Banner;
+        show numbers[Last];
+    }
+    give 0;
+}

@@ -1,0 +1,27 @@
+use std.math;
+use std.io;
+use std.string;
+use std.collections as seq;
+use std.mem;
+use std.testing;
+
+task compute() -> Result[i64, text] {
+    bind n = io::read_i64()?;
+    bind bounded = math::clamp(n, 0, 40)?;
+    bind values = [1, bounded];
+    vary data = [0, 0, 0];
+    bind initialized = mem::fill[i64](edit(data), 1);
+    bind copied = mem::copy[i64](edit(data), values[:])?;
+    bind count = seq::reverse[i64](edit(data));
+    bind valid = testing::equal[i64](data[1], bounded)?;
+    bind prefix = testing::require(string::starts_with("LP", "L"), "prefix")?;
+    give Ok(seq::sum(data[:]));
+}
+
+task main() -> i64 {
+    match compute() {
+        Ok(value) { show value; }
+        Err(message) { show message; }
+    }
+    give 0;
+}

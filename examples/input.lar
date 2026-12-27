@@ -1,0 +1,5 @@
+task main() -> i64 {
+    bind x = read();
+    show x * x;
+    give 0;
+}

@@ -1,0 +1,1 @@
+task main() -> i64 { bind b = heap(1); cycle read() > 0 { bind x = move(b); } give 0; }

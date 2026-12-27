@@ -1,0 +1,1 @@
+task main() -> i64 { bind a = arena(4); bind b = alloc(a, 2); free(b); give 0; }

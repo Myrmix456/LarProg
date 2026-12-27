@@ -1,0 +1,18 @@
+extern "C" task adjust(value: *i64, delta: i64) -> void;
+extern "C" task measure(label: text) -> c_int;
+extern "C" task callback(n: c_int) -> i64;
+
+export "C" task twice(n: c_int) -> i64 {
+    give n * 2;
+}
+
+task main() -> i64 {
+    vary n = 40;
+    unsafe {
+        adjust(&n, 2);
+        show measure("LarProg");
+        show callback(-21);
+    }
+    show n;
+    give 0;
+}

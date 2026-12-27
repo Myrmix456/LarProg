@@ -1,0 +1,9 @@
+use std.string;
+pub task read_i64() -> Result[i64, text] {
+    give string::parse_i64(input());
+}
+
+pub task println(message: text) -> i64 {
+    show message;
+    give bytes(message);
+}

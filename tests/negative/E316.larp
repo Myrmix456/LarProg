@@ -1,0 +1,1 @@
+record Box { x: i64; x: bool; } task main() -> i64 { give 0; }

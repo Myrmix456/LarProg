@@ -1,0 +1,26 @@
+use std.fs;
+use std.time;
+use std.os;
+use std.string;
+
+task sample() -> Result[i64, text] {
+    bind stamp = time::unix_seconds()?;
+    show stamp > 0;
+    show os::has_env("LARPROG_TEST_ENV");
+    show string::ends_with("abc", "bc");
+    bind written = fs::write("sample.txt", "abc")?;
+    bind added = fs::append("sample.txt", "!")?;
+    give fs::size("sample.txt");
+}
+
+task main() -> i64 {
+    match sample() {
+        Ok(n) { show n; }
+        Err(message) { show message; }
+    }
+    match fs::size("missing.txt") {
+        Ok(size) { give 1; }
+        Err(reason) { show reason; }
+    }
+    give 0;
+}

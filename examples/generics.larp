@@ -1,0 +1,15 @@
+record Pair[K, V] { key: K; value: V; }
+record Box[T] { content: T; }
+
+task first[T](xs: []T) -> T { give xs[0]; }
+task wrap[T](x: T) -> Box[T] { give Box[T](x); }
+
+task main() -> i64 {
+    bind pair: Pair[text, i64] = Pair[text, i64]("score", 42);
+    bind items = [pair, pair];
+    show first[Pair[text, i64]](items[:]).key;
+    show wrap[i64](pair.value).content;
+    show wrap[text]("LP").content;
+    show wrap[Box[bool]](Box[bool](true)).content.content;
+    give 0;
+}

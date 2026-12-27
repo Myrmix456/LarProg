@@ -1,0 +1,24 @@
+task main() -> i64 {
+    vary x = read();
+    bind p = &x;
+    show update(p, 1, 2, 3, 4, 5, 6);
+    show x;
+    show factorial(6);
+    show -17 / 5;
+    show -17 % 5;
+    show 9223372036854775807 + 1;
+    show !even(x);
+    give 0;
+}
+task update(ptr: *i64, a:i64, b:i64, c:i64, d:i64, e:i64, f:i64) -> i64 {
+    unsafe {
+        *ptr <- *ptr + a + b + c + d + e + f;
+        give *ptr;
+    }
+}
+task even(n:i64) -> bool {
+    give n % 2 == 0;
+}
+task factorial(n:i64) -> i64 {
+    when n <= 1 { give 1; } else { give n * factorial(n - 1); }
+}

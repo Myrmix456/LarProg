@@ -1,0 +1,32 @@
+record Entry[T] { label: text; item: T; }
+
+task replace[T](items: mut []T, index: i64, value: T) -> T {
+    bind old = items[index];
+    items[index] <- value;
+    give old;
+}
+
+task choose(used: []i64, count: i64) -> i64 {
+    when count <= len(used) { give len(used) - count; }
+    give -1;
+}
+
+task main() -> i64 {
+    vary stock = heap[Entry[i64]](3, Entry[i64]("empty", 0));
+    bind old = replace[Entry[i64]](edit(stock), 1, Entry[i64]("LP", 42));
+    show old.label;
+    show stock[1].label;
+    bind pool = allocator(4, choose);
+    vary block = alloc(pool, 2);
+    block[0] <- stock[1].item;
+    when block[0] > 0 {
+        bind packed = move(block);
+        show packed[0];
+    } else {
+        free(block);
+    }
+    free(pool);
+    bind ready = move(stock);
+    show ready[2].item;
+    give 0;
+}

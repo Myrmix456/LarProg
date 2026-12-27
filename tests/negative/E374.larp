@@ -1,0 +1,1 @@
+const A = read(); task main() -> i64 { give A; }

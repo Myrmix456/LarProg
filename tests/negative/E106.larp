@@ -1,0 +1,1 @@
+task main() -> i64 { show "\q"; give 0; }

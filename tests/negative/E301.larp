@@ -1,0 +1,1 @@
+task main() -> i64 { when 42 { give 0; } give 1; }

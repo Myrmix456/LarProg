@@ -1,0 +1,23 @@
+name: LarProg
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Configure Linux with sanitizers
+        if: runner.os == 'Linux'
+        run: cmake -S . -B build -DCMAKE_C_COMPILER=clang -DLP_CC=/usr/bin/clang -DSANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        run: cmake -S . -B build -A x64 -DLP_CC="C:/Program Files/LLVM/bin/clang.exe"
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --output-on-failure
+        env:
+          UBSAN_OPTIONS: halt_on_error=1

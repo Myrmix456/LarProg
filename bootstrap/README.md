@@ -1,0 +1,1 @@
+Stage 0 собирается из compiler, std/io.c, std/string.c, std/mem.c и runtime/fault.c, без ранее установленного larc. Зафиксируйте версии C17 toolchain и backend при воспроизведении. Будущие Stage 2–4 должны жить отдельно и проходить tests на каждом поколении. См. ../ROADMAP.md.

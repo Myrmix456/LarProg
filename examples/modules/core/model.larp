@@ -1,0 +1,6 @@
+pub record Entry[T] { name: text; value: T; }
+pub choice Status { Empty; Ready(i64); }
+
+pub task entry[T](name: text, value: T) -> Entry[T] {
+    give Entry[T](name, value);
+}

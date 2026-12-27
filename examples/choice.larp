@@ -1,0 +1,10 @@
+choice Signal { Stop; Ready; }
+choice Event[T] { Idle; Data(T); Failed(text); }
+task flag() -> Signal { give Signal.Ready; }
+task main() -> i64 {
+    bind events = [Event[i64].Idle, Event[i64].Data(7), Event[i64].Failed("offline")];
+    show tag(flag());
+    show tag(events[0]);
+    show tag(events[2]);
+    give 0;
+}

@@ -1,0 +1,31 @@
+// Choose the last contiguous free range.
+task place(used: []i64, n: i64) -> i64 {
+    vary i = len(used);
+    vary run = 0;
+    cycle i > 0 {
+        i <- i - 1;
+        when used[i] == 0 { run <- run + 1; }
+        else { run <- 0; }
+        when run == n { give i; }
+    }
+    give -1;
+}
+
+task main() -> i64 {
+    bind pool = allocator(4, place);
+    vary a = alloc(pool, 2);
+    a[1] <- 42;
+    when true {
+        vary b = alloc(pool, 2);
+        b[0] <- 17;
+        show b[0];
+    }
+    bind c = alloc(pool, 2);
+    show c[0];
+    bind moved = move(a);
+    show moved[1];
+    free(moved);
+    free(c);
+    free(pool);
+    give 0;
+}

@@ -1,0 +1,2 @@
+extern task nothing() -> void;
+task main() -> i64 { unsafe { give nothing(); } }

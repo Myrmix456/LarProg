@@ -1,0 +1,22 @@
+program = function, { function } ;
+function = "task", id, "(", [param, {",", param}], ")", "->", type, block ;
+param = id, ":", type ;
+type = "i64" | "bool" | "*", "i64" ;
+block = "{", {statement}, "}" ;
+statement = ("bind" | "vary"), id, [":", type], "=", expr, ";"
+ | ["*"], id, "<-", expr, ";"
+ | "give", expr, ";"
+ | "when", expr, block, ["else", block]
+ | "cycle", expr, block
+ | "unsafe", block
+ | "show", (string | expr), ";" ;
+expr = sum, [ ("==" | "!=" | "<" | ">" | "<=" | ">="), sum ] ;
+sum = product, { ("+" | "-"), product } ;
+product = unary, { ("*" | "/" | "%"), unary } ;
+unary = ("-" | "!" | "*"), unary | "&", id | atom ;
+atom = integer | "true" | "false" | "(", expr, ")" | id, ["(", [expr, {",", expr}], ")"] ;
+integer = digit, { digit } ;
+id = letter, { letter | digit } ;
+letter = "A"… "Z" | "a"… "z" | "_" ;
+digit = "0"… "9" ;
+string = '"', { ? UTF-8 byte except NUL, double quote, CR and LF ? }, '"' ;

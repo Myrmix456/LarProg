@@ -1,0 +1,2 @@
+extern task native(n: i64) -> i64;
+task main() -> i64 { give native(3); }

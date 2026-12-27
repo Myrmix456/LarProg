@@ -1,0 +1,18 @@
+record Item { cost: i64; }
+task total(items: [Item; 3]) -> i64 {
+    vary sum = 0;
+    vary i = 0;
+    cycle i < len(items) {
+        sum <- sum + items[i].cost;
+        i <- i + 1;
+    }
+    give sum;
+}
+task main() -> i64 {
+    vary items = [Item(3), Item(4), Item(5)];
+    items[1].cost <- 7;
+    show total(items);
+    bind grid = [[1, 2], [3, 4]];
+    show grid[1][read()];
+    give 0;
+}

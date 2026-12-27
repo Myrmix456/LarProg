@@ -1,0 +1,18 @@
+pub task fill[T](dst: mut []T, value: T) -> i64 {
+    vary i = 0;
+    cycle i < len(dst) {
+        dst[i] <- value;
+        i <- i + 1;
+    }
+    give i;
+}
+
+pub task copy[T](dst: mut []T, src: []T) -> Result[i64, text] {
+    when len(dst) < len(src) { give Err("destination too small"); }
+    vary i = 0;
+    cycle i < len(src) {
+        dst[i] <- src[i];
+        i <- i + 1;
+    }
+    give Ok(i);
+}

@@ -1,0 +1,17 @@
+record Label { title: text; }
+task greet(name: text) -> text {
+    give "Привет, " + name;
+}
+task main() -> i64 {
+    bind label = Label(greet(input()));
+    show label.title;
+    bind value = "Я🌍!";
+    show len(value);
+    show bytes(value);
+    show value[1];
+    show value[1:2];
+    show value[:1] == "Я";
+    show value[3:] != "";
+    show "a\t\"b\"";
+    give 0;
+}

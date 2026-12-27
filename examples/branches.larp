@@ -1,0 +1,27 @@
+task process(flag: bool) -> i64 {
+    vary a = heap(1);
+    a[0] <- 42;
+    when flag {
+        bind next = move(a);
+        give next[0];
+    }
+    a[0] <- a[0] + 1;
+    give a[0];
+}
+task main() -> i64 {
+    show process(true);
+    show process(false);
+    vary i = 0;
+    cycle i < 2 {
+        bind b = heap(8);
+        bind pool = arena(4);
+        when i == 0 {
+            free(b);
+            bind transferred = move(pool);
+        } else {
+            free(pool);
+        }
+        i <- i + 1;
+    }
+    give 0;
+}

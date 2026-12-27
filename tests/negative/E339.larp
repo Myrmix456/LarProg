@@ -1,0 +1,2 @@
+record Pair[T,T] { x:T; }
+task main() -> i64 { give 0; }

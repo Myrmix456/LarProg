@@ -1,0 +1,1 @@
+task main() -> i64 { bind x: Result[i64] = 2; give 0; }

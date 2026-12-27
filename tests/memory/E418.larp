@@ -1,0 +1,1 @@
+task main() -> i64 { vary a = [1]; bind m = edit(a); bind bad = m; give 0; }

@@ -1,0 +1,135 @@
+from pathlib import Path
+import subprocess as sp
+import sys, tempfile, os
+
+root = Path(__file__).resolve().parents[2]
+larc = Path(sys.argv[1]).resolve()
+
+def run(*args, stdin="", status=0):
+    p = sp.run([larc, *args], input=stdin, encoding='utf8', capture_output=True, timeout=300)
+    if p.returncode != status:
+        raise RuntimeError((args, p.returncode, p.stdout, p.stderr))
+    return p
+
+with tempfile.TemporaryDirectory(dir=".") as d:
+    os.chdir(Path(d).resolve())
+    try:
+        for folder in ("negative", "memory"):
+            for f in (root/"tests"/folder).glob("*.larp"):
+                err = run("check", f, status=1).stderr
+                assert f.stem in err and "hint:" in err and "^" in err, err
+        assert run("run", root/"examples/records.larp").stdout == "10\n3\n"
+        arrays = root/"examples/arrays.larp"
+        assert run("run", arrays, "-O2", stdin="1\n").stdout == "15\n4\n"
+        assert "bounds" in run("run", arrays, stdin="-1\n", status=2).stderr
+        slices = root/"examples/slices.larp"
+        assert run("run", slices, "-O3", stdin="3\n").stdout == "12\n1\n0\n13\n"
+        assert "bounds" in run("run", slices, stdin="5\n", status=2).stderr
+        assert run("run", root/"examples/text.larp", "-O2", stdin="LP\n").stdout == 'Привет, LP\n3\n7\n127757\n🌍\n1\n0\na\t"b"\n'
+        assert run("run", root/"examples/memory.larp", "-O2").stdout == "40\n0\n42\n"
+        assert run("run", root/"examples/generics.larp", "-O2").stdout == "score\n42\nLP\n1\n"
+        assert run("run", root/"examples/allocator.larp", "-O3").stdout == "17\n0\n42\n"
+        assert run("run", root/"examples/edit.larp", "-O2").stdout == "10\n4\n2\nLP!\n"
+        assert run("run", root/"examples/choice.larp", "-O2").stdout == "1\n0\n2\n"
+        assert run("run", root/"examples/match.larp", "-O2").stdout == "42\nLarProg\n1\nclosed\n"
+        result = root/"examples/result.larp"
+        assert run("run", result, stdin="2\n").stdout == "1\ndone\n"
+        assert run("run", result, "-O3", stdin="0\n").stdout == "division by zero\ndone\n"
+        modules = root/"examples/modules/main.larp"
+        run("check", modules.parent/"ratio.larp", "--lib")
+        run("check", modules.parent/"core/model.larp", "--lib")
+        assert "E313" in run("check", modules.parent/"ratio.larp", status=1).stderr
+        assert run("run", modules, stdin="0\n").stdout == "zero denominator\n"
+        formatted = run("fmt", modules).stdout
+        assert formatted.startswith("use core.model as data;") and "task compute" not in formatted
+        assert run("run", root/"examples/constants.larp", "-O0", "--emit-ir").stdout == "LarProg\n42\n"
+        const_ir = Path("constants.ll").read_text()
+        assert "call ptr @lp_concat" not in const_ir and " mul i64 " not in const_ir
+        ffi = root/"examples/ffi.larp"
+        assert run("run", ffi, "--link", root/"examples/ffi.c", "-O2").stdout == "7\n-42\n42\n"
+        Path("invalid.larp").write_text("extern task unsupported(x: [i64; 2]) -> i64;")
+        assert "E384" in run("check", "invalid.larp", "--lib", status=1).stderr
+        os.environ["LARPROG_TEST_ENV"] = "present"
+        platform = run("run", root/"tests/integration/platform.larp")
+        assert platform.stdout == "1\n1\n1\n4\nsize failed\n", platform
+        assert Path("sample.txt").read_bytes() == b"abc!"
+        run("build", root/"examples/stdlib.larp", "-O2")
+        program = Path("stdlib.exe" if os.name == "nt" else "stdlib").resolve()
+        for value, expected in [("+40", "42"), ("9223372036854775807", "42"),
+                                ("-9223372036854775808", "2"), ("-9223372036854775809", "overflow"),
+                                ("9223372036854775808", "overflow"), ("-", "missing digits"),
+                                ("", "empty number"), ("12x", "invalid digit")]:
+            p = sp.run([program], input=value+"\n", text=True, capture_output=True, check=True, timeout=10)
+            assert p.stdout == expected+"\n", (value, p)
+        for opt in ("-O0", "-O1", "-O2", "-O3", "-Os"):
+            assert run("run", modules, opt, stdin="2\n").stdout == "score\n43\n"
+            assert run("run", root/"examples/warehouse.larp", opt).stdout == "empty\nLP\n42\n0\n"
+            assert run("run", root/"examples/branches.larp", opt).stdout == "42\n43\n"
+            assert run("run", root/"examples/catalog.larp", opt).stdout == "LP ALP B\n62\n"
+            p = run("run", root/"tests/integration/abi.larp", opt, stdin="20\n")
+            assert p.stdout == "41\n41\n720\n-3\n-2\n-9223372036854775808\n1\n", p
+        f = root/"examples/main.larp"
+        run("build", f, "--emit-ir", "--emit-asm", "-O2")
+        assert Path("main.ll").stat().st_size and Path("main.s").stat().st_size
+        assert sp.check_output(["./main.exe" if os.name=="nt" else "./main"], text=True)=="LarProg\n37\n"
+        tmp = Path("test file.lar")
+        tmp.write_text(run("fmt", f).stdout)
+        assert run("fmt", tmp).stdout == tmp.read_text()
+        tmp.write_text("task main() -> i64 { give 1 / read(); }")
+        assert "division" in run("run", tmp, "-O3", stdin="0\n", status=2).stderr
+        assert "input" in run("run", tmp, stdin="9223372036854775808\n", status=2).stderr
+        for code, body in [
+            ("E420", "vary a = heap(2); bind m = edit(a); free(a);"),
+            ("E407", "vary a = heap(2); bind r = borrow(a); bind m = edit(a);"),
+            ("E403", "bind a = [1]; bind m = edit(a);"),
+            ("E411", "bind a = heap(2); when read() > 0 { bind b = move(a); } free(a);"),
+            ("E413", "bind a = heap(2); when read() > 0 { free(a); } else { bind b = move(a); } show a[0];"),
+            ("E413", "bind b = heap(2); bind c = move(b); show b[0];"),
+            ("E407", "bind b = heap(2); bind c = borrow(b); free(b);"),
+            ("E407", "bind a = arena(3); bind b = alloc(a, 2); free(a);"),
+            ("E416", "vary b = heap(2); b <- b;")]:
+            tmp.write_text("task main() -> i64 {" + body + "give 0; }")
+            assert code in run("check", tmp, status=1).stderr
+        tmp.write_text("task main() -> i64 { bind a = arena(2); bind b = alloc(a, 3); give 0; }")
+        assert "exhausted" in run("run", tmp, status=2).stderr
+        tmp.write_text("task bad(m: []i64, n: i64) -> i64 { give 0; } task main() -> i64 { bind p = allocator(4,bad); bind a = alloc(p,2); bind b = alloc(p,2); give 0; }")
+        assert "overlap" in run("run", tmp, status=2).stderr
+        tmp.write_text("task main() -> i64 { vary a = heap[[i64;2]](3); a[2][1] <- 5; show a[2][1]; give 0; }")
+        assert run("run", tmp).stdout == "5\n"
+        tmp.write_text("task main() -> i64 { show repeat[text](3, \"LP\"); give 0; } task repeat[T](n:i64, x:T) -> T { when n == 0 { give x; } give repeat[T](n-1,x); }")
+        assert run("run", tmp, "-O2").stdout == "LP\n"
+        tmp.write_text("task main() -> i64 { bind b = heap(2); cycle read() > 0 { free(b); give 0; } free(b); give 0; }")
+        run("run", tmp, stdin="1\n")
+        run("run", tmp, stdin="0\n")
+        tmp.write_text("choice C { A; B; } task main() -> i64 { bind b = heap(1); match C.A { A { free(b); } B {} } give b[0]; }")
+        assert "E411" in run("check", tmp, status=1).stderr
+        lib = Path("numbers.larp")
+        lib.write_text("task secret() -> i64 { give 5; }")
+        tmp.write_text("use numbers; task main() -> i64 { give numbers::secret(); }")
+        assert "E509" in run("check", tmp, status=1).stderr
+        lib.write_text("use other; pub task secret() -> i64 { give 5; }")
+        Path("other.larp").write_text("use numbers;")
+        assert "E501" in run("check", tmp, status=1).stderr
+        lib.write_text("pub task secret() -> i64 {\n    give true;\n}")
+        err = run("check", tmp, status=1).stderr
+        assert "numbers.larp:2:10: E301" in err, err
+        tmp.write_text("use missing; task main() -> i64 { give 0; }")
+        assert "E503" in run("check", tmp, status=1).stderr
+        tmp.write_text("task main() -> i64 { bind a: Result[text, i64] = Err(17); match a { Ok(_) {give 1;} Err(e) {show e;give 0;} } }")
+        assert run("run", tmp).stdout == "17\n"
+        tmp.write_text("use numbers; use numbers; task main() -> i64 { give 0; }")
+        assert "E507" in run("check", tmp, status=1).stderr
+        tmp.write_text("task main() -> i64 { give unknown::call(); }")
+        assert "E511" in run("check", tmp, status=1).stderr
+        lib.write_text("pub const Size = 2 + 1;")
+        tmp.write_text("use numbers; task main() -> i64 { bind a: [i64; numbers::Size] = [1,2,3]; show numbers::Size; give 0; }")
+        assert run("run", tmp).stdout == "3\n"
+        Path("library.larp").write_text("export task plus(n: i64) -> i64 { give n + 1; }")
+        run("build", "library.larp", "--emit-obj", "-O3")
+        Path("caller.c").write_text("#include <stdint.h>\nextern int64_t plus(int64_t);\nint64_t roundtrip(int64_t n){return plus(n);}\n")
+        tmp.write_text("extern task roundtrip(n: i64) -> i64; task main() -> i64 { unsafe { show roundtrip(41); } give 0; }")
+        obj = "library.obj" if os.name == "nt" else "library.o"
+        assert run("run", tmp, "--link", obj, "--link", "caller.c").stdout == "42\n"
+        assert not list(Path(".").glob(".larc-*"))
+    finally:
+        os.chdir("..")

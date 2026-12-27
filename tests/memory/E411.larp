@@ -1,0 +1,1 @@
+task main() -> i64 { bind b = heap(1); when read() == 1 { free(b); } give b[0]; }

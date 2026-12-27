@@ -1,0 +1,23 @@
+task divide(n: i64, d: i64) -> Result[i64, text] {
+    when d == 0 { give Err("division " + "by zero"); }
+    give Ok(n / d);
+}
+
+task valid(d: i64) -> Result[bool, text] {
+    bind scratch = heap(8);
+    bind answer = divide(84, d)?;
+    give Ok(answer == 42);
+}
+
+task main() -> i64 {
+    match valid(read()) {
+        Ok(value) { show value; }
+        Err(reason) { show reason; }
+    }
+    bind result = Result[text, i64].Ok("done");
+    match result {
+        Ok(message) { show message; }
+        Err(code) { give code; }
+    }
+    give 0;
+}

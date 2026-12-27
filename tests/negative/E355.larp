@@ -1,0 +1,1 @@
+choice D { X(text); } task main() -> i64 { bind x = D.X; give 0; }

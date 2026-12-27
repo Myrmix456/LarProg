@@ -1,0 +1,8 @@
+task fib(n: i64) -> i64 {
+    when n < 2 { give n; }
+    give fib(n - 1) + fib(n - 2);
+}
+task main() -> i64 {
+    show fib(read());
+    give 0;
+}

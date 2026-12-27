@@ -1,0 +1,2 @@
+task leak() -> *i64 { vary x = 3; give &x; }
+task main() -> i64 { give 0; }

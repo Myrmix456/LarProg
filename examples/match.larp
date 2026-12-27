@@ -1,0 +1,22 @@
+record Point { x: i64; y: i64; }
+choice Event { Closed; Click(Point); Message(text); }
+
+task handle(event: Event) -> i64 {
+    bind resource = heap(1);
+    match event {
+        Closed { free(resource); give 0; }
+        Click(p) { give p.x + p.y; }
+        Message(s) { show s; }
+    }
+    give len(resource);
+}
+
+task main() -> i64 {
+    show handle(Event.Click(Point(12, 30)));
+    show handle(Event.Message("Lar" + "Prog"));
+    match Event.Closed {
+        Click(_) { give 1; }
+        _ { show "closed"; }
+    }
+    give 0;
+}
