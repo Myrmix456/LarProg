@@ -1,0 +1,41 @@
+// text indexing walks from the beginning. Split long input before indexing
+// so each leaf scans at most 64 code points, even for a single long line.
+task encode(s: text, count: i64, dst: mut []i64, start: i64) -> i64 {
+    when count > 64 {
+        bind mid = count / 2;
+        bind next = encode(s[:mid], mid, dst, start);
+        give encode(s[mid:], count - mid, dst, next);
+    }
+    vary i = 0;
+    vary pos = start;
+    cycle i < count {
+        bind c = s[i];
+        when c < 128 {
+            dst[pos] <- c;
+            pos <- pos + 1;
+        } else {
+            when c < 2048 {
+                dst[pos] <- 192 + c / 64;
+                pos <- pos + 2;
+            } else {
+                when c < 65536 {
+                    dst[pos] <- 224 + c / 4096;
+                    pos <- pos + 3;
+                } else {
+                    dst[pos] <- 240 + c / 262144;
+                    dst[pos + 1] <- 128 + c / 4096 % 64;
+                    pos <- pos + 4;
+                }
+                dst[pos - 2] <- 128 + c / 64 % 64;
+            }
+            dst[pos - 1] <- 128 + c % 64;
+        }
+        i <- i + 1;
+    }
+    give pos;
+}
+
+pub task unpack(s: text, dst: mut []i64) -> i64 {
+    when bytes(s) > len(dst) { give -1; }
+    give encode(s, len(s), dst, 0);
+}

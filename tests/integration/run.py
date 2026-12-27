@@ -104,7 +104,61 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         tmp.write_text("task main() -> i64 { give 1 / read(); }")
         assert "division" in run("run", tmp, "-O3", stdin="0\n", status=2).stderr
         assert "input" in run("run", tmp, stdin="9223372036854775808\n", status=2).stderr
+        ranges = """
+task pair(a: mut []i64, b: mut []i64) -> i64 {
+    a[0] <- 7;
+    b[0] <- 9;
+    give a[0] + b[0];
+}
+task copy(dst: mut []i64, src: []i64) -> i64 {
+    dst[0] <- src[0];
+    give dst[0];
+}
+task read_first(src: []i64, dst: mut []i64) -> i64 {
+    give copy(dst, src);
+}
+task split(data: mut []i64) -> i64 {
+    bind left = edit(data[:2]);
+    bind right = edit(data[2:]);
+    give pair(left, right);
+}
+task main() -> i64 {
+    const Mid = 1 + 1;
+    vary data = [1, 2, 3, 4];
+    show pair(edit(data[:Mid]), edit(data[Mid:]));
+    show copy(edit(data[:Mid]), data[Mid:]);
+    show read_first(data[1:Mid], edit(data[Mid:]));
+    show split(edit(data));
+    vary buf = heap[i64](5, 1);
+    bind prefix = buf[:Mid];
+    bind middle = edit(buf[Mid:4]);
+    bind empty = edit(buf[3:3]);
+    buf[4] <- 11;
+    middle[0] <- prefix[0] + buf[4];
+    show middle[0];
+    show len(empty);
+    give 0;
+}
+"""
+        tmp.write_text(ranges)
+        assert run("run", tmp, "-O2").stdout == "16\n9\n2\n16\n12\n0\n"
+        for args in ("pair(edit(a[:3]), edit(a[2:]))",
+                     "copy(edit(a[2:]), a[1:3])",
+                     "read_first(a[1:3], edit(a[2:]))",
+                     "pair(edit(a[:read()]), edit(a[2:]))",
+                     "copy(edit(a[:2]), a[2:a[0]])"):
+            tmp.write_text(ranges.split("task main")[0] +
+                           "task main() -> i64 { vary a = [1,2,3,4]; give " + args + "; }")
+            assert "E419" in run("check", tmp, status=1).stderr
         for code, body in [
+            ("E420", "vary a = [1,2,3]; bind m = edit(a[:2]); bind r = a[1:];"),
+            ("E420", "vary a = [1,2,3]; bind m = edit(a[1:]); show a[1];"),
+            ("E420", "vary a = [1,2,3]; bind m = edit(a[1:]); a[read()] <- 0;"),
+            ("E407", "vary a = [1,2,3]; bind r = a[1:]; a[1] <- 0;"),
+            ("E407", "vary a = [1,2,3]; bind r = a[1:]; bind m = edit(a[:2]);"),
+            ("E407", "vary a = [1,2,3]; bind r = a[1:][:1]; bind m = edit(a[1:]);"),
+            ("E420", "vary a = heap(3); bind m = edit(a[1:1]); bind b = move(a);"),
+            ("E407", "vary a = heap(3); bind r = a[1:2]; free(a);"),
             ("E420", "vary a = heap(2); bind m = edit(a); free(a);"),
             ("E407", "vary a = heap(2); bind r = borrow(a); bind m = edit(a);"),
             ("E403", "bind a = [1]; bind m = edit(a);"),

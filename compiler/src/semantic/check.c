@@ -1,23 +1,21 @@
 #include "lp.h"
 bool dynamic_text, escaping_text;
 // Earlier arguments remain borrowed until their enclosing call completes.
-static struct {
-  int slot;
-  bool mut;
-} loans[LIMIT];
+static Node *loans[LIMIT];
 static int loan_count;
-static void check_loan(int slot, bool mut, Token use) {
+static void check_loan(int slot, bool mut, Token use, const Node *access) {
   for (int i = 0; i < loan_count; i++)
-    if (loans[i].slot == slot && (loans[i].mut || mut))
+    if (loans[i]->id == slot && (layouts[loans[i]->type].mutable_view || mut) &&
+        !disjoint(loans[i], access))
       FAIL(use, 419, "overlapping call arguments",
-           "use distinct sources for exclusive access");
+           "use distinct sources or disjoint constant ranges");
 }
 static Node *locals[LIMIT], *functions, *current;
 static int count, slots, unsafe_depth;
 static bool named(Token t, const char *s) {
   return (size_t)t.len == strlen(s) && !memcmp(source + t.pos, s, t.len);
 }
-static Node *lookup(Token t) {
+static Node *lookup_access(Token t, const Node *access) {
   if (constant(t))
     FAIL(t, 378, "constant has no writable storage",
          "use vary for mutable storage");
@@ -26,11 +24,11 @@ static Node *lookup(Token t) {
   for (int i = count; i > 0; i--)
     if (same(t, locals[i - 1]->t)) {
       int slot = locals[i - 1]->id;
-      check_loan(slot, false, t);
+      check_loan(slot, false, t, access);
       for (int j = i; j < count; j++) {
         Node *init = locals[j]->a;
         if (init && init->op == VIEW && layouts[init->type].mutable_view &&
-            init->id == slot)
+            init->id == slot && !disjoint(init, access))
           FAIL(t, 420, "source exclusively borrowed",
                "use the mutable slice until the block ends");
       }
@@ -44,6 +42,18 @@ static Node *lookup(Token t) {
     }
   FAIL(t, 302, "unknown local", "declare in this scope before use");
   return NULL;
+}
+static Node *lookup(Token t) { return lookup_access(t, NULL); }
+static void resolve_name(Node *n, const Node *access) {
+  Node *v = constant(n->t);
+  if (!v)
+    v = lookup_access(n->t, access);
+  if (v->op == LP_CONST) {
+    n->op = v->type == LP_TEXT ? STR : NUM;
+    n->value = v->value;
+  } else
+    n->id = v->id;
+  n->type = v->type;
 }
 static void declare(Node *n) {
   if (constant(n->t))
@@ -83,20 +93,9 @@ static void expression(Node *n, int depth) {
     n->type = LP_BOOL;
     n->value = n->op == TRUE_L;
     break;
-  case ID: {
-    Node *v = constant(n->t);
-    if (!v)
-      v = lookup(n->t);
-    if (v->op == LP_CONST) {
-      n->op = v->type == LP_TEXT ? STR : NUM;
-      n->type = v->type;
-      n->value = v->value;
-      break;
-    }
-    n->id = v->id;
-    n->type = v->type;
+  case ID:
+    resolve_name(n, NULL);
     break;
-  }
   case ARRAY: {
     int count_items = 0;
     for (Node *p = n->a; p; p = p->next) {
@@ -108,28 +107,10 @@ static void expression(Node *n, int depth) {
     n->op = MAKE;
     break;
   }
+  case INDEX:
   case VIEW: {
-    expression(n->a, depth + 1);
-    Layout *l = &layouts[n->a->type];
-    bool mut = n->policy == MUT;
-    if (mut && n->a->type == LP_TEXT)
-      FAIL(n->t, 421, "cannot edit text", "use a mutable array or buffer");
-    if (n->a->type == LP_TEXT) {
-      if (n->b) {
-        expression(n->b, depth + 1);
-        expect(n->b, I64);
-      }
-      if (n->c) {
-        expression(n->c, depth + 1);
-        expect(n->c, I64);
-      }
-      dynamic_text = true;
-      n->op = SUB;
-      n->type = LP_TEXT;
-      break;
-    }
-    if (l->kind != ARRAY && l->kind != SLICE)
-      FAIL(n->t, 328, "cannot slice this type", "use an array or slice");
+    // Resolve bounds before checking a direct source so named constants
+    // become numbers. MIR still evaluates the source before both bounds.
     if (n->b) {
       expression(n->b, depth + 1);
       expect(n->b, I64);
@@ -138,6 +119,36 @@ static void expression(Node *n, int depth) {
       expression(n->c, depth + 1);
       expect(n->c, I64);
     }
+    if (n->a->op == ID)
+      resolve_name(n->a, n);
+    else
+      expression(n->a, depth + 1);
+    Layout *l = &layouts[n->a->type];
+    if (n->op == INDEX) {
+      if (n->a->type == LP_TEXT) {
+        n->op = CODE;
+        n->type = I64;
+        break;
+      }
+      if (l->kind != ARRAY && l->kind != SLICE)
+        FAIL(n->t, 324, "not indexable", "use an array");
+      if ((l->kind == ARRAY && n->b->op == NUM && n->b->value >= l->count) ||
+          (n->b->op == NEG && n->b->a->op == NUM && n->b->a->value))
+        FAIL(n->t, 325, "index out of bounds", "use 0 <= index < len(array)");
+      n->type = l->elem;
+      break;
+    }
+    bool mut = n->policy == MUT;
+    if (mut && n->a->type == LP_TEXT)
+      FAIL(n->t, 421, "cannot edit text", "use a mutable array or buffer");
+    if (n->a->type == LP_TEXT) {
+      dynamic_text = true;
+      n->op = SUB;
+      n->type = LP_TEXT;
+      break;
+    }
+    if (l->kind != ARRAY && l->kind != SLICE)
+      FAIL(n->t, 328, "cannot slice this type", "use an array or slice");
     Node *root = n->a;
     while (root->op == FIELD || root->op == INDEX || root->op == VIEW)
       root = root->a;
@@ -153,34 +164,16 @@ static void expression(Node *n, int depth) {
       FAIL(n->t, 329, "invalid slice range",
            "require 0 <= start <= end <= length");
     if (mut) {
-      Node *src = lookup(root->t);
+      Node *src = lookup_access(root->t, n);
       writable(n, src);
-      exclusive(src, locals, count);
-      check_loan(src->id, true, n->t);
+      exclusive(src, locals, count, n);
+      check_loan(src->id, true, n->t, n);
       for (Node *p = n->a; p != root; p = p->a)
         if (p->op == VIEW)
           FAIL(n->t, 422, "nested slice is read-only",
                "edit the source directly");
     }
     n->type = view_type(l->elem, n->t, mut);
-    break;
-  }
-  case INDEX: {
-    expression(n->a, depth + 1);
-    expression(n->b, depth + 1);
-    expect(n->b, I64);
-    Layout *l = &layouts[n->a->type];
-    if (n->a->type == LP_TEXT) {
-      n->op = CODE;
-      n->type = I64;
-      break;
-    }
-    if (l->kind != ARRAY && l->kind != SLICE)
-      FAIL(n->t, 324, "not indexable", "use an array");
-    if ((l->kind == ARRAY && n->b->op == NUM && n->b->value >= l->count) ||
-        (n->b->op == NEG && n->b->a->op == NUM && n->b->a->value))
-      FAIL(n->t, 325, "index out of bounds", "use 0 <= index < len(array)");
-    n->type = l->elem;
     break;
   }
   case '?': {
@@ -349,10 +342,9 @@ static void expression(Node *n, int depth) {
       if (layouts[arg->type].kind == SLICE) {
         bool mut = layouts[arg->type].mutable_view;
         if (mut && arg->op == ID)
-          exclusive(lookup(arg->t), locals, count);
-        check_loan(arg->id, mut, arg->t);
-        loans[loan_count].slot = arg->id;
-        loans[loan_count++].mut = mut;
+          exclusive(lookup(arg->t), locals, count, NULL);
+        check_loan(arg->id, mut, arg->t, arg);
+        loans[loan_count++] = arg;
       }
     }
     loan_count = loan_base;
@@ -621,20 +613,20 @@ static bool statements(Node *n) {
       break;
     case STORE:
     case SET: {
-      Node *v = lookup(n->t);
+      if (n->b)
+        expression(n->b, 0);
+      Node *v = lookup_access(n->t, n->b);
       n->id = v->id;
       if (n->op == SET) {
         writable(n, v);
         if ((resource(v->type) || layouts[v->type].mutable_view) && !n->b)
           FAIL(n->t, 416, "cannot overwrite owner",
                "write an element or move to a new name");
-        exclusive(v, locals, count);
+        exclusive(v, locals, count, n->b);
         for (Node *p = n->b; p && p->op != ID; p = p->a)
           if (p->op == VIEW || p->op == '?')
             FAIL(p->t, 408, "read-only slice",
                  "write to the source outside the borrow");
-        if (n->b)
-          expression(n->b, 0);
         for (Node *p = n->b; p && p->op != ID; p = p->a)
           if (p->op == CODE || p->op == SUB)
             FAIL(p->t, 409, "immutable text", "assign a new text value");

@@ -1,0 +1,72 @@
+use std.fs;
+use std.os;
+use source;
+use lexer;
+
+task dump_tokens(tokens: []lexer::Token, strings: []i64) -> i64 {
+    vary i = 0;
+    cycle i < len(tokens) {
+        bind item = tokens[i];
+        show item.kind;
+        show item.pos;
+        show item.size;
+        when item.kind == lexer::String {
+            vary j = item.pos + 1;
+            cycle strings[j] != 0 {
+                show strings[j];
+                j <- j + 1;
+            }
+            show 0;
+        }
+        i <- i + 1;
+    }
+    give 0;
+}
+
+task run(s: text, dump: bool) -> i64 {
+    bind size = bytes(s);
+    when size > lexer::MaxBytes {
+        show 101;
+        show 0;
+        give 1;
+    }
+    vary data = heap(size);
+    bind written = source::unpack(s, edit(data));
+    when written != size { give 2; }
+    vary tokens = heap[lexer::Token](lexer::MaxTokens + 1);
+    vary strings = heap(size);
+    match lexer::scan(data[:], edit(tokens), edit(strings)) {
+        Ok(count) {
+            when dump { give dump_tokens(tokens[:count + 1], strings[:]); }
+            show count;
+            give 0;
+        }
+        Err(issue) {
+            when !dump { show "Lexer error code and byte offset"; }
+            show issue.code;
+            show issue.pos;
+            give 1;
+        }
+    }
+}
+
+task arguments() -> Result[i64, text] {
+    vary dump = false;
+    when os::arg_count() == 2 {
+        bind flag = os::arg(1)?;
+        when flag != "--dump" { give Err("usage: lex FILE [--dump]"); }
+        dump <- true;
+    } else {
+        when os::arg_count() != 1 { give Err("usage: lex FILE [--dump]"); }
+    }
+    bind path = os::arg(0)?;
+    bind s = fs::read_text(path)?;
+    give Ok(run(s, dump));
+}
+
+task main() -> i64 {
+    match arguments() {
+        Ok(status) { give status; }
+        Err(message) { show message; give 2; }
+    }
+}

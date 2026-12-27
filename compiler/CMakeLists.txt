@@ -12,6 +12,11 @@ foreach(suite integration/run fuzz/smoke)
 endforeach()
 add_executable(larc src/driver/main.c)
 target_link_libraries(larc PRIVATE front)
+add_executable(lexer_reference ../tests/unit/lexer_reference.c)
+target_link_libraries(lexer_reference PRIVATE front)
+add_test(NAME bootstrap/lexer COMMAND "${Python3_EXECUTABLE}"
+         "${PROJECT_SOURCE_DIR}/tests/integration/lexer.py"
+         $<TARGET_FILE:larc> $<TARGET_FILE:lexer_reference>)
 find_program(LP_CC NAMES zig clang REQUIRED)
 get_filename_component(cc_name "${LP_CC}" NAME_WE)
 if(cc_name STREQUAL "zig")
