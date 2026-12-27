@@ -1,0 +1,65 @@
+use lexer;
+use parser;
+
+// One-based node indices. Siblings follow source order. The pivot names
+// a declaration, selects an operator or holds a literal in the token stream.
+pub record Node {
+    kind: text;
+    first: i64;
+    pivot: i64;
+    end: i64;
+    child: i64;
+    next: i64;
+    target: i64;
+}
+
+pub task empty() -> Node { give Node("", 0, 0, 0, 0, 0, 0); }
+
+// Each completed child ends immediately before its next sibling starts.
+// Jump over its entire subtree, linking children from right to left.
+pub task build(events: []parser::Event, nodes: mut []Node) -> Result[i64, lexer::Issue] {
+    when len(events) < 2 { give Err(lexer::Issue(204, 0)); }
+    bind root = len(events) - 1;
+    when len(nodes) <= root { give Err(lexer::Issue(204, 0)); }
+    vary i = 1;
+    cycle i <= root {
+        bind e = events[i];
+        when e.base < 0 { give Err(lexer::Issue(204, 0)); }
+        when e.base >= i { give Err(lexer::Issue(204, 0)); }
+        vary cursor = i - 1;
+        vary child = 0;
+        cycle cursor > e.base {
+            nodes[cursor].next <- child;
+            child <- cursor;
+            cursor <- events[cursor].base;
+        }
+        when cursor != e.base { give Err(lexer::Issue(204, 0)); }
+        nodes[i] <- Node(e.kind, e.first, e.pivot, e.end, child, 0, 0);
+        i <- i + 1;
+    }
+    when events[root].base != 0 { give Err(lexer::Issue(204, 0)); }
+    give Ok(root);
+}
+
+// Fixed-width rows, one value per line. Byte ranges are half-open.
+pub task dump(t: []lexer::Token, nodes: []Node, root: i64) -> i64 {
+    show root;
+    vary i = 1;
+    cycle i <= root {
+        bind n = nodes[i];
+        show n.kind;
+        show t[n.first].pos;
+        show t[n.pivot].pos;
+        vary end = t[n.first].pos;
+        when n.end > n.first {
+            bind last = t[n.end - 1];
+            end <- last.pos + last.size;
+        }
+        show end;
+        show n.child;
+        show n.next;
+        show n.target;
+        i <- i + 1;
+    }
+    give root;
+}

@@ -1,0 +1,45 @@
+use std.fs;
+use std.os;
+use source;
+use lexer;
+use parser;
+use ast;
+
+task inspect(s: text, dump: bool) -> Result[i64, lexer::Issue] {
+    bind size = bytes(s);
+    when size > lexer::MaxBytes { give Err(lexer::Issue(101, 0)); }
+    vary data = heap(size);
+    bind written = source::unpack(s, edit(data));
+    vary tokens = heap[lexer::Token](lexer::MaxTokens + 1);
+    vary strings = heap(size);
+    bind count = lexer::scan(data[:], edit(tokens), edit(strings))?;
+    vary events = heap[parser::Event](3 * (count + 1), parser::empty());
+    bind total = parser::parse(tokens[:count + 1], data[:], edit(events))?;
+    vary nodes = heap[ast::Node](total + 1, ast::empty());
+    bind root = ast::build(events[:total + 1], edit(nodes))?;
+    when dump { give Ok(ast::dump(tokens[:count + 1], nodes[:], root)); }
+    show root;
+    give Ok(root);
+}
+
+task run() -> Result[i64, text] {
+    when os::arg_count() > 2 { give Err("usage: parse FILE [--ast]"); }
+    bind path = os::arg(0)?;
+    bind s = fs::read_text(path)?;
+    bind dump = os::arg_count() == 2;
+    when dump {
+        bind mode = os::arg(1)?;
+        when mode != "--ast" { give Err("usage: parse FILE [--ast]"); }
+    }
+    match inspect(s, dump) {
+        Ok(total) { give Ok(0); }
+        Err(issue) { show issue.code; show issue.pos; give Ok(1); }
+    }
+}
+
+task main() -> i64 {
+    match run() {
+        Ok(status) { give status; }
+        Err(message) { show message; give 2; }
+    }
+}

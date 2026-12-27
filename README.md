@@ -69,6 +69,15 @@ build заменяет одноимённый исполняемый файл в
 
 [source.larp](examples/source.larp) получает путь через `os::arg(0)`, читает файл с помощью `fs::read_text` и выводит содержимое. При запуске через `larc run` ставьте параметры компилятора до `--`, а аргументы программы после него. Готовому исполняемому файлу передавайте путь напрямую.
 
+## Парсер и загрузчик на LarProg
+
+```powershell
+& $larc run bootstrap/parse.larp -O2 -- examples/main.larp --ast
+& $larc run bootstrap/load.larp -O2 -- examples/modules/main.larp
+```
+
+Первая команда выводит дерево одного файла. Вторая загружает три модуля и выводит зависимости перед главным файлом. [Формат вывода и устройство AST](bootstrap/README.md).
+
 ## Потоки и TCP
 
 ```powershell

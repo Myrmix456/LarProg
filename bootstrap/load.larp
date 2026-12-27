@@ -1,0 +1,52 @@
+use std.os;
+use lexer;
+use ast;
+use modules;
+
+task run() -> Result[i64, text] {
+    bind entry = os::arg(0)?;
+    vary library = "std";
+    when os::arg_count() > 2 { give Err("usage: load FILE [STD_DIRECTORY]"); }
+    when os::arg_count() == 2 { library <- os::arg(1)?; }
+    vary units = heap[modules::Unit](modules::MaxFiles + 1, modules::empty());
+    vary nodes = heap[ast::Node](modules::NodeSlots, ast::empty());
+    vary tokens = heap[lexer::Token](modules::TokenSlots);
+    vary data = heap(lexer::MaxBytes);
+    match modules::load(entry, library, edit(units), edit(nodes), edit(tokens), edit(data)) {
+        Err(issue) {
+            show issue.path;
+            show issue.code;
+            show issue.pos;
+            give Ok(1);
+        }
+        Ok(size) {
+            show size.files;
+            vary rank = 1;
+            cycle rank <= size.files {
+                vary i = 1;
+                cycle units[i].order != rank { i <- i + 1; }
+                bind unit = units[i];
+                show unit.path;
+                show unit.root;
+                vary linked = 0;
+                vary j = unit.first;
+                cycle j < unit.root {
+                    when nodes[j].target > 0 {
+                        when nodes[j].kind != "use" { linked <- linked + 1; }
+                    }
+                    j <- j + 1;
+                }
+                show linked;
+                rank <- rank + 1;
+            }
+            give Ok(0);
+        }
+    }
+}
+
+task main() -> i64 {
+    match run() {
+        Ok(status) { give status; }
+        Err(message) { show message; give 2; }
+    }
+}

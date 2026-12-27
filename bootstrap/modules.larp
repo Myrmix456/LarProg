@@ -1,0 +1,283 @@
+use std.fs;
+use source;
+use lexer;
+use parser;
+use ast;
+
+pub const MaxFiles = 128;
+pub const TokenSlots = lexer::MaxTokens + MaxFiles;
+pub const NodeSlots = 3 * TokenSlots;
+
+// Units use one-based indices. Tokens and bytes share graph-wide arenas.
+// first..root is the inclusive node interval for one file.
+pub record Unit {
+    path: text;
+    raw: i64;
+    first: i64;
+    root: i64;
+    order: i64;
+}
+pub record Size { files: i64; bytes_used: i64; tokens: i64; nodes: i64; }
+pub record Error { path: text; code: i64; pos: i64; }
+
+pub task empty() -> Unit { give Unit("", 0, 0, 0, 0); }
+
+task directory(path: text) -> text {
+    vary i = len(path);
+    cycle i > 0 {
+        bind c = path[i - 1];
+        when c == 47 { give path[:i]; }
+        when c == 92 { give path[:i]; }
+        i <- i - 1;
+    }
+    give "";
+}
+
+task same(data: []i64, a: lexer::Token, b: lexer::Token) -> bool {
+    when a.size != b.size { give false; }
+    vary i = 0;
+    cycle i < a.size {
+        when data[a.pos + i] != data[b.pos + i] { give false; }
+        i <- i + 1;
+    }
+    give true;
+}
+
+// Only identifiers can occur in an import path. Build names from ASCII
+// token bytes so a Unicode comment before the import cannot shift offsets.
+task spelling(data: []i64, lo: i64, hi: i64) -> text {
+    when hi - lo > 1 {
+        bind mid = (lo + hi) / 2;
+        give spelling(data, lo, mid) + spelling(data, mid, hi);
+    }
+    bind c = data[lo];
+    when c == 95 { give "_"; }
+    when c >= 97 { give "abcdefghijklmnopqrstuvwxyz"[c - 97:c - 96]; }
+    when c >= 65 { give "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[c - 65:c - 64]; }
+    give "0123456789"[c - 48:c - 47];
+}
+
+task import_path(dir: text, library: text, data: []i64, t: []lexer::Token, item: ast::Node) -> Result[text, lexer::Issue] {
+    vary i = item.first + 1;
+    vary path = dir;
+    vary more = true;
+    cycle more {
+        bind token = t[i];
+        when token.size > 1018 { give Err(lexer::Issue(506, token.pos)); }
+        bind part = spelling(data, token.pos, token.pos + token.size);
+        more <- t[i + 1].kind == 46;
+        vary standard = false;
+        when i == item.first + 1 {
+            when part == "std" { standard <- more; }
+        }
+        when standard { path <- library + "/"; }
+        else {
+            path <- path + part;
+            when more { path <- path + "/"; }
+        }
+        when bytes(path) + 5 >= 1024 { give Err(lexer::Issue(506, token.pos)); }
+        i <- i + 2;
+    }
+    give Ok(path + ".larp");
+}
+
+// Rebase a local tree into graph-wide indices. Zero remains the null link.
+task relocate(nodes: mut []ast::Node, base: i64, total: i64, offset: i64) -> i64 {
+    vary i = base + 1;
+    cycle i <= base + total {
+        bind n = nodes[i];
+        vary child = n.child;
+        vary sibling = n.next;
+        when child != 0 { child <- child + base; }
+        when sibling != 0 { sibling <- sibling + base; }
+        nodes[i] <- ast::Node(n.kind, n.first + offset, n.pivot + offset, n.end + offset, child, sibling, 0);
+        i <- i + 1;
+    }
+    give base + total;
+}
+
+task append_file(s: text, index: i64, used: Size, data: mut []i64, tokens: mut []lexer::Token, nodes: mut []ast::Node) -> Result[Size, lexer::Issue] {
+    bind start = used.bytes_used;
+    bind end = start + bytes(s);
+    when end > lexer::MaxBytes { give Err(lexer::Issue(101, 0)); }
+    bind written = source::unpack(s, edit(data[start:end]));
+    vary strings = heap(written);
+    bind at = used.tokens;
+    bind count = lexer::scan(data[start:end], edit(tokens[at:]), edit(strings))?;
+    when at + count + 1 - index > lexer::MaxTokens { give Err(lexer::Issue(105, 0)); }
+    bind stop = at + count + 1;
+    vary events = heap[parser::Event](3 * (count + 1), parser::empty());
+    bind total = parser::parse(tokens[at:stop], data[start:end], edit(events))?;
+    bind root = ast::build(events[:total + 1], edit(nodes[used.nodes:]))?;
+    bind last = relocate(nodes, used.nodes, root, at);
+    vary i = at;
+    cycle i < stop {
+        tokens[i].pos <- tokens[i].pos + start;
+        i <- i + 1;
+    }
+    give Ok(Size(used.files, end + 1, stop, last));
+}
+
+// Imports point to a unit. Qualified references point directly to the
+// declaration node in that unit, even if another module uses the same name.
+task find_unit(units: []Unit, files: i64, path: text) -> i64 {
+    vary i = 1;
+    cycle i <= files {
+        when units[i].path == path { give i; }
+        i <- i + 1;
+    }
+    give 0;
+}
+
+task alias_node(nodes: []ast::Node, t: []lexer::Token, data: []i64, first: i64, limit: i64, name: lexer::Token) -> i64 {
+    vary i = first;
+    cycle i != limit {
+        when nodes[i].kind != "use" { give 0; }
+        when same(data, t[nodes[i].pivot], name) { give i; }
+        i <- nodes[i].next;
+    }
+    give 0;
+}
+
+task imports(dir: text, library: text, index: i64, count: i64, units: mut []Unit, nodes: mut []ast::Node, t: []lexer::Token, data: []i64) -> Result[i64, lexer::Issue] {
+    bind first = nodes[units[index].root].child;
+    vary i = first;
+    vary files = count;
+    cycle i != 0 {
+        bind n = nodes[i];
+        when n.kind != "use" { give Ok(files); }
+        bind alias = t[n.pivot];
+        when alias_node(nodes[:], t, data, first, i, alias) != 0 {
+            give Err(lexer::Issue(507, alias.pos));
+        }
+        bind path = import_path(dir, library, data, t, n)?;
+        vary id = find_unit(units[:], files, path);
+        when id == 0 {
+            when files >= MaxFiles { give Err(lexer::Issue(502, alias.pos)); }
+            files <- files + 1;
+            id <- files;
+            units[id] <- Unit(path, 0, 0, 0, 0);
+        }
+        nodes[i].target <- id;
+        i <- n.next;
+    }
+    give Ok(files);
+}
+
+// Explicit DFS stack keeps deep import graphs off the native call stack.
+task sort_units(units: mut []Unit, nodes: []ast::Node, t: []lexer::Token) -> Result[i64, Error] {
+    vary stack = heap(MaxFiles + 1);
+    vary cursor = heap(MaxFiles + 1);
+    vary depth = 1;
+    vary order = 0;
+    stack[1] <- 1;
+    cursor[1] <- nodes[units[1].root].child;
+    units[1].order <- -1;
+    cycle depth > 0 {
+        bind id = stack[depth];
+        bind edge = cursor[depth];
+        when nodes[edge].kind == "use" {
+            bind target = nodes[edge].target;
+            cursor[depth] <- nodes[edge].next;
+            when units[target].order == -1 {
+                give Err(Error(units[id].path, 501, t[nodes[edge].first].pos - units[id].raw));
+            }
+            when units[target].order == 0 {
+                depth <- depth + 1;
+                stack[depth] <- target;
+                cursor[depth] <- nodes[units[target].root].child;
+                units[target].order <- -1;
+            }
+        } else {
+            order <- order + 1;
+            units[id].order <- order;
+            depth <- depth - 1;
+        }
+    }
+    give Ok(order);
+}
+
+task member(nodes: []ast::Node, t: []lexer::Token, data: []i64, root: i64, name: lexer::Token) -> Result[i64, lexer::Issue] {
+    vary i = nodes[root].child;
+    cycle i != 0 {
+        bind n = nodes[i];
+        when n.kind != "use" {
+            when same(data, t[n.pivot], name) {
+                when t[n.first].kind != 286 { give Err(lexer::Issue(509, name.pos)); }
+                give Ok(i);
+            }
+        }
+        i <- n.next;
+    }
+    give Err(lexer::Issue(510, name.pos));
+}
+
+task qualified(n: ast::Node) -> bool {
+    when n.pivot != n.first + 3 { give false; }
+    when n.kind == "name" { give true; }
+    when n.kind == "call" { give true; }
+    give n.kind == "type";
+}
+
+task resolve(unit: Unit, units: []Unit, nodes: mut []ast::Node, t: []lexer::Token, data: []i64) -> Result[i64, lexer::Issue] {
+    bind first = nodes[unit.root].child;
+    vary i = unit.first;
+    vary linked = 0;
+    cycle i < unit.root {
+        bind n = nodes[i];
+        when qualified(n) {
+            bind alias = t[n.first];
+            bind edge = alias_node(nodes[:], t, data, first, 0, alias);
+            when edge == 0 { give Err(lexer::Issue(511, alias.pos)); }
+            bind root = units[nodes[edge].target].root;
+            bind decl = member(nodes[:], t, data, root, t[n.pivot])?;
+            nodes[i].target <- decl;
+            linked <- linked + 1;
+        }
+        i <- i + 1;
+    }
+    give Ok(linked);
+}
+
+pub task load(entry: text, library: text, units: mut []Unit, nodes: mut []ast::Node, t: mut []lexer::Token, data: mut []i64) -> Result[Size, Error] {
+    when len(units) <= MaxFiles { give Err(Error(entry, 502, 0)); }
+    when len(nodes) < NodeSlots { give Err(Error(entry, 204, 0)); }
+    when len(t) < TokenSlots { give Err(Error(entry, 105, 0)); }
+    when len(data) < lexer::MaxBytes { give Err(Error(entry, 101, 0)); }
+    nodes[0] <- ast::empty();
+    bind dir = directory(entry);
+    units[1] <- Unit(entry, 0, 0, 0, 0);
+    vary used = Size(1, 0, 0, 0);
+    vary i = 1;
+    cycle i <= used.files {
+        bind path = units[i].path;
+        bind start = used.bytes_used;
+        bind base = used.nodes;
+        match fs::read_text(path) {
+            Ok(s) {
+                match append_file(s, i, used, data, t, nodes) {
+                    Ok(size) { used <- size; }
+                    Err(problem) { give Err(Error(path, problem.code, problem.pos)); }
+                }
+            }
+            Err(reason) { give Err(Error(path, 503, 0)); }
+        }
+        units[i] <- Unit(path, start, base + 1, used.nodes, 0);
+        match imports(dir, library, i, used.files, units, nodes, t[:], data[:]) {
+            Ok(count) { used.files <- count; }
+            Err(issue) { give Err(Error(path, issue.code, issue.pos - start)); }
+        }
+        i <- i + 1;
+    }
+    bind sorted = sort_units(units, nodes[:], t[:])?;
+    i <- 1;
+    cycle i <= sorted {
+        bind unit = units[i];
+        match resolve(unit, units[:], nodes, t[:], data[:]) {
+            Ok(count) {}
+            Err(issue) { give Err(Error(unit.path, issue.code, issue.pos - unit.raw)); }
+        }
+        i <- i + 1;
+    }
+    give Ok(used);
+}
