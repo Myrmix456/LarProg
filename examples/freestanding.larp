@@ -1,0 +1,9 @@
+use std.collections as seq;
+
+task main() -> i64 {
+    vary data = [12, 20, 10];
+    bind count = seq::reverse[i64](edit(data));
+    show "LarProg";
+    show seq::sum(data[:count]);
+    give 0;
+}

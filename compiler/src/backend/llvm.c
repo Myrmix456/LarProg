@@ -83,7 +83,7 @@ static int element_width(int type) {
   int elem = layouts[type].elem;
   return elem < FIRST_TYPE ? 8 : layouts[elem].size;
 }
-void llvm(FILE *out, int entry) {
+void llvm(FILE *out, int entry, bool freestanding) {
   for (int j = FIRST_TYPE; j < last_type; j++) {
     Layout *l = &layouts[j];
     if (l->storage)
@@ -131,7 +131,10 @@ void llvm(FILE *out, int entry) {
         args = true;
     if (args)
       OUT("declare void @lp_set_args(i32, ptr)\n");
-    OUT("define i32 @main(i32 %%argc, ptr %%argv) {\n");
+    if (freestanding)
+      OUT("define i32 @lp_start() {\n");
+    else
+      OUT("define i32 @main(i32 %%argc, ptr %%argv) {\n");
     if (args)
       OUT(" call void @lp_set_args(i32 %%argc, ptr %%argv)\n");
     OUT(" %%v = call i64 @.f%d()\n %%r = trunc i64 %%v "
@@ -378,6 +381,9 @@ void llvm(FILE *out, int entry) {
     case SUB:
       OUT(" %%v%d = call ptr @lp_sub(ptr %%v%d, i64 %%v%d, i64 %%v%d)\n", i, x,
           y, s.z);
+      break;
+    case WORKER:
+      OUT(" %%v%d = ptrtoint ptr @.f%d to i64\n", i, x);
       break;
     case CALL:
       if (x < 0) {

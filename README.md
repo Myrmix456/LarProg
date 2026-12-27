@@ -69,6 +69,26 @@ build заменяет одноимённый исполняемый файл в
 
 [source.larp](examples/source.larp) получает путь через `os::arg(0)`, читает файл с помощью `fs::read_text` и выводит содержимое. При запуске через `larc run` ставьте параметры компилятора до `--`, а аргументы программы после него. Готовому исполняемому файлу передавайте путь напрямую.
 
+## Потоки и TCP
+
+```powershell
+& $larc run examples/threads.larp
+& $larc run examples/sync.larp -O3
+& $larc run examples/network.larp -O2
+```
+
+[Два потока](examples/threads.larp) возвращают в сумме 42. [Общий счётчик](examples/sync.larp) достигает 4000. [TCP-клиент](examples/network.larp) обменивается байтами с локальным сервером и получает 255. Все три примера требуют обычной сборки. [Справочник](std/README.md#потоки-и-синхронизация) описывает управление ресурсами.
+
+## Сборка без CRT
+
+```powershell
+& $larc check examples/freestanding.larp --freestanding
+& $larc run examples/freestanding.larp --freestanding -O3
+& $larc build examples/freestanding.larp --freestanding --target x86_64-linux
+```
+
+[Пример](examples/freestanding.larp) разворачивает массив через изменяемый срез и выводит `LarProg` и `42`. Для кросс-сборки нужен Zig. Программа использует системные вызовы Linux или Kernel32 в Windows. [Ограничения режима](docs/specification/README.md#freestanding) проверяются и в команде check.
+
 ## Возможности 0.5.0
 
 ```powershell
@@ -77,7 +97,7 @@ build заменяет одноимённый исполняемый файл в
 "40" | & $larc run examples/stdlib.larp -O2
 ```
 
-[Константы](examples/constants.larp) задают размер массива и собирают строку LarProg при компиляции. [Программа FFI](examples/ffi.larp) передаёт адрес в [C](examples/ffi.c) и принимает обратный вызов. Она выводит 7, −42 и 42. [Пример библиотеки](examples/stdlib.larp) разбирает ввод, изменяет срез и возвращает сумму 42. [Справочник по девяти модулям](std/README.md).
+[Константы](examples/constants.larp) задают размер массива и собирают строку LarProg при компиляции. [Программа FFI](examples/ffi.larp) передаёт адрес в [C](examples/ffi.c) и принимает обратный вызов. Она выводит 7, −42 и 42. [Пример библиотеки](examples/stdlib.larp) разбирает ввод, изменяет срез и возвращает сумму 42. [Справочник по модулям](std/README.md).
 
 ## Возможности 0.4.0
 

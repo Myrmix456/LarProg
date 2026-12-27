@@ -10,8 +10,10 @@ typedef struct Block {
   struct Block *prev;
   char data[];
 } Block;
-static Block *head;
-static int registered;
+static _Thread_local Block *head;
+static _Thread_local int registered;
+// Worker threads release their own region on return instead of at process exit.
+void lp_worker_begin(void) { registered = 1; }
 void *lp_mark(void) { return head; }
 void lp_reset(void *mark) {
   while (head != mark) {

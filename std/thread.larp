@@ -1,0 +1,21 @@
+extern "C" task larstd_spawn(worker: i64, argument: i64) -> i64;
+extern "C" task larstd_join(id: i64, result: *i64) -> i64;
+
+pub record Thread { id: i64; }
+
+// The compiler accepts only task names in the first position.
+pub task spawn(worker: i64, argument: i64) -> Result[Thread, text] {
+    unsafe {
+        bind id = larstd_spawn(worker, argument);
+        when id == 0 { give Err("cannot start thread"); }
+        give Ok(Thread(id));
+    }
+}
+
+pub task join(handle: Thread) -> Result[i64, text] {
+    vary result = 0;
+    unsafe {
+        when larstd_join(handle.id, &result) == 0 { give Err("cannot join thread"); }
+    }
+    give Ok(result);
+}

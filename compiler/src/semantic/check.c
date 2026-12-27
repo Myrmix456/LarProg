@@ -336,6 +336,24 @@ static void expression(Node *n, int depth) {
     n->type = f->type;
     int loan_base = loan_count;
     Node *arg = n->a, *p = f->a;
+    // Only the standard spawn wrapper may receive a task address.
+    if (named(f->t, "spawn") &&
+        !strcmp(files[f->t.unit], ROOT_PATH "/std/thread.larp")) {
+      Node *worker = functions;
+      if (!arg || arg->op != ID)
+        FAIL(n->t, 391, "invalid thread worker", "pass a task name");
+      while (worker && (worker->spec || !same_global(worker->t, arg->t)))
+        worker = worker->next;
+      if (!worker || worker->abi || worker->type != I64 || !worker->a ||
+          worker->a->next || worker->a->type != I64)
+        FAIL(n->t, 391, "invalid thread worker",
+             "pass a task worker(value: i64) -> i64");
+      arg->op = WORKER;
+      arg->type = I64;
+      arg->id = worker->id;
+      arg = arg->next;
+      p = p->next;
+    }
     for (; arg && p; arg = arg->next, p = p->next) {
       expression(arg, depth + 1);
       expect(arg, p->type);

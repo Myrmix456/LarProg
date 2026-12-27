@@ -113,9 +113,27 @@ static bool link_input(const char *path) {
   return IS(ext, ".c") || IS(ext, ".obj") || IS(ext, ".o") || IS(ext, ".lib") ||
          IS(ext, ".a") || IS(ext, ".so");
 }
+static void check_freestanding(void) {
+  Token task = tokens[0];
+  for (int i = 1; i < length; ++i) {
+    Inst s = ir[i];
+    int k = s.op;
+    if (k == TASK)
+      task = s.symbol;
+    if (s.abi == LP_EXTERN)
+      FAIL(task, 387, "freestanding: external import", "remove extern tasks or build without --freestanding");
+    if (k == NEW_BUF || k == NEW_POOL || k == NEW_ARENA || k == CARVE || k == CLAIM)
+      FAIL(task, 388, "freestanding: dynamic allocation", "use fixed arrays and slices");
+    if (k == LP_INPUT || (k == CALL && s.x < 0))
+      FAIL(task, 389, "freestanding: input unavailable", "remove read and input");
+    if (k == CONCAT || k == SUB)
+      FAIL(task, 390, "freestanding: dynamic text allocation", "use constant text expressions");
+  }
+}
+
 static int usage(int rc) {
   puts("larc build|run|check|fmt FILE.larp [-O0|-O1|-O2|-O3|-Os]\n"
-       "  [--emit-obj] [--link FILE] [--emit-ir] [--emit-asm] [--target "
+       "  [--freestanding] [--emit-obj] [--link FILE] [--emit-ir] [--emit-asm] [--target "
        "x86_64-linux|x86_64-windows]\n"
        "larc run FILE.larp [options] -- [arguments...]\n"
        "larc check FILE.larp --lib (no main required)\nlarc test | --version | "
@@ -142,7 +160,7 @@ int main(int argc, char **argv) {
   const char *file = argv[2], *opt = "-O0", *target = HOST;
   const char *links[8];
   int linked = 0, first_arg = argc;
-  bool object = false;
+  bool object = false, freestanding = false;
   bool keep = false, assembly = false, library = false;
   for (int i = 3; i < argc; i++) {
     const char *a = argv[i];
@@ -150,7 +168,9 @@ int main(int argc, char **argv) {
       first_arg = i + 1;
       break;
     }
-    if (IS(a, "--emit-obj") && IS(argv[1], "build"))
+    if (IS(a, "--freestanding") && !fmt)
+      freestanding = true;
+    else if (IS(a, "--emit-obj") && IS(argv[1], "build"))
       object = true;
     else if (IS(a, "--link") && !check && !fmt && i + 1 < argc && linked < 8 &&
              link_input(argv[i + 1]))
@@ -167,6 +187,10 @@ int main(int argc, char **argv) {
       opt = a;
     else
       return usage(1);
+  }
+  if (freestanding && (object || linked || library || first_arg < argc)) {
+    fputs("--freestanding requires a standalone program without arguments or link inputs\n", stderr);
+    return 1;
   }
   if (object && linked)
     return usage(1);
@@ -209,9 +233,13 @@ int main(int argc, char **argv) {
       FAIL(tokens[0], 386, "no C exports",
            "add export task to the object module");
   }
-  if (check)
+  if (check && !freestanding)
     return 0;
   lower(tree);
+  if (freestanding)
+    check_freestanding();
+  if (check)
+    return 0;
   if (opt[2] != '0')
     fold();
   char dir[64], ll[128], bin[128], output[256], asmpath[256], irpath[256];
@@ -232,7 +260,7 @@ int main(int argc, char **argv) {
     perror(ll);
     goto cleanup;
   }
-  llvm(out, object ? -1 : entry->id);
+  llvm(out, object ? -1 : entry->id, freestanding);
   int failed = ferror(out);
   if (fclose(out) || failed) {
     perror(ll);
@@ -262,14 +290,24 @@ int main(int argc, char **argv) {
     if (execute(args))
       goto cleanup;
   }
+  bool threads = false, sync = false, net = false;
   bool platform = false, memory = false, text = false, io = false,
        fault = false;
   for (int i = 1; i < length; i++) {
     int k = ir[i].op;
     Token name = ir[i].symbol;
     if (ir[i].abi == LP_EXTERN && !strncmp(files[name.unit], ROOT_PATH "/std/",
-                                           sizeof(ROOT_PATH "/std/") - 1))
-      platform = true;
+                                           sizeof(ROOT_PATH "/std/") - 1)) {
+      const char *path = files[name.unit];
+      if (IS(path, ROOT_PATH "/std/thread.larp"))
+        threads = true;
+      else if (IS(path, ROOT_PATH "/std/sync.larp"))
+        sync = true;
+      else if (IS(path, ROOT_PATH "/std/net.larp"))
+        net = true;
+      else
+        platform = true;
+    }
     if (k == NEW_BUF || k == NEW_ARENA || k == CARVE || k == RELEASE)
       memory = true;
     if ((k >= CONCAT && k <= SUB) ||
@@ -282,9 +320,49 @@ int main(int argc, char **argv) {
   }
   if (object)
     args[n++] = "-c";
-  else {
+  else if (freestanding) {
+    args[n++] = "-ffreestanding";
+    // Zig debug mode otherwise inserts dependencies on the UBSan runtime.
+    args[n++] = "-fno-sanitize=all";
+#ifdef USE_ZIG
+    args[n++] = "-Wno-unused-command-line-argument";
+#endif
+    args[n++] = "-fno-stack-protector";
+    args[n++] = "-nostdlib";
+    args[n++] = ROOT_PATH "/runtime/freestanding.c";
+    if (win) {
+#ifdef USE_ZIG
+      args[n++] = "-Wl,-e,mainCRTStartup";
+      args[n++] = "-Wl,--subsystem,console";
+      args[n++] = "-lkernel32";
+#else
+      args[n++] = "-Wl,/entry:mainCRTStartup,/subsystem:console";
+      args[n++] = "kernel32.lib";
+#endif
+    } else {
+      args[n++] = "-static";
+    }
+  } else {
     for (int j = 0; j < linked; j++)
       args[n++] = links[j];
+    if (threads) {
+      args[n++] = ROOT_PATH "/std/thread.c";
+      text = true;
+    }
+    if (sync)
+      args[n++] = ROOT_PATH "/std/sync.c";
+    if (net) {
+      args[n++] = ROOT_PATH "/std/net.c";
+      if (win) {
+#ifdef USE_ZIG
+        args[n++] = "-lws2_32";
+#else
+        args[n++] = "ws2_32.lib";
+#endif
+      }
+    }
+    if ((threads || sync || net) && !win)
+      args[n++] = "-pthread";
     if (platform)
       args[n++] = ROOT_PATH "/std/platform.c";
     if (memory)

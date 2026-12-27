@@ -1,0 +1,62 @@
+use std.net;
+use std.thread;
+
+task next_byte(sock: net::Socket) -> Result[i64, text] {
+    bind item = net::receive(sock)?;
+    match item {
+        Data(value) { give Ok(value); }
+        End { give Err("unexpected EOF"); }
+    }
+}
+
+task reply(sock: net::Socket) -> Result[i64, text] {
+    bind first = next_byte(sock)?;
+    bind second = next_byte(sock)?;
+    bind last = next_byte(sock)?;
+    when first != 76 { give Err("expected L"); }
+    when second != 80 { give Err("expected P"); }
+    when last != 0 { give Err("expected zero"); }
+    give net::send_byte(sock, 255);
+}
+
+task worker(id: i64) -> i64 {
+    bind sock = net::Socket(id);
+    bind result = reply(sock);
+    bind closed = net::close(sock);
+    match result {
+        Ok(n) { give n; }
+        Err(reason) { give -1; }
+    }
+}
+
+task exchange() -> Result[i64, text] {
+    const Host = "127.0.0.1";
+    bind server = net::listen(Host, 0)?;
+    bind port = net::local_port(server)?;
+    bind client = net::connect(Host, port)?;
+    bind peer = net::accept(server)?;
+    bind stopped = net::close(server)?;
+    bind job = thread::spawn(worker, peer.id)?;
+    bind sent = net::send(client, "LP")?;
+    bind zero = net::send_byte(client, 0)?;
+    bind response = next_byte(client)?;
+    bind eof = net::receive(client)?;
+    match eof {
+        Data(extra) { give Err("unexpected data"); }
+        End {}
+    }
+    bind done = net::close(client)?;
+    bind count = thread::join(job)?;
+    when count != 1 { give Err("worker failed"); }
+    match net::close(client) {
+        Ok(again) { give Err("closed twice"); }
+        Err(reason) { give Ok(response); }
+    }
+}
+
+task main() -> i64 {
+    match exchange() {
+        Ok(value) { show value; give 0; }
+        Err(reason) { show reason; give 1; }
+    }
+}

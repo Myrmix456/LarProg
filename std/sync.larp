@@ -1,0 +1,54 @@
+extern "C" task larstd_cell(value: i64) -> i64;
+extern "C" task larstd_sync(id: i64, op: i64, value: i64, out: *i64) -> i64;
+
+pub record Mutex { id: i64; }
+
+pub task mutex(initial: i64) -> Result[Mutex, text] {
+    unsafe {
+        bind id = larstd_cell(initial);
+        when id == 0 { give Err("mutex capacity exceeded"); }
+        give Ok(Mutex(id));
+    }
+}
+
+task apply(m: Mutex, op: i64, value: i64) -> Result[i64, text] {
+    vary result = 0;
+    unsafe {
+        when larstd_sync(m.id, op, value, &result) == 0 {
+            give Err("invalid mutex or ownership");
+        }
+    }
+    give Ok(result);
+}
+
+pub task load(m: Mutex) -> Result[i64, text] {
+    give apply(m, 0, 0);
+}
+
+pub task store(m: Mutex, value: i64) -> Result[i64, text] {
+    give apply(m, 1, value);
+}
+
+pub task add(m: Mutex, value: i64) -> Result[i64, text] {
+    give apply(m, 2, value);
+}
+
+pub task lock(m: Mutex) -> Result[bool, text] {
+    bind status = apply(m, 3, 0)?;
+    give Ok(true);
+}
+
+pub task unlock(m: Mutex) -> Result[bool, text] {
+    bind status = apply(m, 4, 0)?;
+    give Ok(true);
+}
+
+pub task close(m: Mutex) -> Result[bool, text] {
+    bind status = apply(m, 5, 0)?;
+    give Ok(true);
+}
+
+pub task try_lock(m: Mutex) -> Result[bool, text] {
+    bind status = apply(m, 6, 0)?;
+    give Ok(status == 1);
+}

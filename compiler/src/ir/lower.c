@@ -84,8 +84,8 @@ static int value(Node *n) {
     }
     return emit(CALL, n->id, first, 0, n->type);
   }
-  if (k == ID)
-    return emit(ID, n->id, 0, 0, n->type);
+  if (k == ID || k == WORKER)
+    return emit(k, n->id, 0, 0, n->type);
   if (k == '&')
     return emit('&', n->a->id, 0, 0, PTR);
   int a = value(n->a);

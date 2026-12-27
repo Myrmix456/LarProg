@@ -1,0 +1,25 @@
+use std.thread;
+
+task twice(value: i64) -> i64 {
+    bind message = "worker" + "!";
+    when len(message) != 7 { give -1; }
+    give value * 2;
+}
+
+task compute() -> Result[i64, text] {
+    bind a = thread::spawn(twice, 10)?;
+    bind b = thread::spawn(twice, 11)?;
+    bind x = thread::join(a)?;
+    bind y = thread::join(b)?;
+    match thread::join(a) {
+        Ok(unexpected) { give Err("joined twice"); }
+        Err(reason) { give Ok(x + y); }
+    }
+}
+
+task main() -> i64 {
+    match compute() {
+        Ok(value) { show value; give 0; }
+        Err(message) { show message; give 1; }
+    }
+}

@@ -1,0 +1,48 @@
+use std.thread;
+use std.sync;
+
+task increment(id: i64) -> Result[i64, text] {
+    bind m = sync::Mutex(id);
+    vary i = 0;
+    cycle i < 1000 {
+        bind held = sync::lock(m)?;
+        bind old = sync::load(m)?;
+        bind written = sync::store(m, old + 1)?;
+        bind released = sync::unlock(m)?;
+        bind updated = sync::add(m, 1)?;
+        i <- i + 1;
+    }
+    give Ok(i);
+}
+
+task worker(id: i64) -> i64 {
+    match increment(id) {
+        Ok(n) { give n; }
+        Err(reason) { give -1; }
+    }
+}
+
+task compute() -> Result[i64, text] {
+    bind m = sync::mutex(0)?;
+    bind held = sync::lock(m)?;
+    bind a = thread::spawn(worker, m.id)?;
+    bind b = thread::spawn(worker, m.id)?;
+    when sync::try_lock(m)? { give Err("recursive lock"); }
+    bind released = sync::unlock(m)?;
+    bind x = thread::join(a)?;
+    bind y = thread::join(b)?;
+    when x + y != 2000 { give Err("worker failed"); }
+    bind total = sync::load(m)?;
+    bind closed = sync::close(m)?;
+    match sync::load(m) {
+        Ok(value) { give Err("stale handle"); }
+        Err(reason) { give Ok(total); }
+    }
+}
+
+task main() -> i64 {
+    match compute() {
+        Ok(n) { show n; give 0; }
+        Err(reason) { show reason; give 1; }
+    }
+}

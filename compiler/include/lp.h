@@ -120,6 +120,7 @@ enum {
   CLEAR_OWNER,
   PACK_CASE,
   CASE_TAG,
+  WORKER,
   UNPACK_CASE,
   BUF_TYPE = 700,
   POOL_TYPE,
@@ -180,5 +181,5 @@ extern int length;
 extern bool dynamic_text, escaping_text;
 void lower(Node *list);
 void fold(void);
-void llvm(FILE *out, int entry);
+void llvm(FILE *out, int entry, bool freestanding);
 #endif

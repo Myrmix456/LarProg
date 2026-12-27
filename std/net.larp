@@ -1,0 +1,74 @@
+extern "C" task larstd_tcp(host: text, port: i64, server: i64) -> i64;
+extern "C" task larstd_accept(id: i64) -> i64;
+extern "C" task larstd_port(id: i64) -> i64;
+extern "C" task larstd_send(id: i64, data: text) -> i64;
+extern "C" task larstd_send_byte(id: i64, value: i64) -> i64;
+extern "C" task larstd_recv(id: i64) -> i64;
+extern "C" task larstd_disconnect(id: i64) -> i64;
+
+pub record Socket { id: i64; }
+pub choice Byte { Data(i64); End; }
+
+pub task listen(host: text, port: i64) -> Result[Socket, text] {
+    unsafe {
+        bind id = larstd_tcp(host, port, 1);
+        when id == 0 { give Err("listen failed"); }
+        give Ok(Socket(id));
+    }
+}
+
+pub task connect(host: text, port: i64) -> Result[Socket, text] {
+    unsafe {
+        bind id = larstd_tcp(host, port, 0);
+        when id == 0 { give Err("connect failed"); }
+        give Ok(Socket(id));
+    }
+}
+
+pub task local_port(sock: Socket) -> Result[i64, text] {
+    unsafe {
+        bind port = larstd_port(sock.id);
+        when port == 0 { give Err("port unavailable"); }
+        give Ok(port);
+    }
+}
+
+pub task accept(listener: Socket) -> Result[Socket, text] {
+    unsafe {
+        bind id = larstd_accept(listener.id);
+        when id == 0 { give Err("accept failed"); }
+        give Ok(Socket(id));
+    }
+}
+
+pub task send(sock: Socket, data: text) -> Result[i64, text] {
+    unsafe {
+        bind n = larstd_send(sock.id, data);
+        when n < 0 { give Err("send failed"); }
+        give Ok(n);
+    }
+}
+
+pub task send_byte(sock: Socket, value: i64) -> Result[i64, text] {
+    unsafe {
+        bind n = larstd_send_byte(sock.id, value);
+        when n < 0 { give Err("send byte failed"); }
+        give Ok(n);
+    }
+}
+
+pub task receive(sock: Socket) -> Result[Byte, text] {
+    unsafe {
+        bind b = larstd_recv(sock.id);
+        when b == -1 { give Ok(Byte.End); }
+        when b < 0 { give Err("receive failed"); }
+        give Ok(Byte.Data(b));
+    }
+}
+
+pub task close(sock: Socket) -> Result[bool, text] {
+    unsafe {
+        when larstd_disconnect(sock.id) == 0 { give Err("close failed"); }
+        give Ok(true);
+    }
+}

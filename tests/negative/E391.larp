@@ -1,0 +1,6 @@
+use std.thread;
+task wrong(x: bool) -> i64 { give 0; }
+task main() -> i64 {
+    bind job = thread::spawn(wrong, 1);
+    give 0;
+}
