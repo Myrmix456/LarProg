@@ -1,0 +1,19 @@
+use std.fs;
+use std.os;
+
+task load_source() -> Result[text, text] {
+    bind path = os::arg(0)?;
+    give fs::read_text(path);
+}
+
+task main() -> i64 {
+    when os::arg_count() != 1 {
+        show "usage: source FILE";
+        give 1;
+    }
+    match load_source() {
+        Ok(data) { show data; }
+        Err(message) { show message; give 1; }
+    }
+    give 0;
+}

@@ -56,6 +56,7 @@ larc --version
 larc check examples/main.larp
 larc fmt examples/main.larp
 larc run examples/input.lar
+larc run examples/source.larp -- examples/main.larp
 larc build examples/main.larp -O3 --emit-ir --emit-asm
 larc build examples/main.larp --target x86_64-linux
 larc build examples/main.larp --target x86_64-windows
@@ -63,6 +64,10 @@ larc test
 ```
 
 build заменяет одноимённый исполняемый файл в текущей папке, дополнительные .ll и .s содержат LLVM IR до проходов LLVM и итоговый ассемблер. Используйте отдельную папку вывода, если имена совпадают с существующими файлами. run запускает временный бинарник для своей ОС. Кросс-сборка требует Zig. Уровни -O0 по умолчанию, -O1, -O2, -O3, -Os. fmt нормализует отступы и конечные пробелы, результат идёт в stdout. test запускает CTest этого проекта.
+
+## Чтение исходного файла
+
+[source.larp](examples/source.larp) получает путь через `os::arg(0)`, читает файл с помощью `fs::read_text` и выводит содержимое. При запуске через `larc run` ставьте параметры компилятора до `--`, а аргументы программы после него. Готовому исполняемому файлу передавайте путь напрямую.
 
 ## Возможности 0.5.0
 

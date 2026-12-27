@@ -2,6 +2,9 @@
 #include <string.h>
 void *lp_mark(void);
 void lp_reset(void *);
+void lp_set_args(int, char **);
+int64_t larstd_arg_count(void);
+const char *lp_arg(int64_t, int64_t *);
 const char *lp_concat(const char *, const char *);
 const char *lp_sub(const char *, int64_t, int64_t);
 int64_t lp_chars(const char *);
@@ -16,6 +19,18 @@ void *lp_claim(void *, int64_t, int64_t);
 void *lp_map(void *);
 void lp_return(void *, void *, int64_t);
 int main(void) {
+  char *args[] = {"program", "\xd1\x97", "\xf0\x9f", NULL};
+  int64_t status;
+  lp_set_args(3, args);
+  if (larstd_arg_count() != 2 || strcmp(lp_arg(0, &status), args[1]) || status)
+    return 8;
+  if (*lp_arg(1, &status) || status != 2)
+    return 9;
+  if (*lp_arg(INT64_MAX, &status) || status != 1)
+    return 10;
+  lp_set_args(0, NULL);
+  if (larstd_arg_count() || *lp_arg(0, &status) || status != 1)
+    return 11;
   int64_t init[] = {4, 8};
   int64_t *cells = lp_buffer(5, sizeof(init), init);
   cells[2] = 6;

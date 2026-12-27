@@ -24,17 +24,41 @@
 #define IS(a, b) (strcmp(a, b) == 0)
 static int execute(const char **args) {
 #ifdef _WIN32
-  const char *q[32];
-  char buf[32][2048];
-  int i = 0;
-  for (; args[i]; i++) {
-    if (strchr(args[i], '"') || strlen(args[i]) > 2000)
-      return 1;
-    snprintf(buf[i], sizeof buf[i], "\"%s\"", args[i]);
-    q[i] = buf[i];
+  // _spawnvp joins its arguments. Quote for the child CRT, doubling
+  // backslashes before literal quotes and the closing delimiter.
+  size_t count = 0, size = 0;
+  while (args[count])
+    size += 2 * strlen(args[count++]) + 3;
+  const char **q = malloc((count + 1) * sizeof *q);
+  char *buf = malloc(size);
+  if (!q || !buf) {
+    free(q);
+    free(buf);
+    return 1;
   }
-  q[i] = NULL;
+  char *out = buf;
+  for (size_t i = 0; i < count; i++) {
+    q[i] = out;
+    *out++ = '"';
+    size_t slashes = 0;
+    for (const char *p = args[i]; ; p++) {
+      if (*p == '"' || !*p) {
+        memset(out, '\\', slashes);
+        out += slashes;
+        if (!*p)
+          break;
+        *out++ = '\\';
+      }
+      *out++ = *p;
+      slashes = *p == '\\' ? slashes + 1 : 0;
+    }
+    *out++ = '"';
+    *out++ = 0;
+  }
+  q[count] = NULL;
   intptr_t status = _spawnvp(_P_WAIT, args[0], q);
+  free(buf);
+  free(q);
   if (status == -1) {
     perror(args[0]);
     return 1;
@@ -93,6 +117,7 @@ static int usage(int rc) {
   puts("larc build|run|check|fmt FILE.larp [-O0|-O1|-O2|-O3|-Os]\n"
        "  [--emit-obj] [--link FILE] [--emit-ir] [--emit-asm] [--target "
        "x86_64-linux|x86_64-windows]\n"
+       "larc run FILE.larp [options] -- [arguments...]\n"
        "larc check FILE.larp --lib (no main required)\nlarc test | --version | "
        "--help\nfmt writes to stdout. build writes to "
        "the current directory.");
@@ -116,11 +141,15 @@ int main(int argc, char **argv) {
     return usage(1);
   const char *file = argv[2], *opt = "-O0", *target = HOST;
   const char *links[8];
-  int linked = 0;
+  int linked = 0, first_arg = argc;
   bool object = false;
   bool keep = false, assembly = false, library = false;
   for (int i = 3; i < argc; i++) {
     const char *a = argv[i];
+    if (run && IS(a, "--")) {
+      first_arg = i + 1;
+      break;
+    }
     if (IS(a, "--emit-obj") && IS(argv[1], "build"))
       object = true;
     else if (IS(a, "--link") && !check && !fmt && i + 1 < argc && linked < 8 &&
@@ -243,7 +272,8 @@ int main(int argc, char **argv) {
       platform = true;
     if (k == NEW_BUF || k == NEW_ARENA || k == CARVE || k == RELEASE)
       memory = true;
-    if (k >= CONCAT && k <= SUB)
+    if ((k >= CONCAT && k <= SUB) ||
+        (ir[i].abi == LP_EXTERN && ir[i].type == LP_TEXT))
       text = true;
     if (k == STR || k == SHOW || (k == CALL && ir[i].x < 0))
       io = true;
@@ -285,8 +315,8 @@ int main(int argc, char **argv) {
 #endif
   }
   if (run) {
-    const char *cmd[] = {bin, NULL};
-    rc = execute(cmd);
+    argv[first_arg - 1] = bin;
+    rc = execute((const char **)(argv + first_arg - 1));
   } else {
 #ifdef _WIN32
     if (!MoveFileExA(bin, output, MOVEFILE_REPLACE_EXISTING)) {

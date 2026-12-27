@@ -1,5 +1,16 @@
 extern "C" task larstd_write(path: text, data: text, append_mode: i64) -> i64;
 extern "C" task larstd_size(path: text) -> i64;
+extern "C" task lp_read_text(path: text, status: *i64) -> text;
+
+pub task read_text(path: text) -> Result[text, text] {
+    vary status = 0;
+    unsafe {
+        bind data = lp_read_text(path, &status);
+        when status == 2 { give Err("invalid UTF-8 text"); }
+        when status != 0 { give Err("read failed"); }
+        give Ok(data);
+    }
+}
 
 task store(path: text, data: text, mode: i64) -> Result[i64, text] {
     unsafe {

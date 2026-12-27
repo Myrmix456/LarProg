@@ -1,0 +1,13 @@
+use std.os;
+
+task main() -> i64 {
+    vary i = -1;
+    cycle i <= os::arg_count() {
+        match os::arg(i) {
+            Ok(value) { show value; }
+            Err(message) { show message; }
+        }
+        i <- i + 1;
+    }
+    give 0;
+}

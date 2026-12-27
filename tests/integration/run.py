@@ -53,6 +53,30 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         platform = run("run", root/"tests/integration/platform.larp")
         assert platform.stdout == "1\n1\n1\n4\nsize failed\n", platform
         assert Path("sample.txt").read_bytes() == b"abc!"
+        args = ["", "-O2", "--", "a b", 'a"b', "end\\", *map(str, range(40))]
+        p = run("run", root/"tests/integration/args.larp", "--", *args)
+        error = "argument out of range\n"
+        assert p.stdout == error + "".join(a + "\n" for a in args) + error, p
+        source = root/"examples/source.larp"
+        assert run("run", source, "--", "sample.txt").stdout == "abc!\n"
+        run("build", source, "-O2")
+        reader = Path("source.exe" if os.name == "nt" else "source").resolve()
+        def read_source(params, status, output):
+            p = sp.run([reader, *params], capture_output=True, encoding="utf8", timeout=10)
+            assert (p.returncode, p.stdout) == (status, output + "\n"), p
+        read_source([], 1, "usage: source FILE")
+        read_source(["missing.txt"], 1, "read failed")
+        sample = Path("input file.txt")
+        for data in ("", "a" * 4096, "a" * 4095 + "🌍" + "ї" * 4096):
+            sample.write_bytes(data.encode())
+            read_source([sample], 0, data)
+        for invalid in (b"a\0b", b"\xc0\x80", b"\xed\xa0\x80", b"\xf0\x9f"):
+            sample.write_bytes(invalid)
+            read_source([sample], 1, "invalid UTF-8 text")
+        Path("invalid.larp").write_text('extern "C" task foreign_text() -> text;')
+        assert "E383" in run("check", "invalid.larp", "--lib", status=1).stderr
+        Path("invalid.larp").write_text('extern "C" task lp_arg(i: c_int, s: *i64) -> text;')
+        assert "E382" in run("check", "invalid.larp", "--lib", status=1).stderr
         run("build", root/"examples/stdlib.larp", "-O2")
         program = Path("stdlib.exe" if os.name == "nt" else "stdlib").resolve()
         for value, expected in [("+40", "42"), ("9223372036854775807", "42"),

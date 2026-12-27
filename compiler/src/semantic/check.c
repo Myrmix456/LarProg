@@ -683,10 +683,18 @@ Node *analyze_unit(Node *list, bool library) {
   for (Node *f = list; f; f = f->next) {
     f->id = index++;
     if (f->abi) {
-      if (named(f->t, "main") ||
-          (f->t.len >= 3 && !memcmp(source + f->t.pos, "lp_", 3)))
+      // Only these runtime imports return validated, region-safe text.
+      bool arg = named(f->t, "lp_arg");
+      bool input = f->abi == LP_EXTERN && f->type == LP_TEXT &&
+                   (arg || named(f->t, "lp_read_text")) && f->a &&
+                   f->a->type == (arg ? I64 : LP_TEXT) && !f->a->narrow &&
+                   f->a->next && f->a->next->type == PTR && !f->a->next->next;
+      if (input)
+        dynamic_text = true;
+      else if (named(f->t, "main") ||
+               (f->t.len >= 3 && !memcmp(source + f->t.pos, "lp_", 3)))
         FAIL(f->t, 382, "reserved C symbol", "avoid main and lp_ names");
-      if (f->type != I64 && f->type != LP_VOID)
+      if (!input && f->type != I64 && f->type != LP_VOID)
         FAIL(f->t, 383, "unsupported C result",
              "use i64, c_int or imported void");
       for (Node *p = f->a; p; p = p->next)

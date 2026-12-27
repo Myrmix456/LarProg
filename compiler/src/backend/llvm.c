@@ -69,7 +69,7 @@ static void bridge(FILE *out, int i) {
     else
       OUT(" %%v = trunc i64 %%r to i32\n ret i32 %%v\n");
   } else
-    OUT(" ret i64 %%r\n");
+    OUT(" ret %s %%r\n", ty(f.type));
   OUT("}\n");
 }
 void llvm(FILE *out, int entry) {
@@ -110,11 +110,22 @@ void llvm(FILE *out, int entry) {
         OUT("\\%02X", (unsigned)(unsigned char)strings[ir[i].x + j]);
       OUT("\\00\"\n");
     }
-  if (entry >= 0)
-    OUT("define i32 @main() {\n %%v = call i64 @.f%d()\n %%r = trunc i64 %%v "
+  if (entry >= 0) {
+    bool args = false;
+    for (int i = 1; i < length; i++)
+      if (ir[i].abi == LP_EXTERN && ir[i].symbol.len == 6 &&
+          !memcmp(source + ir[i].symbol.pos, "lp_arg", 6))
+        args = true;
+    if (args)
+      OUT("declare void @lp_set_args(i32, ptr)\n");
+    OUT("define i32 @main(i32 %%argc, ptr %%argv) {\n");
+    if (args)
+      OUT(" call void @lp_set_args(i32 %%argc, ptr %%argv)\n");
+    OUT(" %%v = call i64 @.f%d()\n %%r = trunc i64 %%v "
         "to "
         "i32\n ret i32 %%r\n}\n",
         entry);
+  }
   for (int i = 1; i < length; i++) {
     Inst s = ir[i];
     int k = s.op, x = s.x, y = s.y;

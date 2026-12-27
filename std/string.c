@@ -39,6 +39,71 @@ static char *reserve_text(size_t n) {
   p->data[n] = 0;
   return p->data;
 }
+static int valid_text(const char *p) {
+  while (*p)
+    if (decode_utf8(&p) < 0)
+      return 0;
+  return 1;
+}
+
+static int arg_count;
+static char **arguments;
+void lp_set_args(int argc, char **argv) {
+  arg_count = argc > 0 ? argc - 1 : 0;
+  arguments = argv;
+}
+int64_t larstd_arg_count(void) { return arg_count; }
+const char *lp_arg(int64_t index, int64_t *status) {
+  *status = 1;
+  if (index < 0 || index >= arg_count)
+    return "";
+  const char *value = arguments[index + 1];
+  if (!valid_text(value)) {
+    *status = 2;
+    return "";
+  }
+  *status = 0;
+  return value;
+}
+
+const char *lp_read_text(const char *path, int64_t *status) {
+  *status = 1;
+  FILE *file = fopen(path, "rb");
+  if (!file)
+    return "";
+  size_t n = 0, cap = 4096;
+  char *buf = malloc(cap + 1);
+  while (buf) {
+    n += fread(buf + n, 1, cap - n, file);
+    if (n < cap)
+      break;
+    char *next = cap <= (SIZE_MAX - 1) / 2 ? realloc(buf, cap * 2 + 1) : NULL;
+    if (!next) {
+      free(buf);
+      buf = NULL;
+      break;
+    }
+    buf = next;
+    cap *= 2;
+  }
+  int ok = buf && feof(file) && !ferror(file);
+  if (fclose(file) || !ok) {
+    free(buf);
+    return "";
+  }
+  buf[n] = 0;
+  if (memchr(buf, 0, n) || !valid_text(buf)) {
+    free(buf);
+    *status = 2;
+    return "";
+  }
+  char *result = reserve_text(n);
+  memcpy(result, buf, n);
+  free(buf);
+  *status = 0;
+  return result;
+}
+
 int64_t lp_chars(const char *p) {
   int64_t n = 0;
   while (*p) {

@@ -1,4 +1,21 @@
 extern "C" task larstd_has_env(name: text) -> i64;
+extern "C" task larstd_arg_count() -> i64;
+extern "C" task lp_arg(index: i64, status: *i64) -> text;
+
+pub task arg_count() -> i64 {
+    unsafe { give larstd_arg_count(); }
+}
+
+pub task arg(index: i64) -> Result[text, text] {
+    vary status = 0;
+    unsafe {
+        bind value = lp_arg(index, &status);
+        when status == 2 { give Err("invalid UTF-8 argument"); }
+        when status != 0 { give Err("argument out of range"); }
+        give Ok(value);
+    }
+}
+
 pub task has_env(name: text) -> bool {
     unsafe { give larstd_has_env(name) != 0; }
 }
