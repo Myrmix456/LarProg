@@ -2,11 +2,12 @@
 static const char *ty(int type) {
   if (type == LP_VOID)
     return "void";
-  if (type == LEASE_TYPE)
+  int storage = layouts[type].storage;
+  if (storage == LEASE_TYPE)
     return "{ ptr, i64, ptr }";
-  if (type == ARENA_TYPE || type == POOL_TYPE)
+  if (storage == ARENA_TYPE || storage == POOL_TYPE)
     return "ptr";
-  if (type == BUF_TYPE || type == REGION_TYPE)
+  if (storage == BUF_TYPE || storage == REGION_TYPE)
     return "{ ptr, i64 }";
   return type >= FIRST_TYPE                 ? layouts[type].code
          : (type == LP_TEXT || type == PTR) ? "ptr"
@@ -72,9 +73,21 @@ static void bridge(FILE *out, int i) {
     OUT(" ret %s %%r\n", ty(f.type));
   OUT("}\n");
 }
+static void initial_arg(FILE *out, int initial) {
+  if (initial)
+    OUT("ptr %%v%d)\n", initial);
+  else
+    OUT("ptr null)\n");
+}
+static int element_width(int type) {
+  int elem = layouts[type].elem;
+  return elem < FIRST_TYPE ? 8 : layouts[elem].size;
+}
 void llvm(FILE *out, int entry) {
   for (int j = FIRST_TYPE; j < last_type; j++) {
     Layout *l = &layouts[j];
+    if (l->storage)
+      continue;
     OUT("%s = type { ", ty(j));
     if (l->kind == SLICE)
       OUT("ptr, i64");
@@ -87,13 +100,13 @@ void llvm(FILE *out, int entry) {
         OUT("%s%s", p->id ? ", " : "", ty(p->type));
     OUT(" }\n");
   }
-  OUT("declare ptr @lp_pool(i64)\ndeclare ptr @lp_map(ptr)\ndeclare i64 "
+  OUT("declare ptr @lp_pool_typed(i64,i64)\ndeclare ptr @lp_map(ptr)\ndeclare i64 "
       "@lp_capacity(ptr)\n"
-      "declare ptr @lp_claim(ptr,i64,i64)\ndeclare void "
+      "declare ptr @lp_claim_typed(ptr,i64,i64,ptr)\ndeclare void "
       "@lp_return(ptr,ptr,i64)\n");
   OUT("declare ptr @lp_buffer(i64,i64,ptr)\n");
-  OUT("declare ptr @lp_heap(i64)\ndeclare ptr @lp_arena(i64)\ndeclare ptr "
-      "@lp_alloc(ptr,i64)\ndeclare void @lp_free(ptr)\n");
+  OUT("declare ptr @lp_arena_typed(i64,i64)\ndeclare ptr "
+      "@lp_alloc_typed(ptr,i64,ptr)\ndeclare void @lp_free(ptr)\n");
   OUT("declare ptr @lp_mark()\ndeclare void @lp_reset(ptr)\n");
   OUT("declare ptr @lp_input()\ndeclare i64 @lp_chars(ptr)\ndeclare i64 "
       "@lp_bytes(ptr)\n"
@@ -209,10 +222,9 @@ void llvm(FILE *out, int entry) {
       OUT(" call void @lp_reset(ptr %%v%d)\n", x);
       break;
     case NEW_ARENA:
-      OUT(" %%v%d = call ptr @lp_arena(i64 %%v%d)\n", i, x);
-      break;
     case NEW_POOL:
-      OUT(" %%v%d = call ptr @lp_pool(i64 %%v%d)\n", i, x);
+      OUT(" %%v%d = call ptr @%s(i64 %%v%d,i64 %d)\n", i,
+          k == NEW_POOL ? "lp_pool_typed" : "lp_arena_typed", x, element_width(s.type));
       break;
     case CLAIM: {
       const char *map = ty((int)s.num);
@@ -222,8 +234,9 @@ void llvm(FILE *out, int entry) {
       OUT(" %%used%d = insertvalue %s %%m%d, i64 %%cap%d, 1\n", i, map, i, i);
       OUT(" %%pos%d = call i64 @.f%d(%s %%used%d, i64 %%v%d)\n", i, s.z, map, i,
           y);
-      OUT(" %%buf%d = call ptr @lp_claim(ptr %%v%d,i64 %%pos%d,i64 %%v%d)\n", i,
+      OUT(" %%buf%d = call ptr @lp_claim_typed(ptr %%v%d,i64 %%pos%d,i64 %%v%d,", i,
           x, i, y);
+      initial_arg(out, s.initial);
       OUT(" %%part%d = insertvalue %s poison, ptr %%buf%d, 0\n", i, t, i);
       OUT(" %%pair%d = insertvalue %s %%part%d, i64 %%v%d, 1\n", i, t, i, y);
       OUT(" %%v%d = insertvalue %s %%pair%d, ptr %%v%d, 2\n", i, t, i, x);
@@ -231,18 +244,14 @@ void llvm(FILE *out, int entry) {
     }
     case NEW_BUF:
     case CARVE:
-      if (k == NEW_BUF && layouts[s.type].owning) {
-        int elem = layouts[s.type].elem;
-        OUT(" %%buf%d = call ptr @lp_buffer(i64 %%v%d,i64 %d,ptr ", i, x,
-            elem < FIRST_TYPE ? 8 : layouts[elem].size);
-        if (y)
-          OUT("%%v%d)\n", y);
-        else
-          OUT("null)\n");
-      } else if (k == NEW_BUF)
-        OUT(" %%buf%d = call ptr @lp_heap(i64 %%v%d)\n", i, x);
-      else
-        OUT(" %%buf%d = call ptr @lp_alloc(ptr %%v%d,i64 %%v%d)\n", i, x, y);
+      if (k == NEW_BUF) {
+        OUT(" %%buf%d = call ptr @lp_buffer(i64 %%v%d,i64 %d,", i, x,
+            element_width(s.type));
+        initial_arg(out, y);
+      } else {
+        OUT(" %%buf%d = call ptr @lp_alloc_typed(ptr %%v%d,i64 %%v%d,", i, x, y);
+        initial_arg(out, s.initial);
+      }
       OUT(" %%pair%d = insertvalue %s poison, ptr %%buf%d, 0\n", i, t, i);
       OUT(" %%v%d = insertvalue %s %%pair%d, i64 %%v%d, 1\n", i, t, i,
           k == NEW_BUF ? x : y);
@@ -252,13 +261,13 @@ void llvm(FILE *out, int entry) {
       break;
     case RELEASE:
       OUT(" %%drop%d = load %s, ptr %%a%d\n", i, t, x);
-      if (s.type == LEASE_TYPE) {
+      if (layouts[s.type].storage == LEASE_TYPE) {
         OUT(" %%raw%d = extractvalue %s %%drop%d, 0\n", i, t, i);
         OUT(" %%count%d = extractvalue %s %%drop%d, 1\n", i, t, i);
         OUT(" %%pool%d = extractvalue %s %%drop%d, 2\n", i, t, i);
         OUT(" call void @lp_return(ptr %%pool%d, ptr %%raw%d, i64 %%count%d)\n",
             i, i, i);
-      } else if (s.type == BUF_TYPE || layouts[s.type].owning) {
+      } else if (layouts[s.type].storage == BUF_TYPE) {
         OUT(" %%raw%d = extractvalue %s %%drop%d, 0\n", i, t, i);
         OUT(" call void @lp_free(ptr %%raw%d)\n", i);
       } else

@@ -128,15 +128,15 @@ enum {
   REGION_TYPE
 };
 typedef struct {
-  int kind, size, count, elem, spec;
-  bool has_text, mutable_view, owning, result;
+  int kind, size, count, elem, spec, storage;
+  bool has_text, mutable_view, result;
   Token name;
   Node *fields;
   char code[24];
 } Layout;
 extern Layout layouts[LIMIT];
 extern int last_type;
-int buffer_type(int elem, Token t);
+int resource_type(int storage, int elem, Token t);
 int view_type(int elem, Token t, bool mut);
 int slice_type(int elem, Token t);
 int sequence(int elem, int count, Token t);
@@ -169,7 +169,7 @@ void access_ptr(Node *n, int unsafe_depth);
 void writable(Node *n, Node *var);
 enum { LABEL = 500, JUMP, BR, ALLOC, PARAM };
 typedef struct {
-  int op, x, y, z, type, next, abi;
+  int op, x, y, z, type, next, abi, initial;
   Token symbol;
   bool narrow;
   int64_t num;

@@ -92,7 +92,11 @@ static int value(Node *n) {
   int b = n->b ? value(n->b) : 0;
   if (k == NEW_BUF && b)
     b = emit(MATERIALIZE, b, 0, 0, n->b->type);
+  int initial = 0;
+  if ((k == CLAIM || k == CARVE) && n->c)
+    initial = emit(MATERIALIZE, value(n->c), 0, 0, n->c->type);
   int i = emit(k, a, b, n->policy, n->type);
+  ir[i].initial = initial;
   if (k == CLAIM)
     ir[i].num = n->value;
   return i;
@@ -225,7 +229,7 @@ static bool lower_body(Node *n) {
     } else {
       if (n->a->op == TRANSFER)
         emit(CLEAR_OWNER, n->a->a->id, 0, 0, n->a->type);
-      if (resource(n->type) && n->type != REGION_TYPE)
+      if (resource(n->type) && layouts[n->type].storage != REGION_TYPE)
         owners[owned++] = n;
       if (op == BIND || op == VARY)
         emit(ALLOC, n->id, 0, 0, n->type);

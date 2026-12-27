@@ -406,7 +406,7 @@ static void initialize(Node *n) {
     }
     n->b = initial;
     n->op = NEW_BUF;
-    n->type = buffer_type(elem, n->t);
+    n->type = resource_type(BUF_TYPE, elem, n->t);
     return;
   }
   if (named(n->t, "allocator")) {
@@ -425,30 +425,39 @@ static void initialize(Node *n) {
         f->a->next->type != I64 || f->a->next->next)
       FAIL(callback->t, 345, "invalid placement task",
            "expected task choose(used: []i64, count: i64) -> i64");
-    n->type = POOL_TYPE;
+    n->type = resource_type(POOL_TYPE, n->spec ? n->type : I64, n->t);
     n->op = NEW_POOL;
     n->policy = f->id;
     return;
   }
   if (named(n->t, "alloc")) {
-    if (first->op != ID || !first->next || first->next->next)
-      FAIL(n->t, 334, "invalid arena request", "use alloc(arena, count)");
+    if (first->op != ID || !first->next ||
+        (first->next->next && first->next->next->next))
+      FAIL(n->t, 334, "invalid allocation", "use alloc(owner, count[, initial])");
     expression(first, 0);
-    if (first->type != POOL_TYPE)
-      expect(first, ARENA_TYPE);
+    Layout *owner = &layouts[first->type];
+    if (owner->storage != POOL_TYPE && owner->storage != ARENA_TYPE)
+      FAIL(first->t, 334, "invalid allocator", "use an arena or pool");
     n->b = first->next;
-    first->next = NULL;
+    n->c = n->b->next;
+    first->next = n->b->next = NULL;
     expression(n->b, 0);
     expect(n->b, I64);
-    if (first->type == POOL_TYPE) {
+    if (n->c) {
+      expression(n->c, 0);
+      expect(n->c, owner->elem);
+    } else if (layouts[owner->elem].has_text)
+      FAIL(n->t, 349, "missing initializer",
+           "provide an initial value for elements containing text");
+    if (owner->storage == POOL_TYPE) {
       n->op = CLAIM;
-      n->type = LEASE_TYPE;
+      n->type = resource_type(LEASE_TYPE, owner->elem, n->t);
       n->origin = first->id;
       n->policy = lookup(first->t)->policy;
       n->value = slice_type(I64, n->t);
     } else {
       n->op = CARVE;
-      n->type = REGION_TYPE;
+      n->type = resource_type(REGION_TYPE, owner->elem, n->t);
     }
     return;
   }
@@ -469,7 +478,8 @@ static void initialize(Node *n) {
   expect(first, I64);
   bool arena = named(n->t, "arena");
   n->op = arena ? NEW_ARENA : NEW_BUF;
-  n->type = arena ? ARENA_TYPE : BUF_TYPE;
+  n->type = resource_type(arena ? ARENA_TYPE : BUF_TYPE,
+                          n->spec ? n->type : I64, n->t);
 }
 static bool statements(Node *n);
 // Each arm starts from the same incoming state. Returning arms have no

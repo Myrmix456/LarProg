@@ -1,0 +1,38 @@
+record Token { spelling: text; line: i64; }
+
+task place(used: []i64, count: i64) -> i64 {
+    vary i = 0;
+    vary available = 0;
+    cycle i < len(used) {
+        when used[i] == 0 { available <- available + 1; }
+        else { available <- 0; }
+        when available == count { give i + 1 - count; }
+        i <- i + 1;
+    }
+    give -1;
+}
+
+task main() -> i64 {
+    bind tokens = arena[Token](3);
+    when true {
+        vary names = alloc(tokens, 2, Token("name", 1));
+        bind end = alloc(tokens, 1, Token("end", 2));
+        names[1].line <- 7;
+        show names[0].spelling;
+        show names[1].line;
+        show end[0].spelling;
+    }
+    free(tokens);
+
+    bind pool = allocator[[i64; 2]](4, place);
+    bind first = alloc(pool, 1, [1, 2]);
+    vary pairs = alloc(pool, 3, [3, 4]);
+    pairs[2][1] <- 42;
+    bind saved = move(pairs);
+    show saved[2][1];
+    free(saved);
+    bind reused = alloc(pool, 3);
+    show reused[2][1];
+    show first[0][1];
+    give 0;
+}

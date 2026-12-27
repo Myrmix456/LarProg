@@ -20,14 +20,15 @@ void plain(int type, Token t) {
   if (resource(type) || type == PTR || layouts[type].kind == SLICE)
     FAIL(t, 405, "borrowed field", "store values instead of addresses");
 }
-int buffer_type(int elem, Token t) {
+int resource_type(int storage, int elem, Token t) {
   plain(elem, t);
   for (int j = FIRST_TYPE; j < last_type; j++)
-    if (layouts[j].owning && layouts[j].elem == elem)
+    if (layouts[j].storage == storage && layouts[j].elem == elem)
       return j;
-  int id = new_type(SLICE, t);
-  layouts[id].owning = true;
-  layouts[id].size = 16;
+  bool owner = storage == ARENA_TYPE || storage == POOL_TYPE;
+  int id = new_type(owner ? storage : SLICE, t);
+  layouts[id].storage = storage;
+  layouts[id].size = owner ? 8 : storage == LEASE_TYPE ? 24 : 16;
   layouts[id].elem = elem;
   return id;
 }
@@ -35,7 +36,7 @@ int slice_type(int elem, Token t) { return view_type(elem, t, false); }
 int view_type(int elem, Token t, bool mut) {
   plain(elem, t);
   for (int i = FIRST_TYPE; i < last_type; i++)
-    if (!layouts[i].owning && layouts[i].kind == SLICE &&
+    if (!layouts[i].storage && layouts[i].kind == SLICE &&
         layouts[i].mutable_view == mut && layouts[i].elem == elem)
       return i;
   int id = new_type(SLICE, t);

@@ -242,7 +242,7 @@ static Node *atom(void) {
     }
     return c;
   }
-  int spec = 0, heap_elem = 0;
+  int spec = 0, storage_elem = 0;
   if (cur().k == '[') {
     int nesting = 1, j = at + 1;
     while (tokens[j].k != END && nesting) {
@@ -252,11 +252,13 @@ static Node *atom(void) {
     if (!nesting && tokens[j].k == '(') {
       int key = arguments(t);
       Template *d = definition(t);
-      if (t.len == 4 && !memcmp(source + t.pos, "heap", 4)) {
+      if ((t.len == 4 && !memcmp(source + t.pos, "heap", 4)) ||
+          (t.len == 5 && !memcmp(source + t.pos, "arena", 5)) ||
+          (t.len == 9 && !memcmp(source + t.pos, "allocator", 9))) {
         if (specs[key].arity != 1)
-          FAIL(t, 348, "invalid heap specialization",
-               "use heap[T](count, initial)");
-        heap_elem = specs[key].args[0];
+          FAIL(t, 348, "invalid storage specialization",
+               "provide exactly one element type");
+        storage_elem = specs[key].args[0];
       } else if (d && d->kind == RECORD)
         concrete_record(key);
       else if (!validating)
@@ -268,7 +270,7 @@ static Node *atom(void) {
     return node(ID, t);
   n = node(CALL, t);
   n->spec = spec;
-  n->type = heap_elem;
+  n->type = storage_elem;
   Node **tail = &n->a;
   if (!eat(')')) {
     do {
@@ -470,8 +472,6 @@ Node *parse(void) {
   validating = false;
   last_type = FIRST_TYPE;
   layouts[LP_TEXT].has_text = true;
-  layouts[LEASE_TYPE] = layouts[BUF_TYPE] = layouts[REGION_TYPE] =
-      (Layout){.kind = SLICE, .size = 16, .elem = I64};
   Instance syntax = {.args = {I64, I64, I64, I64, I64, I64, I64, I64}};
   Node *list = NULL, **tail = &list;
   while (eat(LP_CONST))

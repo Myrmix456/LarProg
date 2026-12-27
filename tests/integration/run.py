@@ -86,6 +86,8 @@ with tempfile.TemporaryDirectory(dir=".") as d:
             p = sp.run([program], input=value+"\n", text=True, capture_output=True, check=True, timeout=10)
             assert p.stdout == expected+"\n", (value, p)
         for opt in ("-O0", "-O1", "-O2", "-O3", "-Os"):
+            typed = run("run", root/"examples/typed_memory.larp", opt)
+            assert typed.stdout == "name\n7\nend\n42\n0\n2\n", typed
             assert run("run", modules, opt, stdin="2\n").stdout == "score\n43\n"
             assert run("run", root/"examples/warehouse.larp", opt).stdout == "empty\nLP\n42\n0\n"
             assert run("run", root/"examples/branches.larp", opt).stdout == "42\n43\n"
@@ -111,6 +113,13 @@ with tempfile.TemporaryDirectory(dir=".") as d:
             ("E413", "bind b = heap(2); bind c = move(b); show b[0];"),
             ("E407", "bind b = heap(2); bind c = borrow(b); free(b);"),
             ("E407", "bind a = arena(3); bind b = alloc(a, 2); free(a);"),
+            ("E407", "bind a = arena[bool](2); bind b = alloc(a, 1); bind c = move(a);"),
+            ("E410", "bind a = arena[bool](1); bind b = alloc(a, 1); free(b);"),
+            ("E349", "bind a = arena[[text;2]](1); bind b = alloc(a, 1);"),
+            ("E301", "bind a = arena[bool](2); bind b = alloc(a, 2, 1);"),
+            ("E348", "bind a = arena[bool,i64](2);"),
+            ("E405", "bind a = arena[[]i64](2);"),
+            ("E334", "bind a = heap[bool](2); bind b = alloc(a, 1);"),
             ("E416", "vary b = heap(2); b <- b;")]:
             tmp.write_text("task main() -> i64 {" + body + "give 0; }")
             assert code in run("check", tmp, status=1).stderr
@@ -118,6 +127,23 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         assert "exhausted" in run("run", tmp, status=2).stderr
         tmp.write_text("task bad(m: []i64, n: i64) -> i64 { give 0; } task main() -> i64 { bind p = allocator(4,bad); bind a = alloc(p,2); bind b = alloc(p,2); give 0; }")
         assert "overlap" in run("run", tmp, status=2).stderr
+        place = "task place(m: []i64, n: i64) -> i64 { give 0; } "
+        pool = "bind p = allocator[text](2, place); "
+        for code, body in [
+            ("E349", "bind b = alloc(p, 1);"),
+            ("E417", 'bind b = alloc(p, 1, "x"); bind c = move(b); free(p);'),
+            ("E413", 'bind b = alloc(p, 1, "x"); free(b); show b[0];')]:
+            tmp.write_text(place + "task main() -> i64 {" + pool + body + "give 0; }")
+            assert code in run("check", tmp, status=1).stderr
+        tmp.write_text(place + 'task seed() -> text { show 9; give "L" + input(); } '
+                       'task main() -> i64 {' + pool +
+                       'bind q = move(p); bind b = alloc(q, 2, seed()); '
+                       'show b[1]; free(b); free(q); give 0; }')
+        assert run("run", tmp, "-O2", stdin="P\n").stdout == "9\nLP\n"
+        for expr in ("arena[[i64;2]](1152921504606846976)",
+                     "allocator[[i64;2]](1152921504606846976, place)"):
+            tmp.write_text(place + "task main() -> i64 { bind a = " + expr + "; give 0; }")
+            assert "exhausted" in run("run", tmp, status=2).stderr
         tmp.write_text("task main() -> i64 { vary a = heap[[i64;2]](3); a[2][1] <- 5; show a[2][1]; give 0; }")
         assert run("run", tmp).stdout == "5\n"
         tmp.write_text("task main() -> i64 { show repeat[text](3, \"LP\"); give 0; } task repeat[T](n:i64, x:T) -> T { when n == 0 { give x; } give repeat[T](n-1,x); }")

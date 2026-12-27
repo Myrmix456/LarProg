@@ -13,9 +13,13 @@ void *lp_buffer(int64_t, int64_t, const void *);
 void *lp_heap(int64_t);
 void *lp_arena(int64_t);
 void *lp_alloc(void *, int64_t);
-void lp_free(void *);
 void *lp_pool(int64_t);
 void *lp_claim(void *, int64_t, int64_t);
+void *lp_arena_typed(int64_t, int64_t);
+void *lp_alloc_typed(void *, int64_t, const void *);
+void lp_free(void *);
+void *lp_pool_typed(int64_t, int64_t);
+void *lp_claim_typed(void *, int64_t, int64_t, const void *);
 void *lp_map(void *);
 void lp_return(void *, void *, int64_t);
 int main(void) {
@@ -48,6 +52,23 @@ int main(void) {
     return 6;
   lp_return(pool0, data, 2);
   lp_free(pool0);
+  void *wide = lp_pool_typed(3, sizeof(init));
+  int64_t *pair = lp_claim_typed(wide, 1, 2, init);
+  if (pair[0] != 4 || pair[1] != 8 || pair[2] != 4 || pair[3] != 8)
+    return 12;
+  lp_return(wide, pair, 2);
+  pair = lp_claim_typed(wide, 1, 2, NULL);
+  if (pair[0] || pair[1] || pair[2] || pair[3])
+    return 13;
+  lp_return(wide, pair, 2);
+  lp_free(wide);
+  void *arena = lp_arena_typed(3, sizeof(init));
+  int64_t *tail = lp_alloc_typed(arena, 1, init);
+  int64_t *head = lp_alloc_typed(arena, 2, NULL);
+  head[3] = 17;
+  if (tail[0] != 4 || tail[1] != 8 || head[0] != 0)
+    return 14;
+  lp_free(arena);
   const char *root = lp_concat("a", "\xf0\x9f\x8c\x8d");
   void *outer = lp_mark();
   for (int i = 0; i < 1000; i++) {

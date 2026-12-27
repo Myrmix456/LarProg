@@ -1,12 +1,11 @@
 #include "lp.h"
 bool resource(int type) {
-  return layouts[type].owning || type == POOL_TYPE || type == LEASE_TYPE ||
-         type == BUF_TYPE || type == ARENA_TYPE || type == REGION_TYPE;
+  return layouts[type].storage != 0;
 }
 void exclusive(Node *v, Node **locals, int count) {
   for (int j = 0; j < count; j++) {
-    if (locals[j]->type == LEASE_TYPE && locals[j]->origin == v->id &&
-        locals[j]->life != CONSUMED)
+    if (layouts[locals[j]->type].storage == LEASE_TYPE &&
+        locals[j]->origin == v->id && locals[j]->life != CONSUMED)
       FAIL(v->t, 417, "allocator still owns live blocks",
            "release blocks first");
     Node *init = locals[j]->a;
@@ -17,7 +16,7 @@ void exclusive(Node *v, Node **locals, int count) {
   }
 }
 void consume(Node *v, Node **locals, int count) {
-  if (!resource(v->type) || v->type == REGION_TYPE)
+  if (!resource(v->type) || layouts[v->type].storage == REGION_TYPE)
     FAIL(v->t, 410, "not a heap owner",
          "consume a heap, arena, pool or allocated block");
   exclusive(v, locals, count);
