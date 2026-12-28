@@ -162,6 +162,29 @@ with tempfile.TemporaryDirectory(dir=".") as d:
                 if path == root/"examples/generics.larp":
                     assert any(r.op == "call" and r.z for r in rows[1:])
     sample = work/"main.larp"
+    sample.write_text(r'''
+const S = Prefix + "🌍\n";
+const Prefix = "Я";
+const Eq = S == "Я🌍\n";
+const Ne = "ab" != "ba";
+const Bound = 9223372036854775807 + 1;
+task main() -> i64 {
+    const Local = !(Bound >= 0);
+    const N = len(S);
+    const B = bytes(S);
+    show N;
+    show B;
+    show Eq;
+    show Ne;
+    show Local;
+    show Bound;
+    give 0;
+}
+''', encoding="utf8")
+    rows = lower(sample)
+    assert not any(r.op in ("binary", "unary", "const.ref", "const.begin", "init")
+                   for r in rows[1:])
+    assert [rows[r.x].x for r in rows[1:] if r.op == "show"] == [3, 7, 1, 1, 1, -(2**63)]
     sample.write_text("""
 task same[T](x: T) -> T { give x; }
 task relay[T](x: T) -> T { give same[T](x); }

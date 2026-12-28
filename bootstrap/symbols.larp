@@ -171,18 +171,7 @@ pub task index_tree(nodes: []ast::Node, tokens: []lexer::Token, data: []i64, s: 
             s[i].ty <- 1;
         }
         when t.kind == lexer::String {
-            // Pack byte and scalar lengths for constant bytes() and len().
-            vary cursor = t.pos + 1;
-            vary size = 0;
-            cycle cursor < t.pos + t.size - 1 {
-                bind c = data[cursor];
-                when c == 92 { cursor <- cursor + 1; }
-                size <- size + 2097152;
-                when c < 128 { size <- size + 1; }
-                when c >= 192 { size <- size + 1; }
-                cursor <- cursor + 1;
-            }
-            s[i].number <- size;
+            s[i].number <- t.pos + 1;
         }
         vary child = n.child;
         cycle child != 0 {

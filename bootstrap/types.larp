@@ -1,6 +1,7 @@
 use symbols as sy;
 use semantic;
 use lexer;
+use constants;
 
 // Composite types are interned. An ID is stable throughout the graph.
 // Nominal types carry (declaration, type list), sequences (element, length).
@@ -170,88 +171,6 @@ task nominal(s: []sy::Info, t: mut []Type, i: i64, args: i64) -> Result[i64, lex
     when s[i].scope == d { give Err(lexer::Issue(342, pos)); }
     when s[d].kind == "choice" { give Ok(intern(t, Choice, d, args)); }
     give Ok(intern(t, Record, d, args));
-}
-
-task numeric(op: i64, a: i64, b: i64, pos: i64) -> Result[i64, lexer::Issue] {
-    when op == 43 { give Ok(a + b); }
-    when op == 45 { give Ok(a - b); }
-    when op == 42 { give Ok(a * b); }
-    when b == 0 { give Err(lexer::Issue(376, pos)); }
-    when b == -1 { when a == -9223372036854775807 - 1 { give Err(lexer::Issue(376, pos)); } }
-    when op == 47 { give Ok(a / b); }
-    give Ok(a % b);
-}
-
-// Evaluate integer bounds and constant dependencies, including forward references.
-task evaluate(s: mut []sy::Info, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
-    bind pos = s[i].pos;
-    when depth > 192 { give Err(lexer::Issue(372, pos)); }
-    when s[i].known { give Ok(s[i].number); }
-    when s[i].ty == -1 { give Err(lexer::Issue(370, pos)); }
-    s[i].ty <- -1;
-    bind k = s[i].kind;
-    bind a = s[i].child;
-    bind b = s[a].next;
-    bind op = s[i].op;
-    vary value = 0;
-    vary ty = Int;
-    when k == "literal" {
-        ty <- Bool;
-        when op == 275 { value <- 1; }
-        when op == lexer::String {
-            ty <- Text;
-            value <- s[i].number;
-        }
-    }
-    when k == "name" {
-        bind d = s[i].ref;
-        when s[d].kind != "constant" {
-            when s[d].lead != 287 { give Err(lexer::Issue(373, pos)); }
-        }
-        value <- evaluate(s, d, depth + 1)?;
-        ty <- s[d].ty;
-    }
-    when sy::either(k, "constant", "binding") {
-        vary expr = a;
-        when b != 0 { expr <- b; }
-        value <- evaluate(s, expr, depth + 1)?;
-        ty <- s[expr].ty;
-    }
-    when k == "unary" {
-        value <- evaluate(s, a, depth + 1)?;
-        when op == 45 { value <- -value; }
-        else { ty <- Bool; }
-    }
-    when k == "binary" {
-        bind x = evaluate(s, a, depth + 1)?;
-        bind y = evaluate(s, b, depth + 1)?;
-        when op >= 60 { ty <- Bool; }
-        else {
-            when s[a].ty == Text {
-                ty <- Text;
-                value <- x + y;
-            } else { value <- numeric(op, x, y, pos)?; }
-        }
-    }
-    when k == "call" {
-        when !sy::either(s[i].word, "len", "bytes") { give Err(lexer::Issue(374, pos)); }
-        when a == 0 { give Err(lexer::Issue(374, pos)); }
-        bind n = evaluate(s, a, depth + 1)?;
-        when s[a].ty != Text { give Err(lexer::Issue(301, pos)); }
-        value <- n % 2097152;
-        when s[i].word == "bytes" { value <- n / 2097152; }
-    }
-    when !sy::either(k, "literal", "name") {
-        when !sy::either(k, "constant", "binding") {
-            when !sy::either(k, "binary", "unary") {
-                when k != "call" { give Err(lexer::Issue(374, pos)); }
-            }
-        }
-    }
-    s[i].known <- true;
-    s[i].ty <- ty;
-    s[i].number <- value;
-    give Ok(value);
 }
 
 task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
@@ -688,7 +607,7 @@ task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
     give Ok(s[i].ty);
 }
 
-pub task check(s: mut []sy::Info, t: mut []Type) -> Result[i64, lexer::Issue] {
+pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, lexer::Issue] {
     vary i = 1;
     cycle i <= Void {
         t[i] <- Type(i, 0, 0, 8, i == Text);
@@ -698,13 +617,13 @@ pub task check(s: mut []sy::Info, t: mut []Type) -> Result[i64, lexer::Issue] {
     i <- 1;
     cycle i < len(s) {
         bind k = s[i].kind;
-        when k == "constant" { bind value = evaluate(s, i, 0)?; }
+        when k == "constant" { bind value = constants::evaluate(buf, s, i, 0)?; }
         when k == "binding" {
-            when s[i].lead == 287 { bind value = evaluate(s, i, 0)?; }
+            when s[i].lead == 287 { bind value = constants::evaluate(buf, s, i, 0)?; }
         }
         when k == "array-type" {
             bind bound = s[s[i].child].next;
-            bind size = evaluate(s, bound, 0)?;
+            bind size = constants::evaluate(buf, s, bound, 0)?;
             when s[bound].ty != Int { give Err(sy::problem(s[:], i, 301)); }
         }
         bind id = annotation(s[:], t, i)?;

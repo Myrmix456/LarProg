@@ -5,6 +5,7 @@ use modules;
 use symbols;
 use semantic;
 use types;
+use constants;
 use ownership;
 use mir;
 use lower;
@@ -15,7 +16,9 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     when dump { give Ok(symbols::dump(table[:])); }
     bind references = semantic::analyze(edit(table), units[1].root, library)?;
     vary pool = heap[types::Type](len(nodes) * 8 + 16);
-    bind type_count = types::check(edit(table), edit(pool))?;
+    vary strings = heap(constants::Capacity);
+    bind decoded = constants::decode(data, t, edit(strings));
+    bind type_count = types::check(edit(table), edit(pool), edit(strings))?;
     bind verified = ownership::check(table[:], pool[:])?;
     when ir {
         vary code = heap[mir::Inst](len(nodes) * 8 + 512, mir::empty());

@@ -1,0 +1,174 @@
+use symbols as sy;
+use lexer;
+
+// The first half mirrors the byte offsets of decoded literals. Concatenations
+// share the remaining storage, with slot zero holding the next free offset.
+pub const Capacity = 2097154;
+pub task decode(data: []i64, tokens: []lexer::Token, strings: mut []i64) -> i64 {
+    strings[0] <- lexer::MaxBytes + 1;
+    vary i = 0;
+    cycle i < len(tokens) {
+        bind token = tokens[i];
+        when token.kind == lexer::String {
+            vary cursor = token.pos + 1;
+            vary dest = cursor;
+            cycle cursor < token.pos + token.size - 1 {
+                vary c = data[cursor];
+                when c == 92 {
+                    cursor <- cursor + 1;
+                    c <- lexer::escape(data[cursor]);
+                }
+                strings[dest] <- c;
+                cursor <- cursor + 1;
+                dest <- dest + 1;
+            }
+            strings[dest] <- 0;
+        }
+        i <- i + 1;
+    }
+    give 0;
+}
+
+task length(buf: []i64, off: i64, raw: bool) -> i64 {
+    vary i = off;
+    vary n = 0;
+    cycle buf[i] != 0 {
+        when raw { n <- n + 1; }
+        else { when buf[i] / 64 != 2 { n <- n + 1; } }
+        i <- i + 1;
+    }
+    give n;
+}
+
+task concat(buf: mut []i64, a: i64, b: i64, pos: i64) -> Result[i64, lexer::Issue] {
+    bind start = buf[0];
+    vary dst = start;
+    bind offsets = [a, b];
+    vary i = 0;
+    cycle i < 2 {
+        vary p = offsets[i];
+        cycle buf[p] != 0 {
+            when dst >= len(buf) - 1 { give Err(lexer::Issue(375, pos)); }
+            buf[dst] <- buf[p];
+            dst <- dst + 1;
+            p <- p + 1;
+        }
+        i <- i + 1;
+    }
+    buf[dst] <- 0;
+    buf[0] <- dst + 1;
+    give Ok(start);
+}
+
+task compare(buf: []i64, op: i64, a: i64, b: i64, strings: bool) -> bool {
+    when strings {
+        vary i = 0;
+        cycle buf[a + i] == buf[b + i] {
+            when buf[a + i] == 0 { give op == 262; }
+            i <- i + 1;
+        }
+        give op == 263;
+    }
+    when op == 262 { give a == b; }
+    when op == 263 { give a != b; }
+    when op == 264 { give a <= b; }
+    when op == 265 { give a >= b; }
+    when op == 60 { give a < b; }
+    give a > b;
+}
+
+const Int = 1;
+const Bool = 2;
+const Text = 3;
+
+task numeric(op: i64, a: i64, b: i64, pos: i64) -> Result[i64, lexer::Issue] {
+    when op == 43 { give Ok(a + b); }
+    when op == 45 { give Ok(a - b); }
+    when op == 42 { give Ok(a * b); }
+    when b == 0 { give Err(lexer::Issue(376, pos)); }
+    when b == -1 { when a == -9223372036854775807 - 1 { give Err(lexer::Issue(376, pos)); } }
+    when op == 47 { give Ok(a / b); }
+    give Ok(a % b);
+}
+
+// Evaluate scalar values and constant dependencies, including forward references.
+pub task evaluate(buf: mut []i64, s: mut []sy::Info, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
+    bind pos = s[i].pos;
+    when depth > 192 { give Err(lexer::Issue(372, pos)); }
+    when s[i].known { give Ok(s[i].number); }
+    when s[i].ty == -1 { give Err(lexer::Issue(370, pos)); }
+    s[i].ty <- -1;
+    bind k = s[i].kind;
+    bind a = s[i].child;
+    bind b = s[a].next;
+    bind op = s[i].op;
+    vary value = 0;
+    vary ty = Int;
+    when k == "literal" {
+        ty <- Bool;
+        when op == 275 { value <- 1; }
+        when op == lexer::String {
+            ty <- Text;
+            value <- s[i].number;
+        }
+    }
+    when k == "name" {
+        bind d = s[i].ref;
+        when s[d].kind != "constant" {
+            when s[d].lead != 287 { give Err(lexer::Issue(373, pos)); }
+        }
+        value <- evaluate(buf, s, d, depth + 1)?;
+        ty <- s[d].ty;
+    }
+    when sy::either(k, "constant", "binding") {
+        vary expr = a;
+        when b != 0 { expr <- b; }
+        value <- evaluate(buf, s, expr, depth + 1)?;
+        ty <- s[expr].ty;
+    }
+    when k == "unary" {
+        value <- evaluate(buf, s, a, depth + 1)?;
+        when op == 45 { value <- -value; }
+        else {
+            when op != 33 { give Err(lexer::Issue(374, pos)); }
+            ty <- Bool;
+            value <- 1 - value;
+        }
+        when s[a].ty != ty { give Err(lexer::Issue(301, pos)); }
+    }
+    when k == "binary" {
+        bind x = evaluate(buf, s, a, depth + 1)?;
+        bind y = evaluate(buf, s, b, depth + 1)?;
+        when s[a].ty != s[b].ty { give Err(lexer::Issue(301, pos)); }
+        when op >= 60 {
+            ty <- Bool;
+            when compare(buf[:], op, x, y, s[a].ty == Text) { value <- 1; }
+        }
+        else {
+            when s[a].ty == Text {
+                ty <- Text;
+                when op != 43 { give Err(lexer::Issue(301, pos)); }
+                value <- concat(buf, x, y, pos)?;
+            } else { value <- numeric(op, x, y, pos)?; }
+        }
+    }
+    when k == "call" {
+        when !sy::either(s[i].word, "len", "bytes") { give Err(lexer::Issue(374, pos)); }
+        when a == 0 { give Err(lexer::Issue(374, pos)); }
+        bind n = evaluate(buf, s, a, depth + 1)?;
+        when s[a].ty != Text { give Err(lexer::Issue(301, pos)); }
+        when b != 0 { give Err(lexer::Issue(374, pos)); }
+        value <- length(buf[:], n, s[i].word == "bytes");
+    }
+    when !sy::either(k, "literal", "name") {
+        when !sy::either(k, "constant", "binding") {
+            when !sy::either(k, "binary", "unary") {
+                when k != "call" { give Err(lexer::Issue(374, pos)); }
+            }
+        }
+    }
+    s[i].known <- true;
+    s[i].ty <- ty;
+    s[i].number <- value;
+    give Ok(value);
+}

@@ -81,7 +81,7 @@ task symbol(c: i64, next: i64) -> i64 {
     give 0;
 }
 
-task escape(c: i64) -> i64 {
+pub task escape(c: i64) -> i64 {
     when c == 110 { give 10; }
     when c == 114 { give 13; }
     when c == 116 { give 9; }

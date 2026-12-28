@@ -99,7 +99,7 @@ pub task value(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64, 
     bind d = s[i].ref;
     bind op = s[i].op;
     when k == "literal" {
-        when op == lexer::String { give emit(out, "string", i, id, s[i].pivot, 0, 0); }
+        when op == lexer::String { give emit(out, "string", i, id, s[i].number, 0, 0); }
         vary n = 0;
         when op == 275 { n <- 1; }
         when op == lexer::Number { n <- s[i].number; }
@@ -111,7 +111,10 @@ pub task value(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64, 
         when s[i].word == "Result" { give 0; }
         vary mode = "load";
         when ptr { mode <- "slot"; }
-        when s[d].kind == "constant" { mode <- "const.ref"; }
+        when s[d].known {
+            when id == ty::Text { give emit(out, "string", i, id, s[d].number, 0, 0); }
+            give emit(out, "imm", i, id, s[d].number, 0, 0);
+        }
         when sy::function(s[d].kind) { mode <- "function"; }
         give emit(out, mode, i, id, d, 0, 0);
     }
