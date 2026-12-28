@@ -99,6 +99,19 @@ int main(void) {
         }
         case 5: result = buffers(n); break;
         case 6: result = parallel(n); break;
+        case 8: case 9: {
+            I *a = calloc(n, sizeof *a);
+            if (!a) exit(1);
+            int update = code % 10 == 8;
+            if (!update) for (I i = 0; i < n; ++i) a[i] = i + 1;
+            for (I p = 0; p < 64; ++p) {
+                if (update) for (I i = 0; i < n; ++i) a[i] += i + p;
+                else for (I i = 0; i < n; ++i) result += (a[i] + p) * 3;
+            }
+            if (update) for (I i = 0; i < n; ++i) result += a[i];
+            free(a);
+            break;
+        }
     }
     printf("%lld\n", result);
 }

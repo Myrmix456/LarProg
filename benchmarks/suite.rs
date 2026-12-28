@@ -53,6 +53,22 @@ fn buffers(n: i64) -> i64 {
     x
 }
 
+fn stream(n: usize, update: bool) -> i64 {
+    let mut a = vec![0i64; n];
+    let mut total = 0;
+    if !update {
+        for i in 0..n { a[i] = i as i64 + 1; }
+    }
+    for pass in 0..64 {
+        if update {
+            for i in 0..n { a[i] += i as i64 + pass; }
+        } else {
+            for i in 0..n { total += (a[i] + pass) * 3; }
+        }
+    }
+    if update { a.iter().sum() } else { total }
+}
+
 fn main() {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).unwrap();
@@ -72,6 +88,7 @@ fn main() {
             x
         }
         5 => buffers(n),
+        8 | 9 => stream(n as usize, code % 10 == 8),
         _ => {
             let a = thread::spawn(move || compute(n));
             let b = thread::spawn(move || compute(n + 1));

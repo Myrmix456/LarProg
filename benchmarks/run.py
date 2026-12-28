@@ -31,7 +31,8 @@ CASES = {
     "threads": (6, 12000000, 117),
 }
 # Keep historical nine-case runs comparable. Request longer probes explicitly.
-EXTRA_CASES = {"text-long": (4, 15000000, 2110)}
+EXTRA_CASES = {"text-long": (4, 15000000, 2110),
+               "map": (8, 524291, 131), "reduce": (9, 524291, 131)}
 
 
 def compute(n):
@@ -42,6 +43,10 @@ def compute(n):
 
 
 def expected(mode, n):
+    if mode in (8, 9):
+        # 64 passes. The reduction reads i+1, the update starts at zero.
+        return (1 if mode == 8 else 3) * (64 * n * (n - 1) // 2
+                + n * sum(range(0 if mode == 8 else 1, 64 if mode == 8 else 65)))
     if mode == 0:
         a, b = 0, 1
         for _ in range(n):

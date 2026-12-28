@@ -84,10 +84,42 @@ task parallel(n: i64) -> Result[i64, text] {
     give Ok(left + right);
 }
 
+// Ordinary user loops. No explicit vector or collection operations.
+task stream(n: i64, update: bool) -> i64 {
+    vary a = heap(n);
+    vary i = 0;
+    vary total = 0;
+    vary pass = 0;
+    when !update {
+        cycle i < n { a[i] <- i + 1; i <- i + 1; }
+    }
+    cycle pass < 64 {
+        i <- 0;
+        when update {
+            cycle i < n {
+                a[i] <- a[i] + i + pass;
+                i <- i + 1;
+            }
+        } else {
+            cycle i < n {
+                total <- total + (a[i] + pass) * 3;
+                i <- i + 1;
+            }
+        }
+        pass <- pass + 1;
+    }
+    when update {
+        i <- 0;
+        cycle i < n { total <- total + a[i]; i <- i + 1; }
+    }
+    give total;
+}
+
 task main() -> i64 {
     bind code = read();
     bind mode = code % 10;
     bind n = code / 10;
+    when mode >= 8 { show stream(n, mode == 8); give 0; }
     when mode == 0 { show fib(n); give 0; }
     when mode == 1 { show math(n); give 0; }
     when mode == 2 { show array_work(n, mode); give 0; }

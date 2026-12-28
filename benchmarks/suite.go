@@ -71,6 +71,30 @@ func main() {
 		}
 	case 5:
 		result = buffers(n)
+	case 8, 9:
+		a := make([]int64, n)
+		update := code%10 == 8
+		if !update {
+			for i := range a {
+				a[i] = int64(i) + 1
+			}
+		}
+		for p := int64(0); p < 64; p++ {
+			if update {
+				for i := range a {
+					a[i] += int64(i) + p
+				}
+			} else {
+				for _, v := range a {
+					result += (v + p) * 3
+				}
+			}
+		}
+		if update {
+			for _, v := range a {
+				result += v
+			}
+		}
 	case 6:
 		ch := make(chan int64, 2)
 		go func() { ch <- compute(n) }()

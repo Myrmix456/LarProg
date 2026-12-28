@@ -67,6 +67,27 @@ pub fn main() !void {
             break :blk x;
         },
         5 => buffers(n),
+        8, 9 => blk: {
+            const ptr = calloc(n, @sizeOf(i64)) orelse @panic("allocation failed");
+            defer free(ptr);
+            const a: [*]i64 = @ptrCast(@alignCast(ptr));
+            const update = @rem(code, 10) == 8;
+            var total: i64 = 0;
+            if (!update) {
+                for (0..n) |i| a[i] = @intCast(i + 1);
+            }
+            for (0..64) |p| {
+                if (update) {
+                    for (0..n) |i| a[i] += @intCast(i + p);
+                } else {
+                    for (0..n) |i| total += (a[i] + @as(i64, @intCast(p))) * 3;
+                }
+            }
+            if (update) {
+                for (0..n) |i| total += a[i];
+            }
+            break :blk total;
+        },
         else => blk: {
             var left: i64 = undefined;
             var right: i64 = undefined;

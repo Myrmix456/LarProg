@@ -52,6 +52,24 @@ fn buffers(n: i64) -> i64 {
     return x;
 }
 
+fn stream(n: i64, update: bool) -> i64 {
+    var a: i64[>..] = [];
+    a.resize(n, 0);
+    var total: i64 = 0;
+    if !update {
+        for i in n { a[i] = i + 1; }
+    }
+    for p in 64 {
+        if update {
+            for i in n { a[i] += i + p; }
+        } else {
+            for i in n { total += (a[i] + p) * 3; }
+        }
+    }
+    if update { for i in n { total += a[i]; } }
+    return total;
+}
+
 fn main() {
     var line: u8[>..] = [];
     assert(read_line(line));
@@ -59,6 +77,7 @@ fn main() {
     assert(ok);
     let mode = code % 10;
     let n = code / 10;
+    if mode >= 8 { print(stream(n, mode == 8)); return; }
     if mode == 0 { print(fib(n)); return; }
     if mode == 1 { print(compute(n)); return; }
     if mode == 2 || mode == 3 { print(array_work(n, mode == 2)); return; }
