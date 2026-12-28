@@ -10,6 +10,12 @@ The driver uses its sibling for `fmt`, `check`, `build` and `run`. It passes the
 
 Use `--compiler=c` to compare against the C implementation or `--compiler=larprog` to explicitly request the default. For `check` the driver forwards `--diagnostics` and the selected validation mode directly to stage 2, without creating an IR file. For `fmt` it passes `--fmt --diagnostics` to stage 2. The [formatter](formatter.larp) writes the entry file to stdout after parsing the module graph. Parse errors go to stderr.
 
+## Loop buffers and arithmetic
+
+When a function allocates a heap buffer inside a loop, its entry block initializes a two-pointer cache. The [runtime](../std/mem.c) reserves up to 4096 bytes on demand for the entire call. Each request initializes the visible elements. A second live buffer, an empty request or a larger request uses the regular allocator. Each recursive invocation and worker has its own cache. Releasing a cached owner makes the block reusable, and each normal return frees the backing allocation. Arenas and user-defined pool policies keep their own lifetimes.
+
+For a positive constant divisor `d` between 2 and 2147483647, LLVM generation can use one conditional subtraction for dividends in `[0, 2*d)`. When `d = 2^k - 1`, the generator folds the high bits into the low k bits first for dividends in `[0, d*(d+1))`. The sum is below `2*d`. Negative and out-of-range values retain signed remainder semantics. LLVM handles powers of two directly.
+
 ## Rebuilding the compiler
 
 After [building larc](../README.md#getting-started), run the following from the repository root with fresh output directories. Each pair invokes its own checker to produce LLVM IR for both sources. Zig or Clang consumes the IR and links the existing host objects. No C sources, CMake invocation or seed executable are required during `selfhost`. CMake writes absolute paths for the source root, support directory and tools to `larc.paths` beside the driver. Each `selfhost` invocation propagates that configuration to its output directory. The native adapter ignores configuration files in the caller’s working directory. A change to native code or its ABI requires a new initial build.

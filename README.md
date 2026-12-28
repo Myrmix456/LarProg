@@ -723,7 +723,7 @@ python benchmarks/run.py build/native/compiler/larc --profile --output build/cur
 
 The `--profile` option on `larc check`, `build`, `run` and `fmt` writes phase timings to stderr in microseconds. The runner profiles the compiler separately from its timed workload runs.
 
-In the [nine-case Windows run](benchmarks/results/windows-full.md), the geometric mean of LP / Goose was 0.954× for wall time and 0.996× for peak memory, excluding startup. LP's stable insertion sort shifts sorted blocks of eight elements while Goose shifts one element at a time. Their median times were 34.6 and 53.0 ms respectively. The short ASCII test was effectively tied at 28 ms. See the [methodology and raw data](benchmarks/README.md) for the scope of these measurements.
+In the [latest nine-case Windows run](benchmarks/results/windows-workers.md), the geometric mean of LP / Goose was 0.793× for wall time and 0.994× for peak memory, excluding startup. Goose remained faster on the strided array workload. The [21-sample comparison](benchmarks/results/workers.md) recorded 45.5 ms for LP versus 50.1 ms for Goose on buffer allocation and filling, and 44.3 versus 65.1 ms on two CPU-bound workers. Both cases include arithmetic. The [methodology](benchmarks/README.md) also covers a separate short-task experiment and the differences in insertion sort implementations.
 
 The [extended ASCII run](benchmarks/results/windows-long.json) increased the iteration count from 1.5 million to 15 million. Across 21 samples the median was 94.4 ms for LP and 117.0 ms for Goose. This test exercises cyclic ASCII indexing and integer arithmetic. It does not measure multibyte Unicode decoding.
 
