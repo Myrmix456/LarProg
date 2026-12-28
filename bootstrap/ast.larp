@@ -18,14 +18,14 @@ pub task empty() -> Node { give Node("", 0, 0, 0, 0, 0, 0); }
 // Each completed child ends immediately before its next sibling starts.
 // Jump over its entire subtree, linking children from right to left.
 pub task build(events: []parser::Event, nodes: mut []Node) -> Result[i64, lexer::Issue] {
-    when len(events) < 2 { give Err(lexer::Issue(204, 0)); }
+    when len(events) < 2 { give Err(lexer::issue(204, 0)); }
     bind root = len(events) - 1;
-    when len(nodes) <= root { give Err(lexer::Issue(204, 0)); }
+    when len(nodes) <= root { give Err(lexer::issue(204, 0)); }
     vary i = 1;
     cycle i <= root {
         bind e = events[i];
-        when e.base < 0 { give Err(lexer::Issue(204, 0)); }
-        when e.base >= i { give Err(lexer::Issue(204, 0)); }
+        when e.base < 0 { give Err(lexer::issue(204, 0)); }
+        when e.base >= i { give Err(lexer::issue(204, 0)); }
         vary cursor = i - 1;
         vary child = 0;
         cycle cursor > e.base {
@@ -33,11 +33,11 @@ pub task build(events: []parser::Event, nodes: mut []Node) -> Result[i64, lexer:
             child <- cursor;
             cursor <- events[cursor].base;
         }
-        when cursor != e.base { give Err(lexer::Issue(204, 0)); }
+        when cursor != e.base { give Err(lexer::issue(204, 0)); }
         nodes[i] <- Node(e.kind, e.first, e.pivot, e.end, child, 0, 0);
         i <- i + 1;
     }
-    when events[root].base != 0 { give Err(lexer::Issue(204, 0)); }
+    when events[root].base != 0 { give Err(lexer::issue(204, 0)); }
     give Ok(root);
 }
 

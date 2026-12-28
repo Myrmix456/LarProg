@@ -199,7 +199,7 @@ task function(s: []sy::Info, t: []ty::Type, scratch: mut []i64, out: mut []mir::
 }
 
 pub task generate(s: []sy::Info, t: mut []ty::Type, out: mut []mir::Inst) -> Result[i64, lexer::Issue] {
-    when len(out) == 0 { give Err(lexer::Issue(204, 0)); }
+    when len(out) == 0 { give Err(lexer::issue(204, 0)); }
     out[0] <- mir::empty();
     vary scratch = heap(len(s));
     vary jobs = heap[specialize::Instance](specialize::Limit);

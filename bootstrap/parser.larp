@@ -49,7 +49,7 @@ const Equal = 61;
 const Star = 42;
 
 task need(t: []lexer::Token, i: i64, kind: i64) -> Result[i64, lexer::Issue] {
-    when t[i].kind != kind { give Err(lexer::Issue(202, t[i].pos)); }
+    when t[i].kind != kind { give Err(lexer::issue(202, t[i].pos)); }
     give Ok(i + 1);
 }
 
@@ -89,7 +89,7 @@ task one(k: i64, a: i64, b: i64, c: i64) -> bool {
 }
 
 task type_args(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
-    when depth > 128 { give Err(lexer::Issue(203, t[i].pos)); }
+    when depth > 128 { give Err(lexer::issue(203, t[i].pos)); }
     bind base = out[0].base;
     vary j = i;
     j <- need(t, j, Open)?;
@@ -103,7 +103,7 @@ task type_args(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Resul
 }
 
 task typ(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
-    when depth > 128 { give Err(lexer::Issue(203, t[i].pos)); }
+    when depth > 128 { give Err(lexer::issue(203, t[i].pos)); }
     bind base = out[0].base;
     vary j = i;
     bind k = t[j].kind;
@@ -122,7 +122,7 @@ task typ(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64,
             j <- typ(t, out, j, depth + 1)?;
             give Ok(emit(out, "slice-type", i, i, j, base));
         }
-        when k == Mut { give Err(lexer::Issue(202, t[j].pos)); }
+        when k == Mut { give Err(lexer::issue(202, t[j].pos)); }
         j <- typ(t, out, j, depth + 1)?;
         j <- need(t, j, Semi)?;
         j <- expr(t, out, j, depth + 1, 1)?;
@@ -152,7 +152,7 @@ task after_brackets(t: []lexer::Token, start: i64) -> i64 {
 }
 
 task arguments(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
-    when depth > 128 { give Err(lexer::Issue(203, t[i].pos)); }
+    when depth > 128 { give Err(lexer::issue(203, t[i].pos)); }
     vary j = i + 1;
     when t[i].kind == Left {
         when t[j].kind == Right { give Ok(j + 1); }
@@ -167,7 +167,7 @@ task arguments(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Resul
 }
 
 task primary(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
-    when depth > 128 { give Err(lexer::Issue(203, t[i].pos)); }
+    when depth > 128 { give Err(lexer::issue(203, t[i].pos)); }
     bind base = out[0].base;
     vary j = i;
     bind k = t[j].kind;
@@ -224,7 +224,7 @@ task primary(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[
 }
 
 task expr(t: []lexer::Token, out: mut []Event, i: i64, depth: i64, minimum: i64) -> Result[i64, lexer::Issue] {
-    when depth > 128 { give Err(lexer::Issue(203, t[i].pos)); }
+    when depth > 128 { give Err(lexer::issue(203, t[i].pos)); }
     bind base = out[0].base;
     vary j = i;
     j <- primary(t, out, j, depth + 1)?;
@@ -270,7 +270,7 @@ task expr(t: []lexer::Token, out: mut []Event, i: i64, depth: i64, minimum: i64)
 }
 
 task block(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
-    when depth > 128 { give Err(lexer::Issue(203, t[i].pos)); }
+    when depth > 128 { give Err(lexer::issue(203, t[i].pos)); }
     bind base = out[0].base;
     vary j = i;
     j <- need(t, j, Begin)?;
@@ -279,7 +279,7 @@ task block(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i6
 }
 
 task statement(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
-    when depth > 128 { give Err(lexer::Issue(203, t[i].pos)); }
+    when depth > 128 { give Err(lexer::issue(203, t[i].pos)); }
     bind base = out[0].base;
     vary j = i;
     bind k = t[j].kind;
@@ -298,7 +298,7 @@ task statement(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Resul
     when k == Match {
         j <- expr(t, out, j, depth + 1, 1)?;
         j <- need(t, j, Begin)?;
-        when t[j].kind == Finish { give Err(lexer::Issue(202, t[j].pos)); }
+        when t[j].kind == Finish { give Err(lexer::issue(202, t[j].pos)); }
         cycle t[j].kind != Finish {
             bind arm = j;
             bind before = out[0].base;
@@ -330,7 +330,7 @@ task statement(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Resul
         give Ok(emit(out, "action", i, i, j, base));
     }
     when k != Id {
-        when k != Star { give Err(lexer::Issue(202, t[i].pos)); }
+        when k != Star { give Err(lexer::issue(202, t[i].pos)); }
     }
     j <- expr(t, out, i, depth + 1, 4)?;
     bind lhs = out[out[0].base].kind;
@@ -341,7 +341,7 @@ task statement(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Resul
     when lhs != "name" {
         when lhs != "field" {
             when lhs != "index" {
-                when k != Star { give Err(lexer::Issue(202, t[i].pos)); }
+                when k != Star { give Err(lexer::issue(202, t[i].pos)); }
             }
         }
     }
@@ -353,13 +353,13 @@ task statement(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Resul
 }
 
 task parameter(t: []lexer::Token, out: mut []Event, i: i64, depth: i64, foreign: bool) -> Result[i64, lexer::Issue] {
-    when depth > 128 { give Err(lexer::Issue(203, t[i].pos)); }
+    when depth > 128 { give Err(lexer::issue(203, t[i].pos)); }
     bind base = out[0].base;
     vary j = i;
     j <- need(t, j, Id)?;
     j <- need(t, j, Colon)?;
     when t[j].kind == CInt {
-        when !foreign { give Err(lexer::Issue(202, t[j].pos)); }
+        when !foreign { give Err(lexer::issue(202, t[j].pos)); }
         j <- emit(out, "type", j, j, j + 1, base);
     } else {
         j <- typ(t, out, j, depth + 1)?;
@@ -373,7 +373,7 @@ task pair(k: i64, a: i64, b: i64) -> bool {
 }
 
 task declaration(t: []lexer::Token, src: []i64, out: mut []Event, i: i64, depth: i64) -> Result[i64, lexer::Issue] {
-    when depth > 128 { give Err(lexer::Issue(203, t[i].pos)); }
+    when depth > 128 { give Err(lexer::issue(203, t[i].pos)); }
     bind base = out[0].base;
     vary j = i;
     when t[j].kind == Pub { j <- j + 1; }
@@ -386,18 +386,18 @@ task declaration(t: []lexer::Token, src: []i64, out: mut []Event, i: i64, depth:
     when pair(abi, Extern, Export) {
         j <- j + 1;
         when t[j].kind == lexer::String {
-            when t[j].size != 3 { give Err(lexer::Issue(514, t[j].pos)); }
-            when src[t[j].pos + 1] != 67 { give Err(lexer::Issue(514, t[j].pos)); }
+            when t[j].size != 3 { give Err(lexer::issue(514, t[j].pos)); }
+            when src[t[j].pos + 1] != 67 { give Err(lexer::issue(514, t[j].pos)); }
             j <- j + 1;
         }
-        when t[j].kind != Task { give Err(lexer::Issue(515, t[j].pos)); }
+        when t[j].kind != Task { give Err(lexer::issue(515, t[j].pos)); }
     }
     bind k = t[j].kind;
-    when !one(k, Task, Record, Choice) { give Err(lexer::Issue(508, t[j].pos)); }
+    when !one(k, Task, Record, Choice) { give Err(lexer::issue(508, t[j].pos)); }
     bind pivot = j + 1;
     j <- need(t, pivot, Id)?;
     when t[j].kind == Open {
-        when abi != k { give Err(lexer::Issue(379, t[j].pos)); }
+        when abi != k { give Err(lexer::issue(379, t[j].pos)); }
         j <- j + 1;
         vary more = true;
         cycle more {
@@ -421,10 +421,10 @@ task declaration(t: []lexer::Token, src: []i64, out: mut []Event, i: i64, depth:
         j <- need(t, j, Right)?;
         j <- need(t, j, Arrow)?;
         when t[j].kind == Void {
-            when abi != Extern { give Err(lexer::Issue(202, t[j].pos)); }
+            when abi != Extern { give Err(lexer::issue(202, t[j].pos)); }
         }
         when pair(t[j].kind, Void, CInt) {
-            when abi == Task { give Err(lexer::Issue(202, t[j].pos)); }
+            when abi == Task { give Err(lexer::issue(202, t[j].pos)); }
             bind before = out[0].base;
             j <- emit(out, "type", j, j, j + 1, before);
         } else {
@@ -439,7 +439,7 @@ task declaration(t: []lexer::Token, src: []i64, out: mut []Event, i: i64, depth:
         give Ok(emit(out, "task", i, pivot, j, base));
     }
     j <- need(t, j, Begin)?;
-    when t[j].kind == Finish { give Err(lexer::Issue(202, t[j].pos)); }
+    when t[j].kind == Finish { give Err(lexer::issue(202, t[j].pos)); }
     cycle t[j].kind != Finish {
         bind member = j;
         bind before = out[0].base;
@@ -462,9 +462,9 @@ task declaration(t: []lexer::Token, src: []i64, out: mut []Event, i: i64, depth:
 }
 
 pub task parse(t: []lexer::Token, src: []i64, out: mut []Event) -> Result[i64, lexer::Issue] {
-    when len(t) == 0 { give Err(lexer::Issue(202, 0)); }
-    when t[len(t) - 1].kind != lexer::End { give Err(lexer::Issue(202, 0)); }
-    when len(out) < len(t) * 3 { give Err(lexer::Issue(204, 0)); }
+    when len(t) == 0 { give Err(lexer::issue(202, 0)); }
+    when t[len(t) - 1].kind != lexer::End { give Err(lexer::issue(202, 0)); }
+    when len(out) < len(t) * 3 { give Err(lexer::issue(204, 0)); }
     out[0] <- empty();
     vary j = 0;
     cycle t[j].kind == Use {
@@ -474,9 +474,9 @@ pub task parse(t: []lexer::Token, src: []i64, out: mut []Event) -> Result[i64, l
         cycle t[j].kind == Dot { j <- need(t, j + 1, Id)?; }
         when t[j].kind == Id {
             bind alias = t[j];
-            when alias.size != 2 { give Err(lexer::Issue(505, alias.pos)); }
-            when src[alias.pos] != 97 { give Err(lexer::Issue(505, alias.pos)); }
-            when src[alias.pos + 1] != 115 { give Err(lexer::Issue(505, alias.pos)); }
+            when alias.size != 2 { give Err(lexer::issue(505, alias.pos)); }
+            when src[alias.pos] != 97 { give Err(lexer::issue(505, alias.pos)); }
+            when src[alias.pos + 1] != 115 { give Err(lexer::issue(505, alias.pos)); }
             j <- need(t, j + 1, Id)?;
         }
         j <- need(t, j, Semi)?;

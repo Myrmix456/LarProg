@@ -94,14 +94,14 @@ task arguments(s: []sy::Info, t: []ty::Type, call: i64) -> Result[i64, lexer::Is
                     cycle node <= b {
                         when s[node].kind == "name" {
                             when s[node].ref == owner {
-                                when !separate(s, a, projection(s, node)) { give Err(lexer::Issue(419, pos)); }
+                                when !separate(s, a, projection(s, node)) { give Err(lexer::issue(419, pos)); }
                             }
                         }
                         node <- node + 1;
                     }
                 } else {
                     when t[s[b].ty].tag == ty::Mutable {
-                        when root(s, b) == owner { when !separate(s, a, b) { give Err(lexer::Issue(419, pos)); } }
+                        when root(s, b) == owner { when !separate(s, a, b) { give Err(lexer::issue(419, pos)); } }
                     }
                 }
                 b <- s[b].next;
@@ -115,8 +115,8 @@ task arguments(s: []sy::Info, t: []ty::Type, call: i64) -> Result[i64, lexer::Is
 task access(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, owner: i64, expr: i64, write: bool) -> Result[i64, lexer::Issue] {
     vary pos = s[expr].pos;
     when sy::either(s[expr].kind, "slice", "index") { pos <- s[s[expr].child].pos; }
-    when state[owner].status == Dead { give Err(lexer::Issue(413, pos)); }
-    when state[owner].status == Maybe { give Err(lexer::Issue(411, pos)); }
+    when state[owner].status == Dead { give Err(lexer::issue(413, pos)); }
+    when state[owner].status == Maybe { give Err(lexer::issue(411, pos)); }
     vary j = 1;
     cycle j <= active[0] {
         bind slot = active[j];
@@ -128,7 +128,7 @@ task access(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, owner: 
                     when write { give Err(sy::problem(s, owner, 417)); }
                 } else {
                     when !separate(s, loan.access, expr) {
-                        when tag == ty::Mutable { give Err(lexer::Issue(420, pos)); }
+                        when tag == ty::Mutable { give Err(lexer::issue(420, pos)); }
                         when write { give Err(sy::problem(s, owner, 407)); }
                     }
                 }
@@ -142,7 +142,7 @@ task access(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, owner: 
 task writable(s: []sy::Info, t: []ty::Type, slot: i64, expr: i64) -> Result[i64, lexer::Issue] {
     bind pos = s[expr].pos;
     when t[s[slot].ty].tag == ty::Mutable { give Ok(slot); }
-    when s[slot].lead != 268 { give Err(lexer::Issue(403, pos)); }
+    when s[slot].lead != 268 { give Err(lexer::issue(403, pos)); }
     give Ok(slot);
 }
 
@@ -158,15 +158,15 @@ task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64
     }
     when k == "address" { give writable(s, t, s[i].ref, i); }
     when k == "unary" {
-        when s[i].op == 42 { when !s[i].raw { give Err(lexer::Issue(402, pos)); } }
+        when s[i].op == 42 { when !s[i].raw { give Err(lexer::issue(402, pos)); } }
     }
     when k == "slice" {
-        when s[i].ty != ty::Text { when root(s, i) == 0 { give Err(lexer::Issue(406, pos)); } }
+        when s[i].ty != ty::Text { when root(s, i) == 0 { give Err(lexer::issue(406, pos)); } }
     }
     when k == "call" {
         when sy::either(s[i].word, "edit", "borrow") {
             bind slot = root(s, i);
-            when slot == 0 { give Err(lexer::Issue(406, pos)); }
+            when slot == 0 { give Err(lexer::issue(406, pos)); }
             when s[i].word == "edit" {
                 bind checked = writable(s, t, slot, i)?;
                 give access(s, t, state, active, slot, i, true);
@@ -177,14 +177,14 @@ task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64
     when k == "assign" {
         when s[a].kind == "unary" { give Ok(0); }
         bind slot = root(s, a);
-        when slot == 0 { give Err(lexer::Issue(403, pos)); }
+        when slot == 0 { give Err(lexer::issue(403, pos)); }
         bind checked = writable(s, t, slot, a)?;
         when s[a].kind == "name" {
-            when t[s[slot].ty].tag >= ty::Slice { give Err(lexer::Issue(416, pos)); }
+            when t[s[slot].ty].tag >= ty::Slice { give Err(lexer::issue(416, pos)); }
         }
         vary part = a;
         cycle part != 0 {
-            when s[part].kind == "slice" { give Err(lexer::Issue(408, pos)); }
+            when s[part].kind == "slice" { give Err(lexer::issue(408, pos)); }
             when s[part].kind == "index" {
                 when s[s[part].child].ty == ty::Text { give Err(sy::problem(s, part, 409)); }
             }
@@ -197,10 +197,10 @@ task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64
 
 task consume(s: []sy::Info, t: []ty::Type, state: mut []State, active: []i64, operand: i64) -> Result[i64, lexer::Issue] {
     bind pos = s[operand].pos;
-    when s[operand].kind != "name" { give Err(lexer::Issue(415, pos)); }
+    when s[operand].kind != "name" { give Err(lexer::issue(415, pos)); }
     bind slot = s[operand].ref;
     bind tag = t[s[slot].ty].tag;
-    when tag < ty::Heap { give Err(lexer::Issue(410, pos)); }
+    when tag < ty::Heap { give Err(lexer::issue(410, pos)); }
     when tag == ty::Region { give Err(sy::problem(s, slot, 410)); }
     bind checked = access(s, t, state[:], active, slot, operand, true)?;
     state[slot].status <- Dead;
@@ -214,7 +214,7 @@ task declare(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64
     bind op = s[init].word;
     vary origin = 0;
     when tag >= ty::Heap {
-        when s[init].kind != "call" { give Err(lexer::Issue(412, pos)); }
+        when s[init].kind != "call" { give Err(lexer::issue(412, pos)); }
         bind source = ty::args_start(s, init);
         when op == "move" {
             bind slot = consume(s, t, state, active[:], source)?;
@@ -222,10 +222,10 @@ task declare(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64
         }
         when op == "alloc" { origin <- s[source].ref; }
     } else {
-        when tag == ty::Pointer { when s[i].lead == 268 { give Err(lexer::Issue(401, pos)); } }
+        when tag == ty::Pointer { when s[i].lead == 268 { give Err(lexer::issue(401, pos)); } }
         when !ty::view(tag) { give Ok(0); }
-        when s[i].lead == 268 { give Err(lexer::Issue(401, pos)); }
-        when tag == ty::Mutable { when op != "edit" { give Err(lexer::Issue(418, pos)); } }
+        when s[i].lead == 268 { give Err(lexer::issue(401, pos)); }
+        when tag == ty::Mutable { when op != "edit" { give Err(lexer::issue(418, pos)); } }
         origin <- root(s, init);
         when s[init].kind == "name" {
             when state[origin].origin != 0 { origin <- state[origin].origin; }
@@ -267,7 +267,7 @@ task branches(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i6
             bind after = state[slot].status;
             state[slot].status <- before[j];
             when !s[body].stops {
-                when loop { when after != before[j] { give Err(lexer::Issue(423, pos)); } }
+                when loop { when after != before[j] { give Err(lexer::issue(423, pos)); } }
                 when falls {
                     when merged[j] != after { merged[j] <- Maybe; }
                 } else { merged[j] <- after; }

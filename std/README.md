@@ -6,7 +6,7 @@
 |---|---|
 | [math](math.larp) | MinI64, MaxI64, min, max. clamp(x, low, high) ограничивает число включительным диапазоном и возвращает Err при low > high. |
 | [string](string.larp) | starts_with, ends_with сравнивают без нормализации. parse_i64 принимает необязательный знак и десятичные цифры ASCII без пробелов. Возвращает Result[i64, text]. |
-| [io](io.larp) | read_i64 разбирает строку input через parse_i64. println выводит текст и возвращает число байт без перевода строки. |
+| [io](io.larp) | read_i64 разбирает строку input через parse_i64. println выводит текст и возвращает число байт без перевода строки. error_line пишет строку в stderr и возвращает 0 при успехе или -1 при ошибке. |
 | [mem](mem.larp) | fill[T] заполняет изменяемый срез и возвращает длину. copy[T](dst, src) возвращает число скопированных элементов или Err до начала записи при нехватке места. |
 | [collections](collections.larp) | reverse[T] разворачивает изменяемый срез на месте и возвращает длину. sum складывает элементы []i64 по правилам i64. |
 | [testing](testing.larp) | require(condition, message) и equal[T](actual, expected) возвращают Ok(true) либо Err с сообщением. Для equal допустимы i64, bool и text. |

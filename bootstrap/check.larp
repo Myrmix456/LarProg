@@ -79,7 +79,7 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
                 when code[i].op == "export" { found <- true; }
                 i <- i + 1;
             }
-            when !found { give Err(lexer::Issue(386, 0)); }
+            when !found { give Err(lexer::issue(386, 0)); }
         }
         when standalone { show "; LarProg freestanding"; }
         else { bind info = header(units, dir); }
@@ -144,7 +144,7 @@ task run() -> Result[i64, text] {
     vary tokens = heap[lexer::Token](modules::TokenSlots);
     vary data = heap(lexer::MaxBytes);
     match modules::load(entry, dir, edit(units), edit(nodes), edit(tokens), edit(data)) {
-        Err(issue) { give Ok(diagnostics::report(units[:], data[:], issue.path, issue.code, issue.pos, pretty, formatting)); }
+        Err(issue) { give Ok(diagnostics::report(units[:], data[:], issue.path, issue.code, issue.pos, "", pretty, formatting)); }
         Ok(size) {
             when formatting {
                 bind root = units[1].contents;
@@ -155,7 +155,7 @@ task run() -> Result[i64, text] {
                 Err(problem) {
                     vary file = size.files;
                     cycle units[file].raw > problem.pos { file <- file - 1; }
-                    give Ok(diagnostics::report(units[:], data[:], units[file].path, problem.code, problem.pos - units[file].raw, pretty, false));
+                    give Ok(diagnostics::report(units[:], data[:], units[file].path, problem.code, problem.pos - units[file].raw, problem.detail, pretty, false));
                 }
             }
         }

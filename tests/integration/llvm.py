@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     raw = run(second, unit, status=1).splitlines()
     assert raw == [str(unit), "301", str(unit.read_bytes().index(b"true"))], raw
     pretty = run(second, unit, "--diagnostics", status=1)
-    assert ':2:28: E301 type mismatch' in pretty, pretty
+    assert ':2:28: E301 type mismatch (expected i64, found bool)' in pretty, pretty
     assert pretty.splitlines()[1:3] == ['\tshow "Привет"; give true;', '\t' + ' '*20 + '^'], pretty
     p = sp.run([larc, "build", unit], cwd=work, capture_output=True, encoding="utf8", timeout=60)
     assert p.returncode == 1 and not p.stdout and p.stderr == pretty, p

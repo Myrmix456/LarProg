@@ -204,14 +204,15 @@ task excerpt(unit: modules::Unit, data: []i64, pos: i64, code: i64, title: text,
     give 0;
 }
 
-pub task report(units: []modules::Unit, data: []i64, path: text, code: i64, pos: i64, pretty: bool, separate: bool) -> i64 {
+pub task report(units: []modules::Unit, data: []i64, path: text, code: i64, pos: i64, detail: text, pretty: bool, separate: bool) -> i64 {
     when !pretty {
         show path;
         show code;
         show pos;
         give 1;
     }
-    bind message = explain(code);
+    vary message = explain(code);
+    when detail != "" { message.title <- message.title + " (" + detail + ")"; }
     vary file = 1;
     cycle file < len(units) {
         when units[file].path == path {

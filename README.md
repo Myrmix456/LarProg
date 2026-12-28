@@ -198,6 +198,8 @@ Its responsibilities include detecting invalid accesses to released resources an
 
 Both compilers lower expressions to typed temporary values. A mutable binding lives in a slot. Branches target explicit labels, and early returns include cleanup for active owners. See [the C implementation](compiler/src/ir/lower.c) and [the LarProg implementation](bootstrap/lower.larp).
 
+The compiler resolves names and annotations before specialization. It infers expression types and checks ownership in a generic task body for each distinct set of type arguments used by the program. A successful check of an unused generic task does not guarantee that all future specializations will type-check.
+
 The bootstrap compiler exposes [graph-local MIR](#inspecting-bootstrap-mir). It folds constant initializers before lowering, specializes generic tasks for each distinct type list and passes the concrete instructions to its [LLVM backend](bootstrap/llvm.larp).
 
 ### LLVM backend
@@ -570,13 +572,13 @@ larc check examples/modules/ratio.larp --lib
 A successful `larc check` is silent and returns zero. The checker reads the module graph without writing build artifacts or invoking the linker. Try `larc check tests/negative/E301.larp` to see a type error.
 
 ```text
-tests/negative/E301.larp:1:27: E301 type mismatch
+tests/negative/E301.larp:1:27: E301 type mismatch (expected bool, found i64)
 task main() -> i64 { when 42 { give 0; } give 1; }
                           ^
 hint: match the expression type to the expected type
 ```
 
-Here `when` expects a boolean. Replacing `42` with `42 > 0` makes the example valid.
+Here `when` expects a boolean. Replacing `42` with `42 > 0` makes the example valid. For composite types, E301 includes the type arguments and array lengths, for example `expected Box[[i64; 2]], found Box[[bool; 2]]`. The renderer abbreviates deeply nested types with `...`.
 
 The [LarProg diagnostic renderer](bootstrap/diagnostics.larp) uses the source text loaded for the current compilation. The driver writes errors to standard error and returns 1. Lines and UTF-8 byte columns start at one. For an error in a dependency the path and position refer to that module. The caret preserves tabs and counts Unicode scalars, so a terminal can display it off by a column for wide or combining characters.
 

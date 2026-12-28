@@ -7,7 +7,7 @@ use ast;
 
 task inspect(s: text, dump: bool) -> Result[i64, lexer::Issue] {
     bind size = bytes(s);
-    when size > lexer::MaxBytes { give Err(lexer::Issue(101, 0)); }
+    when size > lexer::MaxBytes { give Err(lexer::issue(101, 0)); }
     vary data = heap(size);
     bind written = source::unpack(s, edit(data));
     vary tokens = heap[lexer::Token](lexer::MaxTokens + 1);

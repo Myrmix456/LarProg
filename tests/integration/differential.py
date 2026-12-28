@@ -104,6 +104,23 @@ task main() -> i64 {
     ]:
         main.write_text(declarations + " task main() -> i64 { " + calls + " give 0; }")
         compare(main, error=301, location=False)
+        failure = invoke("larprog", "check", main)
+        assert b"expected " in failure.stderr and b", found " in failure.stderr, failure
+
+    for source, detail in [
+        ("record Box[T] { v:T; } task main() -> i64 { "
+         "bind b:Box[[i64; 2]] = Box[[bool; 2]]([true, false]); give 0; }",
+         b"expected Box[[i64; 2]], found Box[[bool; 2]]"),
+        ("task f() -> Result[i64, text] { give Ok(1); } "
+         "task main() -> i64 { give f(); }", b"expected i64, found Result[i64, text]"),
+        ("task main() -> i64 { when 42 { give 0; } give 1; }", b"expected bool, found i64"),
+        ('const X = 1 + "a"; task main() -> i64 { give X; }', b"expected i64, found text"),
+        ("task main() -> i64 { bind a = [1, 2]; give a[:]; }", b"expected i64, found []i64"),
+    ]:
+        main.write_text(source)
+        failure = invoke("larprog", "check", main)
+        assert failure.returncode == 1 and not failure.stdout, failure
+        assert b"E301 type mismatch (" + detail + b")" in failure.stderr, failure
     main.write_text("use dep; task main() -> i64 { give dep::f(); }")
     for ending in ("\n", "\r\n"):
         dep.write_bytes(ending.join(["// π", "pub task f() -> i64 {",

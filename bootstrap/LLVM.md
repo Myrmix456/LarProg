@@ -8,7 +8,7 @@ Building the CMake target `larc` also builds `larc_seed` and two compiler execut
 
 The normal driver uses stage 2 by default for `check`, `build` and `run`. It passes the source path and configured standard library directory as separate arguments. The first LLVM comment carries the runtime mode and optional standard modules. The driver reads that comment to select thread, synchronization and network support. Only the driver chooses linker inputs. An unsuccessful invocation stops before linking or publishing output files.
 
-Use `--compiler=c` to compare against the C implementation or `--compiler=larprog` to explicitly request the default. For `check` the driver forwards `--diagnostics` and the selected validation mode directly to stage 2, without creating an IR file. The formatter still uses C.
+Use `--compiler=c` to compare against the C implementation or `--compiler=larprog` to explicitly request the default. For `check` the driver forwards `--diagnostics` and the selected validation mode directly to stage 2, without creating an IR file. For `fmt` it passes `--fmt --diagnostics` to stage 2. The [formatter](formatter.larp) writes the entry file to stdout after parsing the module graph. Parse errors go to stderr.
 
 ## Rebuilding the compiler
 
@@ -63,4 +63,4 @@ For these modules use `-pthread` on Linux. For sockets on Windows link Winsock w
 
 ## Current scope
 
-Pass `--freestanding --llvm` to the bootstrap executable to emit a module with `lp_start` and only the runtime declarations available in [freestanding.c](../runtime/freestanding.c). The same mode checks specialized MIR for unsupported operations before emitting a module. Use `larc build FILE --freestanding` to supply the required entry point, linker flags and runtime automatically. Generic declarations receive a symbolic check before specialization, so some diagnostics can differ from the C compiler. The IR dump and type IDs are internal formats.
+Pass `--freestanding --llvm` to the bootstrap executable to emit a module with `lp_start` and only the runtime declarations available in [freestanding.c](../runtime/freestanding.c). The same mode checks specialized MIR for unsupported operations before emitting a module. Use `larc build FILE --freestanding` to supply the required entry point, linker flags and runtime automatically. Names and annotations are resolved before specialization. Each queued task undergoes type inference and ownership analysis after substitution. The IR dump and type IDs are internal formats.

@@ -33,7 +33,7 @@ pub task empty() -> Info {
 }
 
 pub task problem(s: []Info, i: i64, code: i64) -> lexer::Issue {
-    give lexer::Issue(code, s[i].pos);
+    give lexer::issue(code, s[i].pos);
 }
 
 pub task either(k: text, a: text, b: text) -> bool {
@@ -94,7 +94,7 @@ task declare(s: mut []Info, i: i64) -> Result[i64, lexer::Issue] {
     }
     when k == "payload" { when name == "_" { give Ok(0); } }
     when global(k) {
-        when builtin(name) { give Err(lexer::Issue(311, pos)); }
+        when builtin(name) { give Err(lexer::issue(311, pos)); }
     } else {
         when !local(k) {
             when !either(k, "generic", "member") { give Ok(0); }
@@ -102,26 +102,26 @@ task declare(s: mut []Info, i: i64) -> Result[i64, lexer::Issue] {
     }
     when k == "member" {
         when s[scope].kind == "choice" {
-            when name == "_" { give Err(lexer::Issue(351, pos)); }
+            when name == "_" { give Err(lexer::issue(351, pos)); }
         }
     }
     bind older = find(s[:], scope, name);
     when older != 0 {
-        when k == "generic" { give Err(lexer::Issue(339, pos)); }
+        when k == "generic" { give Err(lexer::issue(339, pos)); }
         when k == "member" {
-            when s[scope].kind == "choice" { give Err(lexer::Issue(350, pos)); }
-            give Err(lexer::Issue(316, pos));
+            when s[scope].kind == "choice" { give Err(lexer::issue(350, pos)); }
+            give Err(lexer::issue(316, pos));
         }
-        when local(k) { give Err(lexer::Issue(303, pos)); }
-        when k == "record" { give Err(lexer::Issue(319, pos)); }
-        when k == "constant" { give Err(lexer::Issue(371, pos)); }
-        give Err(lexer::Issue(312, pos));
+        when local(k) { give Err(lexer::issue(303, pos)); }
+        when k == "record" { give Err(lexer::issue(319, pos)); }
+        when k == "constant" { give Err(lexer::issue(371, pos)); }
+        give Err(lexer::issue(312, pos));
     }
     when local(k) {
         vary p = s[scope].scope;
         cycle p != 0 {
             bind outer = find(s[:], p, name);
-            when local(s[outer].kind) { give Err(lexer::Issue(303, pos)); }
+            when local(s[outer].kind) { give Err(lexer::issue(303, pos)); }
             p <- s[p].scope;
         }
     }
@@ -136,7 +136,7 @@ task number(data: []i64, t: lexer::Token) -> Result[i64, lexer::Issue] {
     cycle i < t.pos + t.size {
         bind digit = data[i] - 48;
         when value > (9223372036854775807 - digit) / 10 {
-            give Err(lexer::Issue(305, t.pos));
+            give Err(lexer::issue(305, t.pos));
         }
         value <- value * 10 + digit;
         i <- i + 1;
@@ -145,7 +145,7 @@ task number(data: []i64, t: lexer::Token) -> Result[i64, lexer::Issue] {
 }
 
 pub task index_tree(nodes: []ast::Node, tokens: []lexer::Token, data: []i64, s: mut []Info) -> Result[i64, lexer::Issue] {
-    when len(s) < len(nodes) { give Err(lexer::Issue(204, 0)); }
+    when len(s) < len(nodes) { give Err(lexer::issue(204, 0)); }
     vary i = 1;
     cycle i < len(nodes) {
         bind n = nodes[i];
