@@ -3,6 +3,7 @@ use symbols as sy;
 use semantic;
 use types as ty;
 use mir;
+use specialize;
 
 // Each control node owns four stable label numbers. Explicit successors
 // keep fallthrough unambiguous even if one branch returns.
@@ -177,32 +178,61 @@ task block(s: []sy::Info, t: []ty::Type, v: mut []i64, out: mut []mir::Inst, sco
     give cleanup(s, v[:], out, scope, head, base);
 }
 
-pub task generate(s: []sy::Info, t: []ty::Type, out: mut []mir::Inst) -> Result[i64, lexer::Issue] {
+task function(s: []sy::Info, t: []ty::Type, scratch: mut []i64, out: mut []mir::Inst, i: i64, symbol: i64, args: i64) -> i64 {
+    bind k = s[i].kind;
+    bind result = semantic::return_node(s, i);
+    bind start = mir::emit(out, k, i, s[i].ty, symbol, s[result].op, args);
+    vary p = semantic::skip(s, s[i].child, "generic");
+    cycle p != result {
+        bind param = mir::emit(out, "param", p, s[p].ty, p, s[s[p].child].op, 0);
+        p <- s[p].next;
+    }
+    when k != "extern" {
+        bind done = block(s, t, scratch, out, s[result].next, 0);
+    }
+    bind end = edge(out, "end", i, symbol);
+
+    give start;
+}
+
+pub task generate(s: []sy::Info, t: mut []ty::Type, out: mut []mir::Inst) -> Result[i64, lexer::Issue] {
     when len(out) == 0 { give Err(lexer::Issue(204, 0)); }
     out[0] <- mir::empty();
     vary scratch = heap(len(s));
+    vary jobs = heap[specialize::Instance](specialize::Limit);
     vary i = 1;
     cycle i < len(s) {
         bind k = s[i].kind;
         when k == "constant" {
             bind start = mir::emit(out, "const.begin", i, s[i].ty, i, 0, 0);
-            bind value = expr(s, t, edit(scratch), out, s[i].child - 1, 0);
+            bind value = expr(s, t[:], edit(scratch), out, s[i].child - 1, 0);
             bind end = mir::emit(out, "const.end", i, s[i].ty, i, value, 0);
         }
         when sy::function(k) {
-            bind result = semantic::return_node(s, i);
-            bind start = mir::emit(out, k, i, s[i].ty, i, s[result].op, 0);
-            vary p = semantic::skip(s, s[i].child, "generic");
-            cycle p != result {
-                bind param = mir::emit(out, "param", p, s[p].ty, p, s[s[p].child].op, 0);
-                p <- s[p].next;
+            when s[s[i].child].kind != "generic" {
+                bind start = function(s, t[:], edit(scratch), out, i, i, 0);
             }
-            when k != "extern" {
-                bind done = block(s, t, edit(scratch), out, s[result].next, 0);
-            }
-            bind end = edge(out, "end", i, i);
         }
         when out[0].y != 0 { give Err(sy::problem(s, out[0].y, 204)); }
+        i <- i + 1;
+    }
+    bind count = specialize::link(out, edit(jobs), len(s), 1, 0, s)?;
+    when count == 0 { give Ok(out[0].x); }
+    vary concrete = heap[sy::Info](len(s), sy::empty());
+    i <- 1;
+    cycle i < len(s) {
+        concrete[i] <- s[i];
+        i <- i + 1;
+    }
+    i <- 1;
+    cycle i <= jobs[0].fn {
+        bind job = jobs[i];
+        bind fn = specialize::instantiate(s, t, edit(concrete), job)?;
+        vary j = s[fn].base;
+        cycle j <= fn { scratch[j] <- 0; j <- j + 1; }
+        bind first = function(concrete[:], t[:], edit(scratch), out, fn, len(s) + i, job.args);
+        when out[0].y != 0 { give Err(sy::problem(s, out[0].y, 204)); }
+        bind linked = specialize::link(out, edit(jobs), len(s), first, job.depth, s)?;
         i <- i + 1;
     }
     give Ok(out[0].x);

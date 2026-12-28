@@ -1,0 +1,64 @@
+use symbols as sy;
+use types as ty;
+use lexer;
+use mir;
+
+pub const Limit = 2048;
+pub record Instance { fn: i64; args: i64; depth: i64; }
+
+// A call can target an instance still waiting in the queue, including itself.
+// Symbols above the graph's last node are reserved for these instances.
+pub task link(code: mut []mir::Inst, jobs: mut []Instance, nodes: i64, first: i64, depth: i64, s: []sy::Info) -> Result[i64, lexer::Issue] {
+    vary pc = first;
+    cycle pc <= code[0].x {
+        bind row = code[pc];
+        when row.op == "call" {
+            when row.z != 0 {
+                vary j = 1;
+                vary found = false;
+                cycle j <= jobs[0].fn {
+                    when jobs[j].fn == row.x {
+                        when jobs[j].args == row.z { found <- true; }
+                    }
+                    when found { code[pc].x <- nodes + j; j <- jobs[0].fn + 1; }
+                    else { j <- j + 1; }
+                }
+                when !found {
+                    when j >= len(jobs) { give Err(sy::problem(s, row.node, 340)); }
+                    when depth >= 128 { give Err(sy::problem(s, row.node, 340)); }
+                    jobs[0].fn <- j;
+                    jobs[j] <- Instance(row.x, row.z, depth + 1);
+                    code[pc].x <- nodes + j;
+                }
+            }
+        }
+        pc <- pc + 1;
+    }
+    give Ok(jobs[0].fn);
+}
+
+// Always start from the original symbolic types. This keeps instantiations
+// independent even when an inner call reorders its caller's type arguments.
+pub task instantiate(s: []sy::Info, t: mut []ty::Type, concrete: mut []sy::Info, job: Instance) -> Result[i64, lexer::Issue] {
+    vary i = s[job.fn].base;
+    cycle i <= job.fn {
+        bind id = ty::substitute(t, s[i].ty, job.args);
+        when t[0].b != 0 { give Err(sy::problem(s, i, 315)); }
+        concrete[i].ty <- id;
+        bind tag = t[id].tag;
+        when tag >= ty::Record {
+            when tag <= ty::Array {
+                when tag != ty::List { bind width = ty::layout(s, t, id, s[i].pos, 0)?; }
+            }
+        }
+        when s[i].kind == "binary" {
+            when s[i].op >= 262 {
+                when s[i].op <= 263 {
+                    when concrete[s[i].child].ty > ty::Text { give Err(sy::problem(s, i, 301)); }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    give Ok(job.fn);
+}

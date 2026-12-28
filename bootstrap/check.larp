@@ -18,8 +18,8 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     bind type_count = types::check(edit(table), edit(pool))?;
     bind verified = ownership::check(table[:], pool[:])?;
     when ir {
-        vary code = heap[mir::Inst](len(nodes) * 6 + 1, mir::empty());
-        bind rows = lower::generate(table[:], pool[:type_count + 1], edit(code))?;
+        vary code = heap[mir::Inst](len(nodes) * 8 + 512, mir::empty());
+        bind rows = lower::generate(table[:], edit(pool), edit(code))?;
         give Ok(mir::dump(code[:rows + 1]));
     }
     show count;

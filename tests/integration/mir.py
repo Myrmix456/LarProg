@@ -163,6 +163,23 @@ with tempfile.TemporaryDirectory(dir=".") as d:
                     assert any(r.op == "call" and r.z for r in rows[1:])
     sample = work/"main.larp"
     sample.write_text("""
+task same[T](x: T) -> T { give x; }
+task relay[T](x: T) -> T { give same[T](x); }
+task unused[T](x: T) -> T { give x; }
+task main() -> i64 {
+    show relay[i64](42);
+    show relay[bool](true);
+    show same[i64](1);
+    give 0;
+}
+""", encoding="utf8")
+    rows = lower(sample)
+    specs = [r for r in rows[1:] if r.op == "task" and r.z]
+    assert len(specs) == 4 and len({r.x for r in specs}) == 4
+    assert sorted(r.ty for r in specs) == [1, 1, 2, 2]
+    targets = {r.x: r.z for r in specs}
+    assert all(targets[r.x] == r.z for r in rows[1:] if r.op == "call")
+    sample.write_text("""
 choice Event { Empty; Data(i64); }
 task pick(n: i64) -> Result[i64, i64] {
     when n == 1 { give Err(17); }

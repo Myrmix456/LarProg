@@ -69,7 +69,7 @@ task element(t: []Type, args: i64, index: i64) -> i64 {
 }
 
 // Substitute only the formal parameters of the declaration being accessed.
-task substitute(t: mut []Type, id: i64, args: i64) -> i64 {
+pub task substitute(t: mut []Type, id: i64, args: i64) -> i64 {
     when id <= Void { give id; }
     when args == 0 { give id; }
     bind item = t[id];
@@ -83,7 +83,7 @@ task substitute(t: mut []Type, id: i64, args: i64) -> i64 {
 
 // Cache inline widths and whether a value needs a text initializer.
 // Negative width marks an active layout, catching recursive by-value fields.
-task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> Result[i64, lexer::Issue] {
+pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> Result[i64, lexer::Issue] {
     when id == 0 { give Ok(0); }
     when depth > 128 { give Err(lexer::Issue(342, pos)); }
     bind item = t[id];
