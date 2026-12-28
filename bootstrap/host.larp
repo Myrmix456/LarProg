@@ -1,0 +1,36 @@
+// Host paths are supplied by the initial build. Every argument is a
+// separate string, including empty arguments and paths with spaces.
+pub const Root = 1;
+pub const Backend = 2;
+pub const Seed = 3;
+pub const Ctest = 4;
+pub const Build = 5;
+pub const Config = 6;
+pub const Support = 7;
+pub const Sibling = 8;
+
+extern "C" task larhost_arg(slot: i64, value: text) -> void;
+extern "C" task larhost_exec(mode: i64, path: text) -> i64;
+extern "C" task larhost_zig() -> i64;
+extern "C" task larhost_windows() -> i64;
+extern "C" task larhost_pid() -> i64;
+extern "C" task larhost_mkdir(path: text) -> i64;
+extern "C" task larhost_rmdir(path: text) -> i64;
+extern "C" task larhost_remove(path: text) -> i64;
+extern "C" task larhost_rename(src: text, dst: text) -> i64;
+
+pub task path(slot: i64, suffix: text) -> i64 {
+    unsafe { larhost_arg(slot, suffix); }
+    give 0;
+}
+pub task arg(value: text) -> i64 { give path(0, value); }
+pub task execute() -> i64 { unsafe { give larhost_exec(0, ""); } }
+pub task diagnose() -> i64 { unsafe { give larhost_exec(1, ""); } }
+pub task capture(file: text) -> i64 { unsafe { give larhost_exec(2, file); } }
+pub task zig() -> bool { unsafe { give larhost_zig() != 0; } }
+pub task windows() -> bool { unsafe { give larhost_windows() != 0; } }
+pub task pid() -> i64 { unsafe { give larhost_pid(); } }
+pub task mkdir(dir: text) -> i64 { unsafe { give larhost_mkdir(dir); } }
+pub task rmdir(dir: text) -> i64 { unsafe { give larhost_rmdir(dir); } }
+pub task remove(file: text) -> i64 { unsafe { give larhost_remove(file); } }
+pub task rename(src: text, dst: text) -> i64 { unsafe { give larhost_rename(src, dst); } }

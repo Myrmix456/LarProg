@@ -43,7 +43,7 @@ The project includes two compiler implementations at different stages.
 
 | Goal | Entry point | Output |
 |---|---|---|
-| Build or run a native program | [`larc`](compiler/src/driver/main.c) | Executable, object file, LLVM IR or assembly |
+| Build or run a native program | [`larc`](bootstrap/larc.larp) | Executable, object file, LLVM IR or assembly |
 | Study the compiler in LarProg | [`bootstrap/check.larp`](bootstrap/check.larp) | Diagnostics, symbol tables, specialized MIR or LLVM IR |
 | Follow a complete example | [`examples/modules/main.larp`](examples/modules/main.larp) | A calculation across three modules with explicit error handling |
 
@@ -146,7 +146,7 @@ The import gives `std.collections` the local name `seq`. The call to `reverse[i6
 
 ## Compiler Architecture
 
-By default, `larc check`, `larc fmt`, `larc build` and `larc run` use the **stage 2 compiler written in LarProg**. The C17 driver manages files, invokes the compiler, links the LLVM output and runs the resulting program. The reference C compiler provides the initial bootstrap and an explicit comparison mode.
+By default, `larc check`, `larc fmt`, `larc build` and `larc run` use the **stage 2 compiler written in LarProg**. The [LarProg driver](bootstrap/larc.larp) parses arguments, selects the target, invokes the compiler, chooses linker inputs and launches programs. A small [native adapter](compiler/src/driver/host.c) handles process and filesystem operations. The reference C compiler provides the initial bootstrap and an explicit comparison mode.
 
 ```mermaid
 flowchart TD
@@ -535,9 +535,9 @@ larc run examples/generics.larp --compiler=larprog
 larc run examples/generics.larp --compiler=c
 ```
 
-The first two commands use the same LarProg backend. The last uses the C implementation for comparison. The first line of `generics.ll` begins with `; LarProg hosted` when the stage 2 compiler produced it. Compiler selection applies to `check`, `build` and `run`, including `--freestanding`. A failed stage 2 compilation returns an error without retrying a different compiler.
+The first two commands use the same LarProg backend. The last uses the C implementation for comparison. The first line of `generics.ll` begins with `; LarProg hosted` when the stage 2 compiler produced it. Compiler selection applies to `check`, `fmt`, `build` and `run`, including `--freestanding`. A failed stage 2 compilation returns an error without retrying a different compiler.
 
-Keep the configured build tree intact. The driver uses an absolute path to the stage 2 executable under `compiler/stages/<configuration>/two/`. Rebuild the `larc` target after changing the compiler sources.
+Keep the configured build tree intact. The driver looks for `larc-check` beside its own executable. Keep these two files together. Rebuild the `larc` target after changing the compiler sources.
 
 The LarProg compiler is distributed under the executable name `larc`.
 

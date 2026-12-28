@@ -1,0 +1,350 @@
+use std.os;
+use std.io;
+use std.fs;
+use std.string;
+use decimal;
+use host as h;
+
+record Options {
+    cmd: text;
+    file: text;
+    stem: text;
+    target: text;
+    opt: text;
+    seed: bool;
+    standalone: bool;
+    library: bool;
+    object: bool;
+    assembly: bool;
+    ir: bool;
+    linked: i64;
+    first: i64;
+}
+
+task usage(status: i64) -> i64 {
+    show "larc build|run|check|fmt FILE.larp [-O0|-O1|-O2|-O3|-Os]";
+    show "  [--compiler=larprog|c] [--freestanding] [--emit-obj] [--link FILE]";
+    show "  [--emit-ir] [--emit-asm] [--target x86_64-linux|x86_64-windows]";
+    show "larc run FILE.larp [options] -- [arguments...]";
+    show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
+    show "larc test | --version | --help";
+    show "fmt writes to stdout. build writes to the current directory.";
+    give status;
+}
+
+task native() -> text {
+    when h::windows() { give "x86_64-windows"; }
+    give "x86_64-linux";
+}
+
+task suffix(win: bool, object: bool) -> text {
+    when object {
+        when win { give ".obj"; }
+        give ".o";
+    }
+    when win { give ".exe"; }
+    give "";
+}
+
+task stem(path: text) -> text {
+    vary i = len(path);
+    vary dot = -1;
+    cycle i > 0 {
+        bind c = path[i - 1];
+        when c == 47 { give basename(path, i, dot); }
+        when c == 92 { give basename(path, i, dot); }
+        when c == 46 { when dot < 0 { dot <- i - 1; } }
+        i <- i - 1;
+    }
+    give basename(path, 0, dot);
+}
+
+task basename(path: text, start: i64, dot: i64) -> text {
+    when dot <= start { give ""; }
+    when path[dot:] != ".lar" { when path[dot:] != ".larp" { give ""; } }
+    when bytes(path[start:dot]) > 200 { give ""; }
+    give path[start:dot];
+}
+
+task linkable(path: text) -> bool {
+    when len(path) == 0 { give false; }
+    when path[0] == 45 { give false; }
+    when path[0] == 64 { give false; }
+    when string::ends_with(path, ".c") { give true; }
+    when string::ends_with(path, ".obj") { give true; }
+    when string::ends_with(path, ".o") { give true; }
+    when string::ends_with(path, ".lib") { give true; }
+    when string::ends_with(path, ".a") { give true; }
+    give string::ends_with(path, ".so");
+}
+
+task optimization(a: text) -> bool {
+    when a == "-O0" { give true; }
+    when a == "-O1" { give true; }
+    when a == "-O2" { give true; }
+    when a == "-O3" { give true; }
+    give a == "-Os";
+}
+
+task parse(args: []text, links: mut []text) -> Result[Options, text] {
+    bind cmd = args[0];
+    bind name = stem(args[1]);
+    when name == "" { give Err(""); }
+    bind building = cmd == "build";
+    bind running = cmd == "run";
+    when !building { when !running { when cmd != "check" { when cmd != "fmt" { give Err(""); } } } }
+    vary o = Options(cmd, args[1], name, native(), "-O0", false, false, false, false, false, false, 0, len(args));
+    vary i = 2;
+    cycle i < len(args) {
+        bind a = args[i];
+        i <- i + 1;
+        vary known = true;
+        when a == "--" {
+            when !running { give Err(""); }
+            o.first <- i;
+            i <- len(args);
+        } else {
+            known <- false;
+            when a == "--compiler=c" { o.seed <- true; known <- true; }
+            when a == "--compiler=larprog" { o.seed <- false; known <- true; }
+            when a == "--emit-ir" { o.ir <- true; known <- true; }
+            when a == "--emit-asm" { o.assembly <- true; known <- true; }
+            when optimization(a) { o.opt <- a; known <- true; }
+            when a == "--freestanding" { when cmd != "fmt" { o.standalone <- true; known <- true; } }
+            when a == "--emit-obj" { when building { o.object <- true; known <- true; } }
+            when a == "--lib" { when cmd == "check" { o.library <- true; known <- true; } }
+            when a == "--target" {
+                when i >= len(args) { give Err(""); }
+                o.target <- args[i];
+                i <- i + 1;
+                known <- true;
+            }
+            when a == "--link" {
+                when !building { when !running { give Err(""); } }
+                when i >= len(args) { give Err(""); }
+                when o.linked >= len(links) { give Err(""); }
+                when !linkable(args[i]) { give Err(""); }
+                links[o.linked] <- args[i];
+                o.linked <- o.linked + 1;
+                i <- i + 1;
+                known <- true;
+            }
+        }
+        when !known { give Err(""); }
+    }
+    when o.standalone {
+        bind msg = "--freestanding requires a standalone program without arguments or link inputs";
+        when o.object { give Err(msg); }
+        when o.library { give Err(msg); }
+        when o.linked != 0 { give Err(msg); }
+        when o.first < len(args) { give Err(msg); }
+    }
+    when o.object { when o.linked > 0 { give Err(""); } }
+    when o.target != "x86_64-windows" { when o.target != "x86_64-linux" { give Err(""); } }
+    when running { when o.target != native() { give Err(""); } }
+    give Ok(o);
+}
+
+task forward(args: []text, first: i64) -> i64 {
+    vary ignored = 0;
+    vary i = first;
+    cycle i < len(args) {
+        ignored <- h::arg(args[i]);
+        i <- i + 1;
+    }
+    give h::execute();
+}
+
+task frontend(o: Options, ll: text) -> i64 {
+    vary ignored = 0;
+    ignored <- h::path(h::Sibling, "larc-check" + suffix(h::windows(), false));
+    ignored <- h::arg(o.file);
+    ignored <- h::arg("--std");
+    ignored <- h::path(h::Root, "/std");
+    ignored <- h::arg("--diagnostics");
+    when o.cmd == "fmt" { ignored <- h::arg("--fmt"); give h::execute(); }
+    when o.standalone { ignored <- h::arg("--freestanding"); }
+    when o.library { ignored <- h::arg("--lib"); }
+    when o.cmd == "check" { give h::diagnose(); }
+    ignored <- h::arg("--llvm");
+    when o.object { ignored <- h::arg("--object"); }
+    give h::capture(ll);
+}
+
+task backend(o: Options, ll: text) -> i64 {
+    vary ignored = 0;
+    ignored <- h::path(h::Backend, "");
+    when h::zig() {
+        ignored <- h::arg("cc");
+        ignored <- h::arg("-target");
+        ignored <- h::arg(o.target + "-gnu");
+    }
+    ignored <- h::arg(o.opt);
+    ignored <- h::arg("-Wno-override-module");
+    ignored <- h::arg(ll);
+    give 0;
+}
+
+task freestanding(win: bool) -> i64 {
+    vary ignored = 0;
+    ignored <- h::arg("-ffreestanding");
+    ignored <- h::arg("-fno-sanitize=all");
+    when h::zig() { ignored <- h::arg("-Wno-unused-command-line-argument"); }
+    ignored <- h::arg("-fno-stack-protector");
+    ignored <- h::arg("-nostdlib");
+    ignored <- h::path(h::Root, "/runtime/freestanding.c");
+    when win {
+        when h::zig() {
+            ignored <- h::arg("-Wl,-e,mainCRTStartup");
+            ignored <- h::arg("-Wl,--subsystem,console");
+            ignored <- h::arg("-lkernel32");
+        } else {
+            ignored <- h::arg("-Wl,/entry:mainCRTStartup,/subsystem:console");
+            ignored <- h::arg("kernel32.lib");
+        }
+    } else { ignored <- h::arg("-static"); }
+    give 0;
+}
+
+task contains(line: text, word: text) -> bool {
+    vary i = 0;
+    cycle i + len(word) <= len(line) {
+        when line[i:i + len(word)] == word { give true; }
+        i <- i + 1;
+    }
+    give false;
+}
+
+task hosted(o: Options, links: []text, header: text, win: bool) -> i64 {
+    vary ignored = 0;
+    vary i = 0;
+    cycle i < o.linked {
+        ignored <- h::arg(links[i]);
+        i <- i + 1;
+    }
+    when contains(header, " thread") { ignored <- h::path(h::Root, "/std/thread.c"); }
+    when contains(header, " sync") { ignored <- h::path(h::Root, "/std/sync.c"); }
+    when contains(header, " net") {
+        ignored <- h::path(h::Root, "/std/net.c");
+        when win {
+            when h::zig() { ignored <- h::arg("-lws2_32"); }
+            else { ignored <- h::arg("ws2_32.lib"); }
+        }
+    }
+    when !win { when header != "; LarProg hosted" { ignored <- h::arg("-pthread"); } }
+    ignored <- h::path(h::Root, "/std/platform.c");
+    ignored <- h::path(h::Root, "/std/mem.c");
+    ignored <- h::path(h::Root, "/std/string.c");
+    ignored <- h::path(h::Root, "/std/io.c");
+    ignored <- h::path(h::Root, "/runtime/fault.c");
+    give 0;
+}
+
+task fail(message: text) -> i64 {
+    vary ignored = 0;
+    ignored <- io::error_line(message);
+    give 1;
+}
+
+task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: text) -> i64 {
+    vary ignored = 0;
+    when frontend(o, ll) != 0 { give 1; }
+    bind data = fs::read_checked(ll);
+    when data.status != 0 { give fail("cannot read compiler output"); }
+    bind n = len(data.contents);
+    vary end = 0;
+    vary stop = false;
+    cycle !stop {
+        when end >= n { give fail("missing IR header"); }
+        when end >= 64 { give fail("invalid IR header"); }
+        bind c = data.contents[end];
+        when c == 10 { stop <- true; }
+        when c == 13 { stop <- true; }
+        when !stop { end <- end + 1; }
+    }
+    bind header = data.contents[:end];
+    when o.standalone {
+        when header != "; LarProg freestanding" { give fail("wrong IR target"); }
+    } else {
+        when !string::starts_with(header, "; LarProg hosted") { give fail("invalid IR header"); }
+    }
+    bind dest = "./" + o.stem;
+    bind win = o.target == "x86_64-windows";
+    when o.assembly {
+        ignored <- backend(o, ll);
+        ignored <- h::arg("-S");
+        ignored <- h::arg("-o");
+        ignored <- h::arg(dest + ".s");
+        when h::execute() != 0 { give 1; }
+    }
+    ignored <- backend(o, ll);
+    when o.object { ignored <- h::arg("-c"); }
+    else {
+        when o.standalone { ignored <- freestanding(win); }
+        else { ignored <- hosted(o, links, header, win); }
+    }
+    ignored <- h::arg("-o");
+    ignored <- h::arg(bin);
+    when h::execute() != 0 { give 1; }
+    when o.ir { when h::rename(ll, dest + ".ll") != 0 { give fail("cannot save IR"); } }
+    when o.cmd == "run" { ignored <- h::arg(bin); give forward(args, o.first); }
+    when h::rename(bin, dest + ext) != 0 { give fail("cannot save executable"); }
+    give 0;
+}
+
+task dispatch(o: Options, args: []text, links: []text) -> i64 {
+    vary ignored = 0;
+    when o.seed {
+        ignored <- h::path(h::Seed, "");
+        give forward(args, 0);
+    }
+    when o.cmd == "fmt" { give frontend(o, ""); }
+    when o.cmd == "check" { give frontend(o, ""); }
+    when o.target != native() { when !h::zig() { give fail("cross compilation requires Zig"); } }
+    bind dir = ".larc-" + decimal::num(h::pid());
+    when h::mkdir(dir) != 0 { give fail("cannot create " + dir); }
+    bind ext = suffix(o.target == "x86_64-windows", o.object);
+    bind bin = dir + "/program" + ext;
+    bind ll = dir + "/unit.ll";
+    bind status = build(o, args, links, ll, bin, ext);
+    ignored <- h::remove(ll);
+    ignored <- h::remove(bin);
+    ignored <- h::remove(dir + "/program.pdb");
+    when h::rmdir(dir) != 0 { ignored <- io::error_line("cannot remove " + dir); }
+    give status;
+}
+
+task main() -> i64 {
+    vary ignored = 0;
+    bind n = os::arg_count();
+    when n == 0 { give usage(0); }
+    vary args = heap[text](n, "");
+    vary i = 0;
+    cycle i < n {
+        match os::arg(i) {
+            Ok(value) { args[i] <- value; }
+            Err(message) { give fail(message); }
+        }
+        i <- i + 1;
+    }
+    when args[0] == "--help" { give usage(0); }
+    when args[0] == "--version" { show "larc 0.5.0"; give 0; }
+    when args[0] == "test" {
+        ignored <- h::path(h::Ctest, "");
+        ignored <- h::arg("--test-dir");
+        ignored <- h::path(h::Build, "");
+        ignored <- h::arg("-C");
+        ignored <- h::path(h::Config, "");
+        ignored <- h::arg("--output-on-failure");
+        give h::execute();
+    }
+    when n < 2 { give usage(1); }
+    vary links = heap[text](8, "");
+    match parse(args[:], edit(links)) {
+        Err(problem) {
+            when problem == "" { give usage(1); }
+            give fail(problem);
+        }
+        Ok(options) { give dispatch(options, args[:], links[:]); }
+    }
+}

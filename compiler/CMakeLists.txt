@@ -7,47 +7,53 @@ add_test(NAME front COMMAND unit)
 add_executable(runtime_unit ../tests/unit/runtime.c ../std/mem.c ../std/string.c)
 add_test(NAME runtime COMMAND runtime_unit)
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+set(bin_dir "${CMAKE_CURRENT_BINARY_DIR}")
+if(CMAKE_CONFIGURATION_TYPES)
+ set(bin_dir "${bin_dir}/$<CONFIG>")
+endif()
+set(driver "${bin_dir}/larc${CMAKE_EXECUTABLE_SUFFIX}")
+set(checker "${bin_dir}/larc-check${CMAKE_EXECUTABLE_SUFFIX}")
 foreach(suite integration/run integration/concurrency integration/differential fuzz/smoke)
- add_test(NAME ${suite} COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" $<TARGET_FILE:larc>)
+ add_test(NAME ${suite} COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
 endforeach()
-add_executable(larc src/driver/main.c)
-target_link_libraries(larc PRIVATE front)
+add_executable(larc_seed src/driver/main.c)
+target_link_libraries(larc_seed PRIVATE front)
 add_executable(lexer_reference ../tests/unit/lexer_reference.c)
 target_link_libraries(lexer_reference PRIVATE front)
 add_test(NAME bootstrap/analysis COMMAND "${Python3_EXECUTABLE}"
-         "${PROJECT_SOURCE_DIR}/tests/integration/analysis.py" $<TARGET_FILE:larc>)
+         "${PROJECT_SOURCE_DIR}/tests/integration/analysis.py" "${driver}")
 add_test(NAME bootstrap/mir COMMAND "${Python3_EXECUTABLE}"
-         "${PROJECT_SOURCE_DIR}/tests/integration/mir.py" $<TARGET_FILE:larc>)
+         "${PROJECT_SOURCE_DIR}/tests/integration/mir.py" "${driver}")
 add_test(NAME bootstrap/modules COMMAND "${Python3_EXECUTABLE}"
-         "${PROJECT_SOURCE_DIR}/tests/integration/modules.py" $<TARGET_FILE:larc>)
+         "${PROJECT_SOURCE_DIR}/tests/integration/modules.py" "${driver}")
 add_test(NAME bootstrap/parser COMMAND "${Python3_EXECUTABLE}"
-         "${PROJECT_SOURCE_DIR}/tests/integration/parser.py" $<TARGET_FILE:larc>)
+         "${PROJECT_SOURCE_DIR}/tests/integration/parser.py" "${driver}")
 add_test(NAME bootstrap/lexer COMMAND "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/lexer.py"
-         $<TARGET_FILE:larc> $<TARGET_FILE:lexer_reference>)
+         "${driver}" $<TARGET_FILE:lexer_reference>)
 find_program(LP_CC NAMES zig clang REQUIRED)
 add_test(NAME bootstrap/llvm COMMAND "${Python3_EXECUTABLE}"
-         "${PROJECT_SOURCE_DIR}/tests/integration/llvm.py" $<TARGET_FILE:larc> "${LP_CC}")
+         "${PROJECT_SOURCE_DIR}/tests/integration/llvm.py" "${driver}" "${LP_CC}")
 get_filename_component(cc_name "${LP_CC}" NAME_WE)
+set(tool "${LP_CC}")
+set(zig 0)
 if(cc_name STREQUAL "zig")
- target_compile_definitions(larc PRIVATE USE_ZIG)
+ list(APPEND tool cc)
+ set(zig 1)
+ target_compile_definitions(larc_seed PRIVATE USE_ZIG)
  set(freestanding_cross --cross)
 endif()
 add_test(NAME integration/freestanding COMMAND "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/freestanding.py"
-         $<TARGET_FILE:larc> ${freestanding_cross})
-target_compile_definitions(larc PRIVATE CC_PATH="${LP_CC}" ROOT_PATH="${PROJECT_SOURCE_DIR}" BUILD_PATH="${PROJECT_BINARY_DIR}" CONFIG_NAME="$<CONFIG>" CTEST_PATH="${CMAKE_CTEST_COMMAND}")
+         "${driver}" ${freestanding_cross})
+target_compile_definitions(larc_seed PRIVATE CC_PATH="${LP_CC}" ROOT_PATH="${PROJECT_SOURCE_DIR}" BUILD_PATH="${PROJECT_BINARY_DIR}" CONFIG_NAME="$<CONFIG>" CTEST_PATH="${CMAKE_CTEST_COMMAND}")
 # The seed can build stage 1 with C and stage 2 with the resulting compiler.
 # Keep both binaries separate from user outputs and from other configurations.
-add_executable(larc_seed src/driver/main.c)
-target_link_libraries(larc_seed PRIVATE front)
-get_target_property(driver_flags larc COMPILE_DEFINITIONS)
-target_compile_definitions(larc_seed PRIVATE ${driver_flags})
 set(stages "${CMAKE_CURRENT_BINARY_DIR}/stages/$<CONFIG>")
 set(stage1 "${stages}/one/check${CMAKE_EXECUTABLE_SUFFIX}")
 set(stage2 "${stages}/two/check${CMAKE_EXECUTABLE_SUFFIX}")
 target_compile_definitions(larc_seed PRIVATE LP_COMPILER="${stage1}")
-target_compile_definitions(larc PRIVATE LP_COMPILER="${stage2}")
+
 file(GLOB bootstrap_sources CONFIGURE_DEPENDS
      "${PROJECT_SOURCE_DIR}/bootstrap/*.larp" "${PROJECT_SOURCE_DIR}/std/*.larp"
      "${PROJECT_SOURCE_DIR}/std/*.c" "${PROJECT_SOURCE_DIR}/runtime/*.c"
@@ -63,8 +69,31 @@ add_custom_command(OUTPUT "${stage2}"
     COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/two" $<TARGET_FILE:larc_seed>
             build "${check_source}" --compiler=larprog -O2
     DEPENDS larc_seed "${stage1}" VERBATIM)
+# The installed CLI is a LarProg program. Only process and filesystem
+# primitives and the initial tool paths come from the host object.
+set(support "${stages}/support")
+file(GENERATE OUTPUT "${support}/host_config.h" CONTENT
+"#define ROOT_PATH \"${PROJECT_SOURCE_DIR}\"
+#define CC_PATH \"${LP_CC}\"
+#define SEED_PATH \"$<TARGET_FILE:larc_seed>\"
+#define CTEST_PATH \"${CMAKE_CTEST_COMMAND}\"
+#define BUILD_PATH \"${PROJECT_BINARY_DIR}\"
+#define CONFIG_NAME \"$<CONFIG>\"
+#define SUPPORT_PATH \"${support}\"
+#define HAS_ZIG ${zig}
+")
+set(host_object "${support}/host.o")
+add_custom_command(OUTPUT "${host_object}"
+    COMMAND ${tool} -O2 -I "${support}" -c "${CMAKE_CURRENT_SOURCE_DIR}/src/driver/host.c" -o "${host_object}"
+    DEPENDS src/driver/host.c src/driver/process.h "${support}/host_config.h" VERBATIM)
+add_custom_command(OUTPUT "${driver}" "${checker}"
+    COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/two" $<TARGET_FILE:larc_seed>
+            build "${PROJECT_SOURCE_DIR}/bootstrap/larc.larp" --compiler=larprog --link "${host_object}" -O2
+    COMMAND "${CMAKE_COMMAND}" -E copy "${stage2}" "${checker}"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${stages}/two/larc${CMAKE_EXECUTABLE_SUFFIX}" "${driver}"
+    DEPENDS larc_seed "${stage2}" "${host_object}" VERBATIM)
 add_custom_target(bootstrap_compiler DEPENDS "${stage2}")
-add_dependencies(larc bootstrap_compiler)
+add_custom_target(larprog_driver DEPENDS "${driver}" "${checker}")
 
 target_sources(front PRIVATE src/backend/llvm.c)
 target_sources(front PRIVATE src/ir/lower.c src/optimizer/fold.c)
