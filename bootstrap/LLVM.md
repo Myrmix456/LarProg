@@ -2,6 +2,14 @@
 
 The [bootstrap entry point](check.larp) reads a root source file, loads imports, checks the graph and writes one LLVM module to standard output. Use `--llvm` for LLVM IR, `--mir` for [MIR](MIR.md) or `--symbols` for the symbol table. The modes are mutually exclusive. A failed validation writes a diagnostic instead of a module. Check the exit status before invoking a linker.
 
+## Driver integration
+
+Building the CMake target `larc` also builds `larc_seed` and two compiler executables. The seed first uses `--compiler=c` to build `stages/<config>/one/check`. It then invokes that executable to build `stages/<config>/two/check` from the same sources. Windows adds the `.exe` suffix. Both stages are host programs, including when a user requests a different output target.
+
+The normal driver uses stage 2 by default for `build` and `run`. It passes the source path and configured standard library directory as separate arguments. The first LLVM comment carries the runtime mode and optional standard modules. The driver reads that comment to select thread, synchronization and network support. Only the driver chooses linker inputs. An unsuccessful invocation stops before linking or publishing output files.
+
+Use `--compiler=c` to compare against the C implementation or `--compiler=larprog` to explicitly request the default. The checker and formatter in the driver still use C.
+
 ## Rebuilding the compiler
 
 Run these commands from the repository root after [building larc](../README.md#getting-started). Use a UTF-8 output stream. The generated IR uses opaque pointers.
@@ -10,7 +18,7 @@ Run these commands from the repository root after [building larc](../README.md#g
 
 ```powershell
 $larc = ".\build\local\compiler\larc.exe"
-& $larc build bootstrap/check.larp -O2
+& $larc build bootstrap/check.larp --compiler=c -O2
 if ($LASTEXITCODE) { throw "Stage 1 failed" }
 .\check.exe bootstrap/check.larp --llvm > build/stage2.ll
 if ($LASTEXITCODE) { throw "LLVM generation failed" }
@@ -25,7 +33,7 @@ if ($LASTEXITCODE) { throw "Stage 2 failed" }
 
 ```bash
 set -e
-./build/native/compiler/larc build bootstrap/check.larp -O2
+./build/native/compiler/larc build bootstrap/check.larp --compiler=c -O2
 ./check bootstrap/check.larp --llvm > build/stage2.ll
 zig cc build/stage2.ll std/mem.c std/string.c std/io.c std/platform.c runtime/fault.c -o build/stage2
 ./build/stage2 bootstrap/check.larp --llvm > build/rebuilt.ll
@@ -55,4 +63,4 @@ For these modules use `-pthread` on Linux. For sockets on Windows link Winsock w
 
 ## Current scope
 
-The bootstrap compiler targets hosted x86-64 programs. It does not invoke a linker, select optimization levels or implement the C driver's freestanding runtime. Generic declarations receive a symbolic check before specialization, so some diagnostics can differ from the C compiler. The IR dump and type IDs are internal formats.
+Pass `--freestanding --llvm` to the bootstrap executable to emit a module with `lp_start` and only the runtime declarations available in [freestanding.c](../runtime/freestanding.c). The same mode checks specialized MIR for unsupported operations before emitting a module. Use `larc build FILE --freestanding` to supply the required entry point, linker flags and runtime automatically. Generic declarations receive a symbolic check before specialization, so some diagnostics can differ from the C compiler. The IR dump and type IDs are internal formats.

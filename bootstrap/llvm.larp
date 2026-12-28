@@ -61,7 +61,17 @@ task types(s: []sy::Info, t: mut []ty::Type) -> i64 {
     give 0;
 }
 
-task declarations() -> i64 {
+task declarations(standalone: bool) -> i64 {
+    show "declare i64 @lp_chars(ptr)";
+    show "declare i64 @lp_bytes(ptr)";
+    show "declare i64 @lp_equal(ptr,ptr)";
+    show "declare i64 @lp_code(ptr,i64)";
+    show "declare void @lp_range(i64,i64,i64)";
+    show "declare void @lp_bounds(i64,i64)";
+    show "declare void @lp_show(i64)";
+    show "declare void @lp_line(ptr)";
+    show "declare void @lp_fault() noreturn";
+    when standalone { give 0; }
     show "declare ptr @lp_pool_typed(i64,i64)";
     show "declare ptr @lp_map(ptr)";
     show "declare i64 @lp_capacity(ptr)";
@@ -74,18 +84,9 @@ task declarations() -> i64 {
     show "declare ptr @lp_mark()";
     show "declare void @lp_reset(ptr)";
     show "declare ptr @lp_input()";
-    show "declare i64 @lp_chars(ptr)";
-    show "declare i64 @lp_bytes(ptr)";
     show "declare ptr @lp_concat(ptr,ptr)";
-    show "declare i64 @lp_equal(ptr,ptr)";
-    show "declare i64 @lp_code(ptr,i64)";
     show "declare ptr @lp_sub(ptr,i64,i64)";
-    show "declare void @lp_range(i64,i64,i64)";
-    show "declare void @lp_bounds(i64,i64)";
     show "declare i64 @lp_read()";
-    show "declare void @lp_show(i64)";
-    show "declare void @lp_line(ptr)";
-    show "declare void @lp_fault() noreturn";
     show "declare void @lp_set_args(i32,ptr)";
     give 0;
 }
@@ -190,14 +191,14 @@ task local_text(t: []ty::Type, c: []mir::Inst, i: i64) -> bool {
     give false;
 }
 
-task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool) -> i64 {
     when c[i].op != "task" {
         bind end = bridge(s, t, c, i);
         when c[i].op == "extern" { give end + 1; }
     }
     bind body = signature(s, t, c, i, false, "define internal ");
     show "{";
-    when local_text(t, c, i) { show "%mark = call ptr @lp_mark()"; }
+    when mark { show "%mark = call ptr @lp_mark()"; }
     // Reserve all slots in the entry block, including loop-local storage.
     vary p = i + 1;
     cycle c[p].op != "end" {
@@ -497,8 +498,8 @@ task instruction(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     give 1;
 }
 
-pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64) -> i64 {
-    bind runtime = declarations();
+pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64, standalone: bool) -> i64 {
+    bind runtime = declarations(standalone);
     bind layouts = types(s, t);
     vary i = 1;
     cycle i < len(c) {
@@ -506,8 +507,12 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
         i <- i + 1;
     }
     when entry != 0 {
-        show "define i32 @main(i32 %argc, ptr %argv) {";
-        show "call void @lp_set_args(i32 %argc, ptr %argv)";
+        when standalone {
+            show "define i32 @lp_start() {";
+        } else {
+            show "define i32 @main(i32 %argc, ptr %argv) {";
+            show "call void @lp_set_args(i32 %argc, ptr %argv)";
+        }
         show "%status = call i64 @.f" + num(entry) + "()";
         show "%exit = trunc i64 %status to i32\nret i32 %exit\n}";
     }
@@ -515,8 +520,8 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
     vary reset = false;
     cycle i < len(c) {
         when sy::function(c[i].op) {
-            reset <- local_text(t[:], c, i);
-            i <- begin(s, t[:], c, i);
+            when !standalone { reset <- local_text(t[:], c, i); }
+            i <- begin(s, t[:], c, i, reset);
         }
         else {
             when reset { when c[i].op == "return" { show "call void @lp_reset(ptr %mark)"; } }

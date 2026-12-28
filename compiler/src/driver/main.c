@@ -141,9 +141,10 @@ typedef struct {
   bool threads, sync, net;
 } Imports;
 
-static int compile_larprog(FILE *out, const char *file, bool object, Imports *libs) {
+static int compile_larprog(FILE *out, const char *file, bool object,
+                            bool freestanding, Imports *libs) {
   const char *args[] = {LP_COMPILER, file, "--std", ROOT_PATH "/std", "--llvm",
-                        object ? "--object" : NULL, NULL};
+                        object ? "--object" : freestanding ? "--freestanding" : NULL, NULL};
   int result = compile_to(out, args);
   if (fseek(out, 0, SEEK_SET))
     return 1;
@@ -154,6 +155,10 @@ static int compile_larprog(FILE *out, const char *file, bool object, Imports *li
   char header[128];
   if (!fgets(header, sizeof header, out) || strncmp(header, "; LarProg ", 10)) {
     fputs("invalid bootstrap compiler output\n", stderr);
+    return 1;
+  }
+  if (freestanding != (strstr(header, " freestanding") != NULL)) {
+    fputs("bootstrap compiler target mismatch\n", stderr);
     return 1;
   }
   libs->threads = strstr(header, " thread") != NULL;
@@ -291,8 +296,6 @@ int main(int argc, char **argv) {
   if (!dot || dot == base || dot - base > 200 ||
       (!IS(dot, ".lar") && !IS(dot, ".larp")))
     return usage(1);
-  if (freestanding)
-    native = false;
   Node *entry = NULL;
   if (!native) {
     FILE *in = fopen(file, "rb");
@@ -353,7 +356,7 @@ int main(int argc, char **argv) {
     goto cleanup;
   }
   if (native) {
-    if (compile_larprog(out, file, object, &libs)) {
+    if (compile_larprog(out, file, object, freestanding, &libs)) {
       fclose(out);
       goto cleanup;
     }

@@ -61,7 +61,12 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         inspect_image(image)
 
     for opt in ("-O0", "-O3"):
-        run(larc, "build", example, "--freestanding", opt)
+        run(larc, "build", example, "--freestanding", opt, "--emit-ir")
+        ir = (work/"freestanding.ll").read_text(encoding="utf8")
+        assert ir.startswith("; LarProg freestanding\n") and "define i32 @lp_start()" in ir
+        for symbol in ("@main(", "@lp_mark(", "@lp_reset(", "@lp_set_args(",
+                       "@lp_buffer(", "@lp_input(", "@lp_concat(", "@lp_read("):
+            assert symbol not in ir, symbol
         inspect_image(program)
         assert run(program).stdout == b"LarProg\n42\n"
 
@@ -82,12 +87,25 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     ]:
         body(code)
         assert error in run(larc, "run", src, "--freestanding", "-O2", status=2).stderr
+    src.write_text('const Label = "Lar" + "Prog"; '
+                   'task twice[T](x:T) -> T { give x + x; } '
+                   'task main() -> i64 { show Label; show twice[i64](21); give 0; }')
+    assert run(larc, "run", src, "--compiler=larprog", "--freestanding").stdout == b"LarProg\n42\n"
+    assert run(larc, "run", example, "--compiler=c", "--freestanding").stdout == b"LarProg\n42\n"
     for code, error in [
         ("bind a = heap(2); give 0;", b"E388"),
         ("give read();", b"E389"),
         ("show input(); give 0;", b"E389"),
         ('show "a" + "b"; give 0;', b"E390"),
+        ('bind s = "hello"; show s[1:]; give 0;', b"E390"),
+        ("bind a = arena(1); give 0;", b"E388"),
     ]:
         body(code)
-        assert error in run(larc, "check", src, "--freestanding", status=1).stderr
-    assert b"E387" in run(larc, "check", root/"examples/ffi.larp", "--freestanding", status=1).stderr
+        for command in ("check", "build", "run"):
+            assert error in run(larc, command, src, "--freestanding", status=1).stderr
+    for command in ("check", "build", "run"):
+        assert b"E387" in run(larc, command, root/"examples/ffi.larp", "--freestanding", status=1).stderr
+    for flags in (["--emit-obj"], ["--link", root/"examples/ffi.c"]):
+        run(larc, "build", example, "--freestanding", *flags, status=1)
+    run(larc, "run", example, "--freestanding", "--", "arg", status=1)
+    assert not list(work.glob(".larc-*"))
