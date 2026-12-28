@@ -312,7 +312,26 @@ task variant(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     give 0;
 }
 
-task sequence(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+// A validated string has one byte per scalar exactly when it is ASCII.
+// The slow edge handles Unicode and reports the usual bounds diagnostic.
+task input_scalar(n: text, dst: text, src: text, index: text, key: text) -> i64 {
+    show "%fits" + n + " = icmp ult i64 " + index + ", %chars" + key;
+    show "%fast" + n + " = and i1 %fits" + n + ", %ascii" + key;
+    show "br i1 %fast" + n + ", label %byte" + n + ", label %decode" + n;
+    show "byte" + n + ":";
+    show "%at" + n + " = getelementptr i8, ptr " + src + ", i64 " + index;
+    show "%rawbyte" + n + " = load i8, ptr %at" + n;
+    show "%wide" + n + " = zext i8 %rawbyte" + n + " to i64";
+    show "br label %jointext" + n;
+    show "decode" + n + ":";
+    show "%code" + n + " = call i64 @lp_code(ptr " + src + ", i64 " + index + ")";
+    show "br label %jointext" + n;
+    show "jointext" + n + ":";
+    show dst + "phi i64 [ %wide" + n + ", %byte" + n + " ], [ %code" + n + ", %decode" + n + " ]";
+    give 0;
+}
+
+task sequence(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64) -> i64 {
     bind r = c[i];
     bind n = num(i);
     bind dst = val(i) + " = ";
@@ -323,6 +342,15 @@ task sequence(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     vary size = "%len" + n;
     vary data = "%data" + n;
     when item.tag == ty::Text {
+        when c[a].op == "load" {
+            bind init = inputs[c[a].x];
+            when init != 0 {
+                bind key = num(init);
+                when r.op == "len" { show dst + "add i64 0, %chars" + key; give 0; }
+                when r.op == "bytes" { show dst + "add i64 0, %bytes" + key; give 0; }
+                when r.op == "scalar" { give input_scalar(n, dst, src, val(r.y), key); }
+            }
+        }
         when r.op == "scalar" { show dst + "call i64 @lp_code(ptr " + src + ", i64 " + val(r.y) + ")"; give 0; }
         when r.op == "bytes" { show dst + "call i64 @lp_bytes(ptr " + src + ")"; give 0; }
         show size + " = call i64 @lp_chars(ptr " + src + ")";
@@ -433,7 +461,7 @@ task release(t: []ty::Type, r: mir::Inst, n: text) -> i64 {
     give 0;
 }
 
-task instruction(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64) -> i64 {
     bind r = c[i];
     bind op = r.op;
     bind n = num(i);
@@ -484,10 +512,10 @@ task instruction(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
         show dst + "getelementptr " + kind(t, c[r.x].id) + ", ptr " + a + ", i64 0, i32 " + num(r.y);
         give 0;
     }
-    when sy::either(op, "len", "bytes") { give sequence(t, c, i); }
-    when sy::either(op, "slice", "scalar") { give sequence(t, c, i); }
-    when sy::either(op, "edit", "borrow") { give sequence(t, c, i); }
-    when op == "index.ptr" { give sequence(t, c, i); }
+    when sy::either(op, "len", "bytes") { give sequence(t, c, i, inputs); }
+    when sy::either(op, "slice", "scalar") { give sequence(t, c, i, inputs); }
+    when sy::either(op, "edit", "borrow") { give sequence(t, c, i, inputs); }
+    when op == "index.ptr" { give sequence(t, c, i, inputs); }
     when sy::either(op, "arena", "heap") { give allocate(t, c, i); }
     when sy::either(op, "alloc", "allocator") { give allocate(t, c, i); }
     when op == "release" { give release(t, r, n); }
@@ -515,6 +543,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
     }
     i <- 1;
     vary reset = false;
+    vary inputs = heap(len(s));
     cycle i < len(c) {
         when sy::function(c[i].op) {
             when !standalone { reset <- local_text(t[:], c, i); }
@@ -522,7 +551,23 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
         }
         else {
             when reset { when c[i].op == "return" { show "call void @lp_reset(ptr %mark)"; } }
-            bind failed = instruction(t[:], c, i);
+            // Only immutable direct bindings dominate all their loads with
+            // the same validated pointer. Recompute on each loop-local init.
+            when c[i].op == "init" {
+                bind place = c[i].x;
+                inputs[place] <- 0;
+                when s[place].lead == 267 {
+                    when c[c[i].y].op == "input" {
+                        inputs[place] <- i;
+                        bind key = num(i);
+                        bind arg = "(ptr " + val(c[i].y) + ")";
+                        show "%chars" + key + " = call i64 @lp_chars" + arg;
+                        show "%bytes" + key + " = call i64 @lp_bytes" + arg;
+                        show "%ascii" + key + " = icmp eq i64 %chars" + key + ", %bytes" + key;
+                    }
+                }
+            }
+            bind failed = instruction(t[:], c, i, inputs[:]);
             when failed != 0 { give 1; }
             i <- i + 1;
         }

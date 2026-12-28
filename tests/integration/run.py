@@ -34,6 +34,23 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         for value, index in [("", 0), ("abc", -1), ("abc", 3), ("🌍a", 2)]:
             p = run("run", "unicode.larp", "-O3", stdin=f"{value}\n{index}\n", status=2)
             assert "text index out of bounds" in p.stderr
+        Path("lines.larp").write_text("""task main() -> i64 {
+            vary i = 0;
+            cycle i < 2 {
+                bind line = input();
+                show len(line);
+                show bytes(line);
+                show line[0];
+                i <- i + 1;
+            }
+            vary next = input();
+            next <- input();
+            show len(next);
+            show next[0];
+            give 0;
+        }""")
+        lines = run("run", "lines.larp", "-O3", stdin="ab\n🌍\nx\nabc\n")
+        assert lines.stdout == "2\n2\n97\n1\n4\n127757\n3\n97\n"
         assert run("run", root/"examples/generics.larp", "-O2").stdout == "score\n42\nLP\n1\n"
         assert run("run", root/"examples/allocator.larp", "-O3").stdout == "17\n0\n42\n"
         assert run("run", root/"examples/edit.larp", "-O2").stdout == "10\n4\n2\nLP!\n"
