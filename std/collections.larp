@@ -19,3 +19,45 @@ pub task sum(xs: []i64) -> i64 {
     }
     give total;
 }
+
+// Stable insertion sort. The prefix is sorted, so its leftmost value
+// proves that the entire block must move. Copy backwards to handle overlap.
+pub task insertion_sort(xs: mut []i64) -> i64 {
+    vary i = 1;
+    cycle i < len(xs) {
+        bind key = xs[i];
+        vary j = i;
+        vary scan = true;
+        cycle scan {
+            when j < 8 { scan <- false; }
+            else {
+                bind first = xs[j - 8];
+                when first > key {
+                    xs[j] <- xs[j - 1];
+                    xs[j - 1] <- xs[j - 2];
+                    xs[j - 2] <- xs[j - 3];
+                    xs[j - 3] <- xs[j - 4];
+                    xs[j - 4] <- xs[j - 5];
+                    xs[j - 5] <- xs[j - 6];
+                    xs[j - 6] <- xs[j - 7];
+                    xs[j - 7] <- first;
+                    j <- j - 8;
+                } else { scan <- false; }
+            }
+        }
+        scan <- true;
+        cycle scan {
+            when j == 0 { scan <- false; }
+            else {
+                bind prev = xs[j - 1];
+                when prev > key {
+                    xs[j] <- prev;
+                    j <- j - 1;
+                } else { scan <- false; }
+            }
+        }
+        xs[j] <- key;
+        i <- i + 1;
+    }
+    give len(xs);
+}

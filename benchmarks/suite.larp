@@ -1,4 +1,5 @@
 use std.thread;
+use std.collections as seq;
 
 task fib(n: i64) -> i64 {
     when n < 2 { give n; }
@@ -15,14 +16,17 @@ task math(n: i64) -> i64 {
     give x;
 }
 
-task array_work(n: i64, sort: bool) -> i64 {
+task array_work(n: i64, mode: i64) -> i64 {
     vary a = heap(n);
     vary i = 0;
     cycle i < n {
         a[i] <- (i * 7919 + 31) % 65521;
         i <- i + 1;
     }
-    when sort {
+    when mode == 2 {
+        bind count = seq::insertion_sort(edit(a));
+    }
+    when mode == 7 {
         i <- 1;
         cycle i < n {
             bind v = a[i];
@@ -82,8 +86,9 @@ task main() -> i64 {
     bind n = code / 10;
     when mode == 0 { show fib(n); give 0; }
     when mode == 1 { show math(n); give 0; }
-    when mode == 2 { show array_work(n, true); give 0; }
-    when mode == 3 { show array_work(n, false); give 0; }
+    when mode == 2 { show array_work(n, mode); give 0; }
+    when mode == 3 { show array_work(n, mode); give 0; }
+    when mode == 7 { show array_work(n, mode); give 0; }
     when mode == 4 {
         bind s = input();
         vary x = 0;

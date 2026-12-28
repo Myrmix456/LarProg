@@ -169,8 +169,10 @@ def run(args, work):
     for name in args.case or CASES:
         mode, normal, small = CASES[name]
         n = small if args.quick else normal
+        if args.scalar_sort and mode == 2:
+            mode = 7
         payload = f"{n * 10 + mode}\n".encode() + (TEXT + b"\n" if mode == 4 else b"")
-        answer = expected(mode, n)
+        answer = expected(2 if mode == 7 else mode, n)
         samples = {lang: [] for lang in langs}
         for i in range(args.runs + args.warmups):
             offset = i % len(langs)
@@ -195,8 +197,11 @@ def main():
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--profile", action="store_true", help="record separate LP compiler phase samples")
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--scalar-sort", action="store_true", help="run the original LP insertion loop")
     parser.add_argument("--output", type=Path, default=Path("build/benchmarks.json"))
     args = parser.parse_args()
+    if args.scalar_sort and args.languages != ["LP"]:
+        parser.error("--scalar-sort requires LP alone")
     if args.profile and args.languages and "LP" not in args.languages:
         parser.error("--profile requires LP")
     if args.runs < 1 or args.warmups < 0:

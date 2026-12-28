@@ -26,6 +26,33 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
             assert len(samples) == 2 and min(samples) >= 0
     assert data["cases"]["fib"]["answer"] == 144
     assert data["builds"]["LP"]["binary_bytes"] > 0
+    source = work / "sorting.larp"
+    source.write_text("""use std.collections as seq;
+task main() -> i64 {
+    bind n = read();
+    vary a = heap(n + 2);
+    vary i = 0;
+    cycle i < n + 2 {
+        a[i] <- read();
+        i <- i + 1;
+    }
+    bind count = seq::insertion_sort(edit(a[1:n + 1]));
+    show count;
+    i <- 0;
+    cycle i < n + 2 {
+        show a[i];
+        i <- i + 1;
+    }
+    give 0;
+}
+""", encoding="utf8")
+    sp.run([larc, "build", source, "-O3"], cwd=work, check=True)
+    binary = work / ("sorting.exe" if sys.platform == "win32" else "sorting")
+    for n in (0, 1, 7, 8, 9, 15, 16, 17, 65):
+        for values in (list(range(n)), list(reversed(range(n))), [i * 13 % 11 - 5 for i in range(n)]):
+            payload = "".join(f"{x}\n" for x in [n, 99, *values, -99])
+            output = sp.check_output([binary], input=payload, text=True, timeout=10)
+            assert list(map(int, output.split())) == [n, 99, *sorted(values), -99]
     for case in data["cases"].values():
         rows = case["samples"]["LP"]
         assert len(rows) == 2
