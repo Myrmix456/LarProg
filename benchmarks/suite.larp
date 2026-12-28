@@ -1,0 +1,103 @@
+use std.thread;
+
+task fib(n: i64) -> i64 {
+    when n < 2 { give n; }
+    give fib(n - 1) + fib(n - 2);
+}
+
+task math(n: i64) -> i64 {
+    vary x = 1;
+    vary i = 0;
+    cycle i < n {
+        x <- (x * 48271 + 17) % 2147483647;
+        i <- i + 1;
+    }
+    give x;
+}
+
+task array_work(n: i64, sort: bool) -> i64 {
+    vary a = heap(n);
+    vary i = 0;
+    cycle i < n {
+        a[i] <- (i * 7919 + 31) % 65521;
+        i <- i + 1;
+    }
+    when sort {
+        i <- 1;
+        cycle i < n {
+            bind v = a[i];
+            vary j = i;
+            vary more = true;
+            cycle more {
+                when j == 0 { more <- false; }
+                else {
+                    when a[j - 1] > v {
+                        a[j] <- a[j - 1];
+                        j <- j - 1;
+                    } else { more <- false; }
+                }
+            }
+            a[j] <- v;
+            i <- i + 1;
+        }
+    }
+    vary total = 0;
+    i <- 0;
+    cycle i < n {
+        total <- total + a[(i * 7919) % n] * (i % 97 + 1);
+        i <- i + 1;
+    }
+    give total;
+}
+
+task buffers(n: i64) -> i64 {
+    vary x = 0;
+    vary i = 0;
+    cycle i < n {
+        bind size = 256 + i % 31;
+        vary a = heap(size);
+        vary j = 0;
+        cycle j < size {
+            a[j] <- (i + j) % 65521;
+            j <- j + 1;
+        }
+        x <- x + a[x % size];
+        free(a);
+        i <- i + 1;
+    }
+    give x;
+}
+
+task parallel(n: i64) -> Result[i64, text] {
+    bind a = thread::spawn(math, n)?;
+    bind b = thread::spawn(math, n + 1)?;
+    bind left = thread::join(a)?;
+    bind right = thread::join(b)?;
+    give Ok(left + right);
+}
+
+task main() -> i64 {
+    bind code = read();
+    bind mode = code % 10;
+    bind n = code / 10;
+    when mode == 0 { show fib(n); give 0; }
+    when mode == 1 { show math(n); give 0; }
+    when mode == 2 { show array_work(n, true); give 0; }
+    when mode == 3 { show array_work(n, false); give 0; }
+    when mode == 4 {
+        bind s = input();
+        vary x = 0;
+        vary i = 0;
+        cycle i < n {
+            x <- (x * 31 + s[i % len(s)]) % 1000000007;
+            i <- i + 1;
+        }
+        show x;
+        give 0;
+    }
+    when mode == 5 { show buffers(n); give 0; }
+    match parallel(n) {
+        Ok(value) { show value; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}

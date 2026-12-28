@@ -1,30 +1,185 @@
-"""Run from repository root with path to larc and optional language names."""
+"""Optimized, checked, repeated LarProg and native competitor benchmarks."""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
 from pathlib import Path
-import os, subprocess as sp, sys, time, statistics, tempfile, platform
+import platform
+import statistics
+import subprocess as sp
+import tempfile
+import time
 
-src = Path(__file__).resolve().parent
-larc = Path(sys.argv[1]).resolve()
-exe = "fib.exe" if os.name == "nt" else "fib"
-commands = {
-    "LP": [larc, "build", src/"fib.larp", "-O3"],
-    "C": ["zig", "cc", "-O3", src/"fib.c", "-o", exe],
-    "Rust": ["rustc", "-C", "opt-level=3", src/"fib.rs", "-o", exe],
-    "Go": ["go", "build", "-o", exe, src/"fib.go"],
-    "Zig": ["zig", "build-exe", src/"fib.zig", "-O", "ReleaseFast", "-lc", "-femit-bin="+exe],
+from measure import measure
+
+SRC = Path(__file__).resolve().parent
+LANGUAGES = {"LP": "larp", "C": "c", "Rust": "rs", "Go": "go", "Zig": "zig", "Goose": "goose"}
+EXE = "suite.exe" if os.name == "nt" else "suite"
+TEXT = b"LarProg-2026:strings-and-arrays!"
+# dispatch ID, normal size, smoke-test size
+CASES = {
+    "startup": (0, 0, 0),
+    "fib": (0, 38, 12),
+    "math": (1, 20000000, 101),
+    "sort": (2, 16000, 113),
+    "array": (3, 524288, 127),
+    "large": (3, 4194304, 4096),
+    "text": (4, 1500000, 211),
+    "alloc": (5, 100000, 113),
+    "threads": (6, 12000000, 117),
 }
-print(platform.platform(), platform.processor(), flush=True)
-for lang in sys.argv[2:] or commands:
-    with tempfile.TemporaryDirectory() as d:
-        path = Path(d)/exe
-        start = time.perf_counter()
-        sp.run(commands[lang], cwd=d, check=True)
-        print(lang, "build ms", round((time.perf_counter()-start)*1000, 2), "bytes", path.stat().st_size, flush=True)
-        for arg, expected in [(0, 0), (38, 39088169)]:
-            times = []
-            for _ in range(10):
-                start = time.perf_counter()
-                output = sp.check_output([path], input=f"{arg}\n", text=True)
-                times.append(round((time.perf_counter()-start)*1000, 3))
-                if output.strip() != str(expected):
-                    raise ValueError((lang, output, expected))
-            print(lang, arg, "median ms", statistics.median(times[1:]), times[1:], flush=True)
+
+
+def compute(n):
+    # Independent reference for x <- a*x + b (mod m) using a geometric series.
+    a, m = 48271, 2147483647
+    p = pow(a, n, m)
+    return (p + 17 * (p - 1) * pow(a - 1, -1, m)) % m
+
+
+def expected(mode, n):
+    if mode == 0:
+        a, b = 0, 1
+        for _ in range(n):
+            a, b = b, a + b
+        return a
+    if mode == 1:
+        return compute(n)
+    if mode in (2, 3):
+        def value(i):
+            return (i * 7919 + 31) % 65521
+        lookup = sorted(map(value, range(n))).__getitem__ if mode == 2 else value
+        return sum(lookup(i * 7919 % n) * (i % 97 + 1) for i in range(n))
+    if mode == 4:
+        x = 0
+        for i in range(n):
+            x = (x * 31 + TEXT[i % len(TEXT)]) % 1000000007
+        return x
+    if mode == 5:
+        x = 0
+        for i in range(n):
+            x += (i + x % (256 + i % 31)) % 65521
+        return x
+    if mode == 6:
+        return compute(n) + compute(n + 1)
+    raise ValueError(mode)
+
+
+def commands(lang, larc):
+    src = "suite." + LANGUAGES[lang]
+    cc = ["zig", "cc", "-O3"]
+    if os.name != "nt":
+        cc.append("-pthread")
+    return {
+        "LP": [[str(larc), "build", src, "-O3"]],
+        "C": [cc + [src, "-o", EXE]],
+        "Rust": [["rustc", "-C", "opt-level=3", src, "-o", EXE]],
+        "Go": [["go", "build", "-o", EXE, src]],
+        "Zig": [["zig", "build-exe", src, "-O", "ReleaseFast", "-lc", "-femit-bin=" + EXE]],
+        "Goose": [["goose", "-o", "generated.c", "--standalone", "-O2", "--offline", src],
+                  cc + ["generated.c", "-o", EXE]],
+    }[lang]
+
+
+def build(lang, larc, folder):
+    folder.mkdir()
+    source = "suite." + LANGUAGES[lang]
+    data = (SRC / source).read_bytes()
+    (folder / source).write_bytes(data)
+    steps = commands(lang, larc)
+    start = time.perf_counter_ns()
+    for cmd in steps:
+        sp.run(cmd, check=True, cwd=folder, timeout=300)
+    ms = (time.perf_counter_ns() - start) / 1e6
+    return {"build_ms": ms, "binary_bytes": (folder / EXE).stat().st_size,
+            "source_sha256": hashlib.sha256(data).hexdigest(),
+            "steps": [[Path(cmd[0]).name, *cmd[1:]] for cmd in steps]}
+
+
+def machine():
+    cpu = platform.processor()
+    if Path("/proc/cpuinfo").exists():
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                cpu = line.split(":", 1)[1].strip()
+                break
+    return {"os": platform.platform(), "arch": platform.machine(), "cpu": cpu,
+            "logical_cpus": os.cpu_count(), "python": platform.python_version()}
+
+
+def versions(langs, larc):
+    cmds = {"LP": [larc, "--version"], "Rust": ["rustc", "-V"], "Go": ["go", "version"],
+            "Zig": ["zig", "version"], "Goose": ["goose", "--version"]}
+    needed = set(langs)
+    if needed.intersection(("Goose", "C")):
+        needed.add("Zig")
+    if "LP" in langs:
+        config = (larc.parent / "larc.paths").read_text(encoding="utf8").splitlines()
+        backend = Path(config[2])
+        cmds["backend"] = [backend, "version" if backend.stem == "zig" else "--version"]
+        needed.add("backend")
+    return {k: sp.check_output(v, text=True, timeout=30).splitlines()[0]
+            for k, v in cmds.items() if k in needed}
+
+
+def checked(path, payload, answer):
+    out, err, metrics = measure([path], payload, path.parent)
+    if out.strip() != str(answer).encode() or err:
+        raise ValueError(f"{path}: expected {answer}, got {out[:200]!r}, stderr {err[:200]!r}")
+    return metrics
+
+
+def run(args, work):
+    langs = args.languages or list(LANGUAGES)
+    larc = args.larc.resolve()
+    result = {"schema": 1, "machine": machine(), "tools": versions(langs, larc),
+              "created": dt.datetime.now(dt.timezone.utc).isoformat(),
+              "quick": args.quick, "warmups": args.warmups, "runs": args.runs,
+              "builds": {}, "cases": {}}
+    for lang in langs:
+        print(f"Building {lang}", flush=True)
+        result["builds"][lang] = build(lang, larc, work / lang)
+    for name in args.case or CASES:
+        mode, normal, small = CASES[name]
+        n = small if args.quick else normal
+        payload = f"{n * 10 + mode}\n".encode() + (TEXT + b"\n" if mode == 4 else b"")
+        answer = expected(mode, n)
+        samples = {lang: [] for lang in langs}
+        for i in range(args.runs + args.warmups):
+            offset = i % len(langs)
+            for lang in langs[offset:] + langs[:offset]:
+                sample = checked(work / lang / EXE, payload, answer)
+                if i >= args.warmups:
+                    samples[lang].append(sample)
+        result["cases"][name] = {"input": payload.decode(), "answer": answer, "samples": samples}
+        print(name, " ".join(f"{lang}={statistics.median(s['wall_ms'] for s in rows):.3f}ms"
+                             for lang, rows in samples.items()), flush=True)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("larc", type=Path)
+    parser.add_argument("languages", nargs="*", help="LP C Rust Go Zig Goose (default all)")
+    parser.add_argument("--case", action="append", choices=CASES)
+    parser.add_argument("--runs", type=int, default=9)
+    parser.add_argument("--warmups", type=int, default=1)
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--output", type=Path, default=Path("build/benchmarks.json"))
+    args = parser.parse_args()
+    if args.runs < 1 or args.warmups < 0:
+        parser.error("runs must be positive and warmups nonnegative")
+    if set(args.languages) - LANGUAGES.keys() or len(set(args.languages)) != len(args.languages):
+        parser.error("choose each language at most once from LP C Rust Go Zig Goose")
+    if args.case and len(set(args.case)) != len(args.case):
+        parser.error("duplicate case")
+    with tempfile.TemporaryDirectory() as temp:
+        result = run(args, Path(temp).resolve())
+    args.output.parent.mkdir(exist_ok=True, parents=True)
+    args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf8")
+    print(args.output)
+
+
+if __name__ == "__main__":
+    main()
