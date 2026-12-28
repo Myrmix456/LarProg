@@ -47,7 +47,7 @@ add_test(NAME integration/freestanding COMMAND "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/freestanding.py"
          "${driver}" ${freestanding_cross})
 target_compile_definitions(larc_seed PRIVATE CC_PATH="${LP_CC}" ROOT_PATH="${PROJECT_SOURCE_DIR}" BUILD_PATH="${PROJECT_BINARY_DIR}" CONFIG_NAME="$<CONFIG>" CTEST_PATH="${CMAKE_CTEST_COMMAND}")
-# The seed can build stage 1 with C and stage 2 with the resulting compiler.
+# Stage 1 is the last stage built by the C frontend.
 # Keep both binaries separate from user outputs and from other configurations.
 set(stages "${CMAKE_CURRENT_BINARY_DIR}/stages/$<CONFIG>")
 set(stage1 "${stages}/one/check${CMAKE_EXECUTABLE_SUFFIX}")
@@ -59,16 +59,6 @@ file(GLOB bootstrap_sources CONFIGURE_DEPENDS
      "${PROJECT_SOURCE_DIR}/std/*.c" "${PROJECT_SOURCE_DIR}/runtime/*.c"
      "${PROJECT_SOURCE_DIR}/compiler/include/*.h")
 set(check_source "${PROJECT_SOURCE_DIR}/bootstrap/check.larp")
-add_custom_command(OUTPUT "${stage1}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${stages}/one"
-    COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/one" $<TARGET_FILE:larc_seed>
-            build "${check_source}" --compiler=c -O2
-    DEPENDS larc_seed ${bootstrap_sources} VERBATIM)
-add_custom_command(OUTPUT "${stage2}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${stages}/two"
-    COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/two" $<TARGET_FILE:larc_seed>
-            build "${check_source}" --compiler=larprog -O2
-    DEPENDS larc_seed "${stage1}" VERBATIM)
 # The installed CLI is a LarProg program. Only process and filesystem
 # primitives and the initial tool paths come from the host object.
 set(support "${stages}/support")
@@ -86,12 +76,43 @@ set(host_object "${support}/host.o")
 add_custom_command(OUTPUT "${host_object}"
     COMMAND ${tool} -O2 -I "${support}" -c "${CMAKE_CURRENT_SOURCE_DIR}/src/driver/host.c" -o "${host_object}"
     DEPENDS src/driver/host.c src/driver/process.h "${support}/host_config.h" VERBATIM)
-add_custom_command(OUTPUT "${driver}" "${checker}"
-    COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/two" $<TARGET_FILE:larc_seed>
-            build "${PROJECT_SOURCE_DIR}/bootstrap/larc.larp" --compiler=larprog --link "${host_object}" -O2
+# Compile the native ABI once. Subsequent host builds consume objects,
+# including both parts of the self-hosted compiler.
+set(runtime_objects "")
+foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net runtime/fault runtime/freestanding)
+ get_filename_component(name "${unit}" NAME)
+ set(obj "${support}/${name}.o")
+ set(flags "")
+ if(name STREQUAL "freestanding")
+  set(flags -ffreestanding -fno-sanitize=all -fno-stack-protector)
+ endif()
+ add_custom_command(OUTPUT "${obj}"
+    COMMAND ${tool} -O2 ${flags} -c "${PROJECT_SOURCE_DIR}/${unit}.c" -o "${obj}"
+    DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h VERBATIM)
+ list(APPEND runtime_objects "${obj}")
+endforeach()
+set(driver_source "${PROJECT_SOURCE_DIR}/bootstrap/larc.larp")
+set(first_driver "${stages}/one/larc${CMAKE_EXECUTABLE_SUFFIX}")
+set(first_checker "${stages}/one/larc-check${CMAKE_EXECUTABLE_SUFFIX}")
+add_custom_command(OUTPUT "${stage1}" "${first_driver}" "${first_checker}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${stages}/one"
+    COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/one" $<TARGET_FILE:larc_seed>
+            build "${check_source}" --compiler=c -O2
+    COMMAND "${CMAKE_COMMAND}" -E copy "${stage1}" "${first_checker}"
+    COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/one" $<TARGET_FILE:larc_seed>
+            build "${driver_source}" --compiler=c --link "${host_object}" -O2
+    DEPENDS larc_seed ${bootstrap_sources} "${host_object}" VERBATIM)
+add_custom_command(OUTPUT "${stage2}" "${driver}" "${checker}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${stages}/two"
+    COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/two" "${first_driver}"
+            build "${check_source}" -O2
+    COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/two" "${first_driver}"
+            build "${driver_source}" --link "${host_object}" -O2
     COMMAND "${CMAKE_COMMAND}" -E copy "${stage2}" "${checker}"
     COMMAND "${CMAKE_COMMAND}" -E copy "${stages}/two/larc${CMAKE_EXECUTABLE_SUFFIX}" "${driver}"
-    DEPENDS larc_seed "${stage2}" "${host_object}" VERBATIM)
+    DEPENDS "${first_driver}" "${first_checker}" ${runtime_objects} "${host_object}" VERBATIM)
+add_test(NAME bootstrap/selfhost COMMAND "${Python3_EXECUTABLE}"
+         "${PROJECT_SOURCE_DIR}/tests/integration/selfhost.py" "${driver}")
 add_custom_target(bootstrap_compiler DEPENDS "${stage2}")
 add_custom_target(larprog_driver DEPENDS "${driver}" "${checker}")
 

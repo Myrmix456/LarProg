@@ -4,43 +4,41 @@ The [bootstrap entry point](check.larp) reads a root source file, loads imports,
 
 ## Driver integration
 
-Building the CMake target `larc` also builds `larc_seed` and two compiler executables. The seed first uses `--compiler=c` to build `stages/<config>/one/check`. It then invokes that executable to build `stages/<config>/two/check` from the same sources. Windows adds the `.exe` suffix. Both stages are host programs, including when a user requests a different output target.
+CMake uses the C17 seed to compile the stage 1 [driver](larc.larp) and [checker](check.larp). It compiles the native runtime and [process adapter](../compiler/src/driver/host.c) to objects in `compiler/stages/<configuration>/support`. The stage 1 pair builds stage 2 from the same LarProg sources and these objects. CMake puts the resulting `larc` and `larc-check` side by side. Windows adds the `.exe` suffix.
 
-The seed also compiles [larc.larp](larc.larp) with stage 1. CMake installs this driver and the second compiler side by side as `larc` and `larc-check`. The driver uses its sibling for `fmt`, `check`, `build` and `run`. It passes the source path and configured standard library directory as separate arguments. The first LLVM comment carries the runtime mode and optional standard modules. The driver reads that comment to select thread, synchronization and network support. Only the driver chooses linker inputs. An unsuccessful invocation stops before linking or publishing output files.
+The driver uses its sibling for `fmt`, `check`, `build` and `run`. It passes the source path and configured standard library directory as separate arguments. The first LLVM comment carries the runtime mode and optional standard modules. The driver reads that comment to select thread, synchronization and network support. Only the driver chooses linker inputs. An unsuccessful invocation stops before linking or publishing output files.
 
 Use `--compiler=c` to compare against the C implementation or `--compiler=larprog` to explicitly request the default. For `check` the driver forwards `--diagnostics` and the selected validation mode directly to stage 2, without creating an IR file. For `fmt` it passes `--fmt --diagnostics` to stage 2. The [formatter](formatter.larp) writes the entry file to stdout after parsing the module graph. Parse errors go to stderr.
 
 ## Rebuilding the compiler
 
-Run these commands from the repository root after [building larc](../README.md#getting-started). Use a UTF-8 output stream. The generated IR uses opaque pointers.
+After [building larc](../README.md#getting-started), run the following from the repository root with fresh output directories. Each pair invokes its own checker to produce LLVM IR for both sources. Zig or Clang consumes the IR and links the existing host objects. No C sources, CMake invocation or seed executable are required during `selfhost`. The native adapter retains absolute paths to the source root, support directory and configured tools. A change to native code or its ABI requires a new initial build.
 
 ### PowerShell 7
 
 ```powershell
-$larc = ".\build\local\compiler\larc.exe"
-& $larc build bootstrap/check.larp --compiler=c -O2
-if ($LASTEXITCODE) { throw "Stage 1 failed" }
-.\check.exe bootstrap/check.larp --llvm > build/stage2.ll
-if ($LASTEXITCODE) { throw "LLVM generation failed" }
-zig cc build/stage2.ll std/mem.c std/string.c std/io.c std/platform.c runtime/fault.c -o build/stage2.exe
-if ($LASTEXITCODE) { throw "Link failed" }
-.\build\stage2.exe bootstrap/check.larp --llvm > build/rebuilt.ll
-if ($LASTEXITCODE) { throw "Stage 2 failed" }
-(Get-FileHash build/stage2.ll).Hash -eq (Get-FileHash build/rebuilt.ll).Hash
+.\build\local\compiler\larc.exe selfhost build\third --emit-ir
+if ($LASTEXITCODE) { throw "Stage 3 failed" }
+.\build\third\larc.exe selfhost build\fourth --emit-ir
+if ($LASTEXITCODE) { throw "Stage 4 failed" }
+foreach ($name in "larc.ll", "larc-check.ll") {
+    if ((Get-FileHash "build/third/$name").Hash -ne (Get-FileHash "build/fourth/$name").Hash) {
+        throw "Different LLVM IR for $name"
+    }
+}
 ```
 
 ### Bash
 
 ```bash
 set -e
-./build/native/compiler/larc build bootstrap/check.larp --compiler=c -O2
-./check bootstrap/check.larp --llvm > build/stage2.ll
-zig cc build/stage2.ll std/mem.c std/string.c std/io.c std/platform.c runtime/fault.c -o build/stage2
-./build/stage2 bootstrap/check.larp --llvm > build/rebuilt.ll
-cmp build/stage2.ll build/rebuilt.ll
+./build/native/compiler/larc selfhost build/third --emit-ir
+./build/third/larc selfhost build/fourth --emit-ir
+cmp build/third/larc.ll build/fourth/larc.ll
+cmp build/third/larc-check.ll build/fourth/larc-check.ll
 ```
 
-A matching result verifies repeatable LLVM output on the same host and source graph. The [integration test](../tests/integration/llvm.py) also uses stage 2 to compile and run programs, including nested generic calls, error propagation, Unicode text, custom allocators, threads and loopback TCP.
+The [self-hosting test](../tests/integration/selfhost.py) checks both IR files byte for byte and exercises each generated pair. It does not require identical PE or ELF binaries. A matching result verifies repeatable LLVM output on the same host and source graph. The [integration test](../tests/integration/llvm.py) also uses stage 2 to compile and run programs, including nested generic calls, error propagation, Unicode text, custom allocators, threads and loopback TCP.
 
 ## How the passes fit together
 

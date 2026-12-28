@@ -89,7 +89,7 @@ Static type checking, ownership analysis, control-flow validation, and diagnosti
 
 ### Progressive self-hosting
 
-The long-term objective is to implement the compiler in LarProg itself, gradually reducing its dependency on the original C implementation.
+The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larprog) after the initial C17 bootstrap. Each generation compiles the next from LarProg sources and links against prebuilt native support objects.
 
 ## Language Features
 
@@ -539,7 +539,23 @@ The first two commands use the same LarProg backend. The last uses the C impleme
 
 Keep the configured build tree intact. The driver looks for `larc-check` beside its own executable. Keep these two files together. Rebuild the `larc` target after changing the compiler sources.
 
-The LarProg compiler is distributed under the executable name `larc`.
+### Rebuilding with LarProg
+
+After the initial CMake build, use the installed compiler to rebuild both the driver and the checker from the current LarProg sources. Each invocation needs a new directory under an existing parent.
+
+```powershell
+.\build\local\compiler\larc.exe selfhost build\third --emit-ir
+.\build\third\larc.exe selfhost build\fourth --emit-ir
+.\build\fourth\larc.exe run examples/generics.larp
+```
+
+```bash
+./build/native/compiler/larc selfhost build/third --emit-ir
+./build/third/larc selfhost build/fourth --emit-ir
+./build/fourth/larc run examples/generics.larp
+```
+
+Each new pair uses the original source tree, configured Zig or Clang toolchain and prebuilt runtime objects. The self-hosting path invokes neither the C17 seed nor a C source compilation. Use CMake again after editing the native runtime, changing the toolchain or moving the checkout. The optional `--emit-ir` keeps `larc.ll` and `larc-check.ll` for [reproducibility checks](bootstrap/LLVM.md#rebuilding-the-compiler).
 
 Source files can use either `.larp` or `.lar`. In the commands below, replace `larc` with the path to your built compiler.
 
@@ -553,6 +569,7 @@ Source files can use either `.larp` or `.lar`. In the commands below, replace `l
 | `larc build <file>` | Compile a native executable |
 | `larc run <file>` | Compile and execute a program |
 | `larc fmt <file>` | Parse the module graph and print only the formatted entry file. Input files remain unchanged. |
+| `larc selfhost <new-directory> [--emit-ir]` | Rebuild the driver and checker using the current pair |
 | `larc test` | Execute the test suite associated with the current build |
 
 ### Static analysis
@@ -878,7 +895,7 @@ zig cc build/generics.ll std/string.c std/io.c std/mem.c std/platform.c runtime/
 
 The program prints `score`, `42`, `LP` and `1` on separate lines. Each distinct call to `wrap[T]` selects a concrete function. A repeated call with the same type reuses that function. The [backend guide](bootstrap/LLVM.md) explains how to rebuild the compiler, compare both stages and link programs using additional runtime modules.
 
-The compiler itself runs in a hosted environment. Its output can use either the hosted runtime or the freestanding runtime. The C17 seed and external LLVM toolchain remain build dependencies.
+The compiler itself runs in a hosted environment. Its output can use either the hosted runtime or the freestanding runtime. The initial bootstrap needs C17. Subsequent self-builds still require the external LLVM toolchain.
 
 ## Examples
 
@@ -968,7 +985,7 @@ The [differential suite](tests/integration/differential.py) invokes both impleme
 Run the frontend and differential checks after rebuilding the compiler. Substitute `build/local` for `build/native` when using the Windows build script.
 
 ```bash
-ctest --test-dir build/native -R 'bootstrap/(analysis|mir|llvm)|integration/differential' --output-on-failure
+ctest --test-dir build/native -R 'bootstrap/(analysis|mir|llvm|selfhost)|integration/differential' --output-on-failure
 ```
 
 ### Troubleshooting
@@ -1070,7 +1087,8 @@ The compiler currently supports the following features.
 - [x] Typed MIR generation in LarProg, including the frontend's own module graph.
 - [x] Concrete generic instances and scalar constant evaluation in LarProg.
 - [x] LLVM IR generation in LarProg and a repeatable compiler rebuild.
-- [x] Stage 2 as the default compiler for `larc check`, `larc build` and `larc run`.
+- [x] Stage 2 as the default compiler for `larc check`, `larc fmt`, `larc build` and `larc run`.
+- [x] LarProg command driver and two successive self-builds with matching LLVM IR.
 - [x] Source diagnostics in LarProg and differential tests against the C reference.
 - [x] Freestanding LLVM output for Windows and Linux x86-64.
 
@@ -1086,7 +1104,7 @@ The compiler currently supports the following features.
 - [ ] Establish reproducible performance benchmarks.
 - [ ] Develop additional developer tooling.
 - [ ] Evaluate additional target architectures.
-- [ ] Complete the self-hosting transition.
+- [ ] Verify reproducible native artifacts across independent build directories.
 - [ ] Stabilize the language specification.
 - [ ] Establish compatibility guarantees.
 - [ ] Prepare the first stable release.

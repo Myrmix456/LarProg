@@ -27,6 +27,7 @@ task usage(status: i64) -> i64 {
     show "  [--emit-ir] [--emit-asm] [--target x86_64-linux|x86_64-windows]";
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
+    show "larc selfhost NEW_DIRECTORY [--emit-ir]";
     show "larc test | --version | --help";
     show "fmt writes to stdout. build writes to the current directory.";
     give status;
@@ -155,10 +156,11 @@ task forward(args: []text, first: i64) -> i64 {
     give h::execute();
 }
 
-task frontend(o: Options, ll: text) -> i64 {
+task frontend(o: Options, ll: text, internal: bool) -> i64 {
     vary ignored = 0;
     ignored <- h::path(h::Sibling, "larc-check" + suffix(h::windows(), false));
-    ignored <- h::arg(o.file);
+    when internal { ignored <- h::path(h::Root, o.file); }
+    else { ignored <- h::arg(o.file); }
     ignored <- h::arg("--std");
     ignored <- h::path(h::Root, "/std");
     ignored <- h::arg("--diagnostics");
@@ -185,14 +187,20 @@ task backend(o: Options, ll: text) -> i64 {
     give 0;
 }
 
-task freestanding(win: bool) -> i64 {
+// Only cross targets require a different runtime ABI.
+task runtime(local: bool, folder: text, name: text) -> i64 {
+    when local { give h::path(h::Support, "/" + name + ".o"); }
+    give h::path(h::Root, "/" + folder + "/" + name + ".c");
+}
+
+task freestanding(win: bool, local: bool) -> i64 {
     vary ignored = 0;
     ignored <- h::arg("-ffreestanding");
     ignored <- h::arg("-fno-sanitize=all");
     when h::zig() { ignored <- h::arg("-Wno-unused-command-line-argument"); }
     ignored <- h::arg("-fno-stack-protector");
     ignored <- h::arg("-nostdlib");
-    ignored <- h::path(h::Root, "/runtime/freestanding.c");
+    ignored <- runtime(local, "runtime", "freestanding");
     when win {
         when h::zig() {
             ignored <- h::arg("-Wl,-e,mainCRTStartup");
@@ -218,25 +226,26 @@ task contains(line: text, word: text) -> bool {
 task hosted(o: Options, links: []text, header: text, win: bool) -> i64 {
     vary ignored = 0;
     vary i = 0;
+    bind local = o.target == native();
     cycle i < o.linked {
         ignored <- h::arg(links[i]);
         i <- i + 1;
     }
-    when contains(header, " thread") { ignored <- h::path(h::Root, "/std/thread.c"); }
-    when contains(header, " sync") { ignored <- h::path(h::Root, "/std/sync.c"); }
+    when contains(header, " thread") { ignored <- runtime(local, "std", "thread"); }
+    when contains(header, " sync") { ignored <- runtime(local, "std", "sync"); }
     when contains(header, " net") {
-        ignored <- h::path(h::Root, "/std/net.c");
+        ignored <- runtime(local, "std", "net");
         when win {
             when h::zig() { ignored <- h::arg("-lws2_32"); }
             else { ignored <- h::arg("ws2_32.lib"); }
         }
     }
     when !win { when header != "; LarProg hosted" { ignored <- h::arg("-pthread"); } }
-    ignored <- h::path(h::Root, "/std/platform.c");
-    ignored <- h::path(h::Root, "/std/mem.c");
-    ignored <- h::path(h::Root, "/std/string.c");
-    ignored <- h::path(h::Root, "/std/io.c");
-    ignored <- h::path(h::Root, "/runtime/fault.c");
+    ignored <- runtime(local, "std", "platform");
+    ignored <- runtime(local, "std", "mem");
+    ignored <- runtime(local, "std", "string");
+    ignored <- runtime(local, "std", "io");
+    ignored <- runtime(local, "runtime", "fault");
     give 0;
 }
 
@@ -246,9 +255,9 @@ task fail(message: text) -> i64 {
     give 1;
 }
 
-task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: text) -> i64 {
+task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: text, dest: text, internal: bool) -> i64 {
     vary ignored = 0;
-    when frontend(o, ll) != 0 { give 1; }
+    when frontend(o, ll, internal) != 0 { give 1; }
     bind data = fs::read_checked(ll);
     when data.status != 0 { give fail("cannot read compiler output"); }
     bind n = len(data.contents);
@@ -268,7 +277,6 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
     } else {
         when !string::starts_with(header, "; LarProg hosted") { give fail("invalid IR header"); }
     }
-    bind dest = "./" + o.stem;
     bind win = o.target == "x86_64-windows";
     when o.assembly {
         ignored <- backend(o, ll);
@@ -280,8 +288,13 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
     ignored <- backend(o, ll);
     when o.object { ignored <- h::arg("-c"); }
     else {
-        when o.standalone { ignored <- freestanding(win); }
-        else { ignored <- hosted(o, links, header, win); }
+        when o.standalone { ignored <- freestanding(win, o.target == native()); }
+        else {
+            when internal {
+                when o.stem == "larc" { ignored <- h::path(h::Support, "/host.o"); }
+            }
+            ignored <- hosted(o, links, header, win);
+        }
     }
     ignored <- h::arg("-o");
     ignored <- h::arg(bin);
@@ -298,20 +311,55 @@ task dispatch(o: Options, args: []text, links: []text) -> i64 {
         ignored <- h::path(h::Seed, "");
         give forward(args, 0);
     }
-    when o.cmd == "fmt" { give frontend(o, ""); }
-    when o.cmd == "check" { give frontend(o, ""); }
+    when o.cmd == "fmt" { give frontend(o, "", false); }
+    when o.cmd == "check" { give frontend(o, "", false); }
     when o.target != native() { when !h::zig() { give fail("cross compilation requires Zig"); } }
     bind dir = ".larc-" + decimal::num(h::pid());
     when h::mkdir(dir) != 0 { give fail("cannot create " + dir); }
     bind ext = suffix(o.target == "x86_64-windows", o.object);
     bind bin = dir + "/program" + ext;
     bind ll = dir + "/unit.ll";
-    bind status = build(o, args, links, ll, bin, ext);
+    bind status = build(o, args, links, ll, bin, ext, "./" + o.stem, false);
     ignored <- h::remove(ll);
     ignored <- h::remove(bin);
     ignored <- h::remove(dir + "/program.pdb");
     when h::rmdir(dir) != 0 { ignored <- io::error_line("cannot remove " + dir); }
     give status;
+}
+
+// Both programs are rebuilt by the current compiler. The previous pair
+// stays runnable if either compilation fails.
+task rebuild(dir: text, source: text, name: text, keep: bool, args: []text) -> i64 {
+    bind o = Options("build", "/bootstrap/" + source + ".larp", name, native(), "-O2",
+                    false, false, false, false, false, keep, 0, 0);
+    bind ext = suffix(h::windows(), false);
+    bind ll = dir + "/unit.ll";
+    bind bin = dir + "/program" + ext;
+    bind status = build(o, args, args, ll, bin, ext, dir + "/" + name, true);
+    bind ir_cleanup = h::remove(ll);
+    bind bin_cleanup = h::remove(bin);
+    bind pdb_cleanup = h::remove(dir + "/program.pdb");
+    give status;
+}
+
+task selfhost(args: []text) -> i64 {
+    when len(args) < 2 { give usage(1); }
+    when len(args) > 3 { give usage(1); }
+    bind keep = len(args) == 3;
+    when keep { when args[2] != "--emit-ir" { give usage(1); } }
+    bind dir = args[1];
+    when len(dir) == 0 { give usage(1); }
+    when dir[0] == 45 { give usage(1); }
+    when dir[0] == 64 { give usage(1); }
+    when h::mkdir(dir) != 0 { give fail("selfhost requires a new directory: " + dir); }
+    when rebuild(dir, "check", "larc-check", keep, args) == 0 {
+        when rebuild(dir, "larc", "larc", keep, args) == 0 { give 0; }
+    }
+    bind checker = h::remove(dir + "/larc-check" + suffix(h::windows(), false));
+    bind first = h::remove(dir + "/larc-check.ll");
+    bind second = h::remove(dir + "/larc.ll");
+    bind cleanup = h::rmdir(dir);
+    give fail("compiler rebuild failed");
 }
 
 task main() -> i64 {
@@ -327,6 +375,7 @@ task main() -> i64 {
         }
         i <- i + 1;
     }
+    when args[0] == "selfhost" { give selfhost(args[:]); }
     when args[0] == "--help" { give usage(0); }
     when args[0] == "--version" { show "larc 0.5.0"; give 0; }
     when args[0] == "test" {
