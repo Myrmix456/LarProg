@@ -1,3 +1,19 @@
+// Normalize once, then advance without multiplying a potentially large
+// iteration counter by the stride. Valid positions stay in [0, length).
+pub record Stride { step: i64; wrap: i64; }
+
+pub task stride(length: i64, distance: i64) -> Stride {
+    when length <= 0 { give Stride(0, 0); }
+    vary step = distance % length;
+    when step < 0 { step <- step + length; }
+    give Stride(step, length - step);
+}
+
+pub task advance(cursor: Stride, position: i64) -> i64 {
+    when position >= cursor.wrap { give position - cursor.wrap; }
+    give position + cursor.step;
+}
+
 pub task reverse[T](xs: mut []T) -> i64 {
     vary i = 0;
     cycle i < len(xs) / 2 {

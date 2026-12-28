@@ -44,9 +44,15 @@ task array_work(n: i64, mode: i64) -> i64 {
         }
     }
     vary total = 0;
+    bind path = seq::stride(n, 7919);
+    bind weights = seq::stride(97, 1);
+    vary pos = 0;
+    vary weight = 0;
     i <- 0;
     cycle i < n {
-        total <- total + a[(i * 7919) % n] * (i % 97 + 1);
+        total <- total + a[pos] * (weight + 1);
+        pos <- seq::advance(path, pos);
+        weight <- seq::advance(weights, weight);
         i <- i + 1;
     }
     give total;

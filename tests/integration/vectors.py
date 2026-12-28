@@ -64,3 +64,29 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     assert "add <4 x i64>" in ir and "add <4 x i32>" in ir
     asm = (work / "lanes.s").read_text()
     assert re.search(r"\bv?paddq\b", asm) and re.search(r"\bv?paddd\b", asm)
+
+    (work / "stride.larp").write_text("""use std.collections as seq;
+task main() -> i64 {
+    vary n = read();
+    cycle n > 0 {
+        bind length = read();
+        bind delta = read();
+        bind path = seq::stride(length, delta);
+        vary pos = 0;
+        vary j = 0;
+        cycle j < 20 {
+            pos <- seq::advance(path, pos);
+            show pos;
+            j <- j + 1;
+        }
+        n <- n - 1;
+    }
+    give 0;
+}""")
+    pairs = [(size, delta) for size in (0, 1, 8, 33, 2**63 - 1)
+             for delta in (-2**63, -17, 0, 3, 7919, 2**63 - 2)]
+    data = f"{len(pairs)}\n" + "".join(f"{n}\n{d}\n" for n, d in pairs)
+    out = sp.check_output([larc, "run", "stride.larp", "-O3"], cwd=work, text=True,
+                          input=data, timeout=120)
+    assert list(map(int, out.split())) == [
+        i * d % n if n else 0 for n, d in pairs for i in range(1, 21)]
