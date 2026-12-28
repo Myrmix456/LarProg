@@ -1,4 +1,10 @@
 use std.string;
+extern "C" task larstd_error_line(message: text) -> i64;
+
+pub task error_line(message: text) -> i64 {
+    unsafe { give larstd_error_line(message); }
+}
+
 pub task read_i64() -> Result[i64, text] {
     give string::parse_i64(input());
 }

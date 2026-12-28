@@ -55,10 +55,26 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         for path in sorted((root/folder).rglob("*.lar*")):
             if path.suffix in (".lar", ".larp"):
                 compare(path, "--lib")
+                seed = invoke("c", "fmt", path)
+                native = invoke("larprog", "fmt", path)
+                assert seed.returncode == native.returncode == 0, (seed, native)
+                assert seed.stdout == native.stdout and not native.stderr, path
     compare(root/"bootstrap/check.larp")
 
     main = work/"main file.larp"
     dep = work/"dep.larp"
+    dep.write_bytes(b"pub task f() -> i64 {\n give 2;\n}")
+    for source in ["", " \t\r\n", 'use dep;\r\ntask f() -> bool {\r\n\t// } π🌍  \r\n\nshow "{";\n give 1;\n }']:
+        main.write_bytes(source.encode())
+        seed = invoke("c", "fmt", main)
+        native = sp.run([larc, "fmt", main], capture_output=True, timeout=30)
+        assert seed.returncode == native.returncode == 0 and not native.stderr, native
+        assert main.read_bytes() == source.encode() and native.stdout == seed.stdout
+        main.write_bytes(native.stdout)
+        assert invoke("larprog", "fmt", main).stdout == native.stdout
+    dep.write_bytes(b"pub task f( {")
+    invalid = invoke("larprog", "fmt", main)
+    assert invalid.returncode == 1 and not invalid.stdout and b"dep.larp:" in invalid.stderr, invalid
     main.write_text("use dep; task main() -> i64 { give dep::f(); }")
     for ending in ("\n", "\r\n"):
         dep.write_bytes(ending.join(["// π", "pub task f() -> i64 {",

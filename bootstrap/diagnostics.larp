@@ -1,4 +1,5 @@
 use modules;
+use std.io;
 use decimal;
 
 record Message { title: text; hint: text; }
@@ -165,9 +166,15 @@ task heading(path: text, line: i64, column: i64, code: i64, title: text) -> text
     give path + ":" + decimal::num(line) + ":" + decimal::num(column) + ": E" + decimal::num(code) + " " + title;
 }
 
-task excerpt(unit: modules::Unit, data: []i64, pos: i64, code: i64, title: text) -> i64 {
+task output(line: text, separate: bool) -> i64 {
+    when separate { give io::error_line(line); }
+    show line;
+    give 0;
+}
+
+task excerpt(unit: modules::Unit, data: []i64, pos: i64, code: i64, title: text, separate: bool) -> i64 {
     bind size = bytes(unit.contents);
-    when size + unit.raw > len(data) { show heading(unit.path, 1, 1, code, title); give 0; }
+    when size + unit.raw > len(data) { give output(heading(unit.path, 1, 1, code, title), separate); }
     bind src = data[unit.raw:unit.raw + size];
     vary line = 1;
     vary start = 0;
@@ -189,15 +196,15 @@ task excerpt(unit: modules::Unit, data: []i64, pos: i64, code: i64, title: text)
             i <- i + 1;
         }
     }
-    show heading(unit.path, line, pos - start + 1, code, title);
+    bind head = output(heading(unit.path, line, pos - start + 1, code, title), separate);
     when pos <= len(src) {
-        show unit.contents[first:end];
-        show prefix(src, start, pos) + "^";
+        bind source_line = output(unit.contents[first:end], separate);
+        give output(prefix(src, start, pos) + "^", separate);
     }
     give 0;
 }
 
-pub task report(units: []modules::Unit, data: []i64, path: text, code: i64, pos: i64, pretty: bool) -> i64 {
+pub task report(units: []modules::Unit, data: []i64, path: text, code: i64, pos: i64, pretty: bool, separate: bool) -> i64 {
     when !pretty {
         show path;
         show code;
@@ -208,13 +215,13 @@ pub task report(units: []modules::Unit, data: []i64, path: text, code: i64, pos:
     vary file = 1;
     cycle file < len(units) {
         when units[file].path == path {
-            bind printed = excerpt(units[file], data, pos, code, message.title);
-            show "hint: " + message.hint;
+            bind printed = excerpt(units[file], data, pos, code, message.title, separate);
+            bind tip = output("hint: " + message.hint, separate);
             give 1;
         }
         file <- file + 1;
     }
-    show heading(path, 1, 1, code, message.title);
-    show "hint: " + message.hint;
+    bind head = output(heading(path, 1, 1, code, message.title), separate);
+    bind tip = output("hint: " + message.hint, separate);
     give 1;
 }

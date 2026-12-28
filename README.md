@@ -146,7 +146,7 @@ The import gives `std.collections` the local name `seq`. The call to `reverse[i6
 
 ## Compiler Architecture
 
-By default, `larc check`, `larc build` and `larc run` use the **stage 2 compiler written in LarProg**. The C17 driver manages files, invokes the compiler, links the LLVM output and runs the resulting program. The reference C compiler provides `fmt`, the initial bootstrap and an explicit comparison mode.
+By default, `larc check`, `larc fmt`, `larc build` and `larc run` use the **stage 2 compiler written in LarProg**. The C17 driver manages files, invokes the compiler, links the LLVM output and runs the resulting program. The reference C compiler provides the initial bootstrap and an explicit comparison mode.
 
 ```mermaid
 flowchart TD
@@ -550,7 +550,7 @@ Source files can use either `.larp` or `.lar`. In the commands below, replace `l
 | `larc check <file> --lib` | Analyze a module without an entry point |
 | `larc build <file>` | Compile a native executable |
 | `larc run <file>` | Compile and execute a program |
-| `larc fmt <file>` | Write formatted source code to standard output |
+| `larc fmt <file>` | Parse the module graph and print only the formatted entry file. Input files remain unchanged. |
 | `larc test` | Execute the test suite associated with the current build |
 
 ### Static analysis

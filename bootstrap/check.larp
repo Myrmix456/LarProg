@@ -11,6 +11,7 @@ use mir;
 use lower;
 use llvm;
 use diagnostics;
+use formatter;
 
 // Only the driver selects linker inputs. Identify standard modules by path
 // so a user module or a string literal cannot accidentally enable a library.
@@ -95,6 +96,7 @@ task run() -> Result[i64, text] {
     bind entry = os::arg(0)?;
     vary dir = "std";
     vary pretty = false;
+    vary formatting = false;
     vary dump = false;
     vary ir = false;
     vary backend = false;
@@ -109,6 +111,7 @@ task run() -> Result[i64, text] {
             dir <- os::arg(i)?;
         } else {
             vary recognized = false;
+            when option == "--fmt" { formatting <- true; recognized <- true; }
             when option == "--diagnostics" { pretty <- true; recognized <- true; }
             when option == "--llvm" { backend <- true; recognized <- true; }
             when option == "--mir" { ir <- true; recognized <- true; }
@@ -116,7 +119,7 @@ task run() -> Result[i64, text] {
             when option == "--lib" { library <- true; recognized <- true; }
             when option == "--freestanding" { standalone <- true; recognized <- true; }
             when option == "--object" { object <- true; library <- true; recognized <- true; }
-            when !recognized { give Err("usage: check FILE [--std DIR] [--diagnostics] [--lib | --freestanding] [--symbols | --mir | --llvm]"); }
+            when !recognized { give Err("usage: check FILE [--std DIR] [--diagnostics] [--lib | --freestanding] [--fmt | --symbols | --mir | --llvm]"); }
         }
         i <- i + 1;
     }
@@ -130,19 +133,29 @@ task run() -> Result[i64, text] {
         ir <- true;
     }
     when ir { when dump { give Err("choose one output mode"); } }
+    when formatting {
+        when ir { give Err("choose one output mode"); }
+        when dump { give Err("choose one output mode"); }
+        when standalone { give Err("--fmt only parses source"); }
+        when library { give Err("--fmt only parses source"); }
+    }
     vary units = heap[modules::Unit](modules::MaxFiles + 1, modules::empty());
     vary nodes = heap[ast::Node](modules::NodeSlots, ast::empty());
     vary tokens = heap[lexer::Token](modules::TokenSlots);
     vary data = heap(lexer::MaxBytes);
     match modules::load(entry, dir, edit(units), edit(nodes), edit(tokens), edit(data)) {
-        Err(issue) { give Ok(diagnostics::report(units[:], data[:], issue.path, issue.code, issue.pos, pretty)); }
+        Err(issue) { give Ok(diagnostics::report(units[:], data[:], issue.path, issue.code, issue.pos, pretty, formatting)); }
         Ok(size) {
+            when formatting {
+                bind root = units[1].contents;
+                give Ok(formatter::format(root, data[:bytes(root)], tokens[:size.tokens]));
+            }
             match analyze(nodes[:size.nodes + 1], tokens[:size.tokens], data[:], units[:size.files + 1], dump, library, ir, backend, object, dir, standalone, pretty) {
                 Ok(status) { give Ok(status); }
                 Err(problem) {
                     vary file = size.files;
                     cycle units[file].raw > problem.pos { file <- file - 1; }
-                    give Ok(diagnostics::report(units[:], data[:], units[file].path, problem.code, problem.pos - units[file].raw, pretty));
+                    give Ok(diagnostics::report(units[:], data[:], units[file].path, problem.code, problem.pos - units[file].raw, pretty, false));
                 }
             }
         }

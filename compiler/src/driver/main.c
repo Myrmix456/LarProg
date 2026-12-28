@@ -237,7 +237,7 @@ int main(int argc, char **argv) {
   const char *file = argv[2], *opt = "-O0", *target = HOST;
   const char *links[8];
   int linked = 0, first_arg = argc;
-  bool native = !fmt;
+  bool native = true;
   bool object = false, freestanding = false;
   bool keep = false, assembly = false, library = false;
   for (int i = 3; i < argc; i++) {
@@ -246,9 +246,9 @@ int main(int argc, char **argv) {
       first_arg = i + 1;
       break;
     }
-    if (!fmt && IS(a, "--compiler=c"))
+    if (IS(a, "--compiler=c"))
       native = false;
-    else if (!fmt && IS(a, "--compiler=larprog"))
+    else if (IS(a, "--compiler=larprog"))
       native = true;
     else if (IS(a, "--freestanding") && !fmt)
       freestanding = true;
@@ -287,6 +287,11 @@ int main(int argc, char **argv) {
   if (!dot || dot == base || dot - base > 200 ||
       (!IS(dot, ".lar") && !IS(dot, ".larp")))
     return usage(1);
+  if (native && fmt) {
+    const char *args[] = {LP_COMPILER, file, "--std", ROOT_PATH "/std",
+                          "--diagnostics", "--fmt", NULL};
+    return execute(args);
+  }
   // A check only needs diagnostics. Route stdout directly to stderr so
   // checking never needs a writable directory or a temporary LLVM file.
   if (native && check) {

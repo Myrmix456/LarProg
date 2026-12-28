@@ -1,0 +1,80 @@
+use lexer;
+
+record Line { first: i64; last: i64; depth: i64; }
+
+task pad(depth: i64) -> text {
+    when depth <= 0 { give ""; }
+    when depth == 1 { give "    "; }
+    bind half = pad(depth / 2);
+    when depth % 2 == 0 { give half + half; }
+    give half + half + "    ";
+}
+
+// Text slicing walks Unicode scalars from the start. Split the input
+// together with the line table to avoid rescanning long prefixes.
+task render(s: text, rows: []Line, base: i64) -> i64 {
+    when len(rows) == 1 {
+        bind row = rows[0];
+        when row.first == row.last { show ""; }
+        else { show pad(row.depth) + s[row.first - base:row.last - base]; }
+        give 0;
+    }
+    bind mid = len(rows) / 2;
+    bind cut = rows[mid].first;
+    bind done = render(s[:cut - base], rows[:mid], base);
+    give render(s[cut - base:], rows[mid:], cut);
+}
+
+task trim(c: i64) -> bool {
+    when c == 32 { give true; }
+    when c == 9 { give true; }
+    give c == 13;
+}
+
+pub task format(s: text, data: []i64, tokens: []lexer::Token) -> i64 {
+    when len(data) == 0 { give 0; }
+    vary count = 1;
+    vary i = 0;
+    cycle i + 1 < len(data) {
+        when data[i] == 10 { count <- count + 1; }
+        i <- i + 1;
+    }
+    vary rows = heap[Line](count);
+    vary depth = 0;
+    vary token = 0;
+    vary line = 0;
+    vary scalar = 0;
+    i <- 0;
+    cycle i < len(data) {
+        vary first = -1;
+        vary last = -1;
+        vary indent = depth;
+        vary done = false;
+        cycle !done {
+            bind c = data[i];
+            when c == 10 { done <- true; }
+            else {
+                when !trim(c) {
+                    when first < 0 {
+                        first <- scalar;
+                        when c == 125 { indent <- indent - 1; }
+                    }
+                    when c / 64 != 2 { last <- scalar + 1; }
+                }
+            }
+            when c / 64 != 2 { scalar <- scalar + 1; }
+            i <- i + 1;
+            when i == len(data) { done <- true; }
+        }
+        when first < 0 { first <- scalar; last <- scalar; }
+        rows[line] <- Line(first, last, indent);
+        line <- line + 1;
+        // Only actual brace tokens change the depth, never comments or strings.
+        cycle tokens[token].pos < i {
+            when tokens[token].kind == 123 { depth <- depth + 1; }
+            when tokens[token].kind == 125 { depth <- depth - 1; }
+            token <- token + 1;
+        }
+    }
+    give render(s, rows[:], 0);
+}
