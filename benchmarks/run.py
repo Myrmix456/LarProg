@@ -29,6 +29,8 @@ CASES = {
     "alloc": (5, 100000, 113),
     "threads": (6, 12000000, 117),
 }
+# Keep historical nine-case runs comparable. Request longer probes explicitly.
+EXTRA_CASES = {"text-long": (4, 15000000, 2110)}
 
 
 def compute(n):
@@ -166,8 +168,9 @@ def run(args, work):
     for lang in langs:
         print(f"Building {lang}", flush=True)
         result["builds"][lang] = build(lang, larc, work / lang)
+    available = CASES | EXTRA_CASES
     for name in args.case or CASES:
-        mode, normal, small = CASES[name]
+        mode, normal, small = available[name]
         n = small if args.quick else normal
         if args.scalar_sort and mode == 2:
             mode = 7
@@ -192,7 +195,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("larc", type=Path)
     parser.add_argument("languages", nargs="*", help="LP C Rust Go Zig Goose (default all)")
-    parser.add_argument("--case", action="append", choices=CASES)
+    parser.add_argument("--case", action="append", choices=CASES | EXTRA_CASES)
     parser.add_argument("--runs", type=int, default=9)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--profile", action="store_true", help="record separate LP compiler phase samples")

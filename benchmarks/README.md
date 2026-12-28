@@ -14,9 +14,30 @@ python3 benchmarks/run.py build/native/compiler/larc LP --quick --runs 2
 
 По умолчанию запускаются все шесть реализаций. Для подмножества укажите имена LP, C, Rust, Go, Zig, Goose после пути к компилятору. Отсутствие запрошенного инструмента, сбой процесса, посторонний текст в stderr или неверный ответ останавливают серию. Режим `--quick` проверяет корректность на малых входах. Исторический [прогон Fibonacci](https://github.com/Myrmix456/LarProg/blob/8ccc5b5f145718cbec7ff0a4459ab599a7ffddab/benchmarks/windows-x64.txt) выполнен на отдельных файлах fib.* и несопоставим с новым набором.
 
+## Сортировка и строки после оптимизации
+
+[Полный отчёт](results/windows-full.md) и [исходные измерения](results/windows-full.json) получены на Windows x64 с компилятором [ff751af](https://github.com/Myrmix456/LarProg/commit/ff751af). В полной серии по 9 измерений. Геометрическое среднее отношений LP / Goose без startup составило 0,954 по времени и 0,996 по пиковой памяти. Отдельные серии ниже включают один прогрев и 21 запуск каждого процесса с чередованием порядка. Значения приведены в миллисекундах как медиана ± MAD.
+
+| Сценарий | LarProg | Goose |
+| --- | ---: | ---: |
+| [Вставки, 16 000 элементов](results/windows-optimized.json) | 32,870 ± 2,106 | 49,074 ± 3,583 |
+| [ASCII, 1,5 млн обращений](results/windows-optimized.json) | 25,117 ± 0,541 | 27,415 ± 2,424 |
+| [ASCII, 15 млн обращений](results/windows-long.json) | 94,382 ± 2,037 | 116,967 ± 5,124 |
+
+В LarProg используется `collections::insertion_sort`. Когда первый элемент блока больше ключа, отсортированный префикс позволяет сдвинуть все восемь значений за одну итерацию. У Goose сдвиг поэлементный. Обе реализации сохраняют порядок равных элементов. Чтобы измерить исходный цикл LarProg отдельно, используйте `--scalar-sort`. Хеш исходника LarProg изменился, поэтому старый отчёт нельзя использовать как автоматическую базу регрессий.
+
+Для текста формула и входная ASCII-строка одинаковы. В длинной серии изменено только число итераций. В полной серии разница короткого теста составила 0,108 мс при MAD более 2 мс у обоих языков. Устойчивое преимущество на коротких строковых тестах пока не подтверждено. Замеры ASCII не характеризуют скорость декодирования многобайтовых символов.
+
+```powershell
+python benchmarks/run.py build/local/compiler/larc.exe --profile --output build/full.json
+python benchmarks/run.py build/local/compiler/larc.exe LP Goose --case sort --case text --runs 21 --output build/pair.json
+python benchmarks/run.py build/local/compiler/larc.exe LP Goose --case text-long --runs 21 --output build/long.json
+python benchmarks/run.py build/local/compiler/larc.exe LP --case sort --scalar-sort --runs 21 --output build/scalar.json
+```
+
 ## Отчёты и регрессии
 
-[Последний отчёт для Windows x64](results/windows.md) построен из [первой серии](results/windows-before.json) и [повторной серии](results/windows-current.json). Первая серия измерена до добавления профилирования. Для фаз компилятора пока есть только текущие значения. Указанные результаты характеризуют одну машину и конкретные версии инструментов.
+[Исторический отчёт до оптимизации](results/windows.md) построен из [первой серии](results/windows-before.json) и [повторной серии](results/windows-current.json). Первая серия измерена до добавления профилирования. Указанные результаты характеризуют одну машину и конкретные версии инструментов.
 
 ### Наблюдения на Windows x64
 

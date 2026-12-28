@@ -394,7 +394,7 @@ Import a module with `use std.string;` and call a public task with `string::pars
 
 | Module | Operations |
 |---|---|
-| [std.collections](std/collections.larp) | Reverse a mutable slice and sum integers |
+| [std.collections](std/collections.larp) | Reverse a mutable slice, sum integers and sort an i64 slice in place with `insertion_sort` |
 | [std.mem](std/mem.larp) | Fill and copy typed slices |
 | [std.math](std/math.larp) | Integer bounds, min, max and checked clamp |
 | [std.string](std/string.larp) | Prefix and suffix checks, decimal integer parsing |
@@ -723,7 +723,11 @@ python benchmarks/run.py build/native/compiler/larc --profile --output build/cur
 
 The `--profile` option on `larc check`, `build`, `run` and `fmt` writes phase timings to stderr in microseconds. The runner profiles the compiler separately from its timed workload runs.
 
-Read the [measured Windows results](benchmarks/results/windows.md) together with the [methodology](benchmarks/README.md). In this run the geometric mean of LP / Goose was 1.579× for wall time and 0.997× for peak memory, excluding startup. Insertion sort showed the largest slowdown. Generate a Markdown summary for any run or compare matching runs and export all changes as JSON.
+In the [nine-case Windows run](benchmarks/results/windows-full.md), the geometric mean of LP / Goose was 0.954× for wall time and 0.996× for peak memory, excluding startup. LP's stable insertion sort shifts sorted blocks of eight elements while Goose shifts one element at a time. Their median times were 34.6 and 53.0 ms respectively. The short ASCII test was effectively tied at 28 ms. See the [methodology and raw data](benchmarks/README.md) for the scope of these measurements.
+
+The [extended ASCII run](benchmarks/results/windows-long.json) increased the iteration count from 1.5 million to 15 million. Across 21 samples the median was 94.4 ms for LP and 117.0 ms for Goose. This test exercises cyclic ASCII indexing and integer arithmetic. It does not measure multibyte Unicode decoding.
+
+Generate a Markdown summary for any run or compare matching runs and export all changes as JSON.
 
 ```bash
 python benchmarks/report.py build/current.json --baseline build/baseline.json --output build/report.md --json build/changes.json --fail-on-regression
