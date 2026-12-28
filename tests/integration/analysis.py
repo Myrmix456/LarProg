@@ -19,7 +19,7 @@ def reject(path, code):
     name, result, pos = check(path, status=1)
     assert int(result) == code, (path, code, name, result, pos)
     assert 0 <= int(pos) <= Path(name).stat().st_size
-    ref = sp.run([larc, "check", path], capture_output=True, timeout=30)
+    ref = sp.run([larc, "check", path, "--compiler=c"], capture_output=True, timeout=30)
     assert ref.returncode == 1 and f"E{code}".encode() in ref.stderr, (path, ref)
 
 

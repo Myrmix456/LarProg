@@ -67,6 +67,11 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     assert pretty.splitlines()[1:3] == ['\tshow "Привет"; give true;', '\t' + ' '*20 + '^'], pretty
     p = sp.run([larc, "build", unit], cwd=work, capture_output=True, encoding="utf8", timeout=60)
     assert p.returncode == 1 and not p.stdout and p.stderr == pretty, p
+    assert run(larc, "check", entry) == ""
+    assert run(larc, "check", root/"examples/modules/ratio.larp", "--lib") == ""
+    for flags in [[], ["--compiler=larprog"]]:
+        p = sp.run([larc, "check", unit, *flags], cwd=work, capture_output=True, encoding="utf8", timeout=60)
+        assert p.returncode == 1 and not p.stdout and p.stderr == pretty, p
     bad = root/"tests/memory/E411.larp"
     for cmd in ("run", "build"):
         p = sp.run([larc, cmd, bad, "--emit-ir"], cwd=work, capture_output=True, timeout=60)

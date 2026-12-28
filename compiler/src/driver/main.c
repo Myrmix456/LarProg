@@ -213,7 +213,7 @@ static int usage(int rc) {
        "  [--compiler=larprog|c] [--freestanding] [--emit-obj] [--link FILE] [--emit-ir] [--emit-asm] [--target "
        "x86_64-linux|x86_64-windows]\n"
        "larc run FILE.larp [options] -- [arguments...]\n"
-       "larc check FILE.larp --lib (no main required)\nlarc test | --version | "
+       "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]\nlarc test | --version | "
        "--help\nfmt writes to stdout. build writes to "
        "the current directory.");
   return rc;
@@ -237,7 +237,7 @@ int main(int argc, char **argv) {
   const char *file = argv[2], *opt = "-O0", *target = HOST;
   const char *links[8];
   int linked = 0, first_arg = argc;
-  bool native = !check && !fmt;
+  bool native = !fmt;
   bool object = false, freestanding = false;
   bool keep = false, assembly = false, library = false;
   for (int i = 3; i < argc; i++) {
@@ -246,9 +246,9 @@ int main(int argc, char **argv) {
       first_arg = i + 1;
       break;
     }
-    if (!fmt && !check && IS(a, "--compiler=c"))
+    if (!fmt && IS(a, "--compiler=c"))
       native = false;
-    else if (!fmt && !check && IS(a, "--compiler=larprog"))
+    else if (!fmt && IS(a, "--compiler=larprog"))
       native = true;
     else if (IS(a, "--freestanding") && !fmt)
       freestanding = true;
@@ -287,6 +287,15 @@ int main(int argc, char **argv) {
   if (!dot || dot == base || dot - base > 200 ||
       (!IS(dot, ".lar") && !IS(dot, ".larp")))
     return usage(1);
+  // A check only needs diagnostics. Route stdout directly to stderr so
+  // checking never needs a writable directory or a temporary LLVM file.
+  if (native && check) {
+    const char *args[] = {LP_COMPILER, file, "--std", ROOT_PATH "/std",
+                          "--diagnostics",
+                          library ? "--lib" : freestanding ? "--freestanding" : NULL,
+                          NULL};
+    return compile_to(stderr, args);
+  }
   Node *entry = NULL;
   if (!native) {
     FILE *in = fopen(file, "rb");

@@ -173,6 +173,21 @@ task nominal(s: []sy::Info, t: mut []Type, i: i64, args: i64) -> Result[i64, lex
     give Ok(intern(t, Record, d, args));
 }
 
+// The only C functions allowed to return runtime-managed text have
+// exact ABI signatures. A c_int is narrower than an i64 across this edge.
+task text_import(s: []sy::Info, i: i64, result: i64) -> bool {
+    when s[i].kind != "extern" { give false; }
+    when result != Text { give false; }
+    bind a = s[i].child;
+    bind b = s[a].next;
+    when s[b].kind != "parameter" { give false; }
+    when s[b].ty != Pointer { give false; }
+    when s[s[b].next].kind == "parameter" { give false; }
+    when s[i].word == "lp_arg" { give s[s[a].child].op == 277; }
+    when s[i].word == "lp_read_text" { give s[a].ty == Text; }
+    give false;
+}
+
 task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
     bind k = s[i].kind;
     bind op = s[i].op;
@@ -220,10 +235,20 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
         when view(t[result].tag) { give Err(lexer::Issue(404, pos)); }
         when result == Pointer { give Err(lexer::Issue(404, pos)); }
         when k != "task" {
-            when result != Int {
-                when result != Void {
-                    when !sy::either(s[i].word, "lp_arg", "lp_read_text") { give Err(lexer::Issue(383, pos)); }
+            bind name = s[i].word;
+            when !text_import(s, i, result) {
+                when name == "main" { give Err(lexer::Issue(382, pos)); }
+                when len(name) >= 3 {
+                    when name[:3] == "lp_" { give Err(lexer::Issue(382, pos)); }
                 }
+                when result != Int { when result != Void { give Err(lexer::Issue(383, pos)); } }
+            }
+            vary prev = 1;
+            cycle prev < i {
+                when sy::either(s[prev].kind, "extern", "export") {
+                    when s[prev].word == name { give Err(lexer::Issue(385, pos)); }
+                }
+                prev <- prev + 1;
             }
             vary p = a;
             cycle s[p].kind == "parameter" {
