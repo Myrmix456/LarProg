@@ -1,3 +1,9 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#else
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,4 +30,19 @@ int64_t larstd_size(const char *path) {
   return fclose(file) == 0 ? n : -1;
 }
 int64_t larstd_has_env(const char *name) { return getenv(name) != NULL; }
+int64_t larstd_monotonic_us(void) {
+#ifdef _WIN32
+  LARGE_INTEGER ticks, hz;
+  if (!QueryPerformanceFrequency(&hz) || !QueryPerformanceCounter(&ticks))
+    return -1;
+  return ticks.QuadPart / hz.QuadPart * 1000000 +
+         ticks.QuadPart % hz.QuadPart * 1000000 / hz.QuadPart;
+#else
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+    return -1;
+  return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+#endif
+}
+
 int64_t larstd_now(void) { return (int64_t)time(NULL); }

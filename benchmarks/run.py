@@ -130,6 +130,32 @@ def checked(path, payload, answer):
     return metrics
 
 
+def profile(larc, folder, count):
+    # Separate invocations keep profiler overhead out of the measured builds.
+    tasks = {"suite": ["build", "suite.larp", "-O3"],
+             "compiler": ["check", str(SRC.parent / "bootstrap/check.larp")]}
+    result = {}
+    for task, command in tasks.items():
+        phases = {}
+        for _ in range(count):
+            proc = sp.run([larc, *command, "--profile"], cwd=folder, capture_output=True,
+                          text=True, timeout=300, check=True)
+            sample = {}
+            for line in proc.stderr.splitlines():
+                if not line.startswith("larc-profile-v1 "):
+                    raise ValueError(f"unexpected profile line: {line}")
+                _, key, value = line.split()
+                if not value.isdigit() or key in sample:
+                    raise ValueError(f"bad phase: {line}")
+                sample[key] = int(value)
+            if not sample or (phases and sample.keys() != phases.keys()):
+                raise ValueError(f"incomplete {task} profile")
+            for key, value in sample.items():
+                phases.setdefault(key, []).append(value)
+        result[task] = phases
+    return result
+
+
 def run(args, work):
     langs = args.languages or list(LANGUAGES)
     larc = args.larc.resolve()
@@ -155,6 +181,8 @@ def run(args, work):
         result["cases"][name] = {"input": payload.decode(), "answer": answer, "samples": samples}
         print(name, " ".join(f"{lang}={statistics.median(s['wall_ms'] for s in rows):.3f}ms"
                              for lang, rows in samples.items()), flush=True)
+    if args.profile:
+        result["profile_us"] = profile(larc, work / "LP", args.runs)
     return result
 
 
@@ -165,9 +193,12 @@ def main():
     parser.add_argument("--case", action="append", choices=CASES)
     parser.add_argument("--runs", type=int, default=9)
     parser.add_argument("--warmups", type=int, default=1)
+    parser.add_argument("--profile", action="store_true", help="record separate LP compiler phase samples")
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("build/benchmarks.json"))
     args = parser.parse_args()
+    if args.profile and args.languages and "LP" not in args.languages:
+        parser.error("--profile requires LP")
     if args.runs < 1 or args.warmups < 0:
         parser.error("runs must be positive and warmups nonnegative")
     if set(args.languages) - LANGUAGES.keys() or len(set(args.languages)) != len(args.languages):

@@ -1,3 +1,14 @@
+extern "C" task larstd_monotonic_us() -> i64;
+
+// Only differences between readings on the same host are meaningful.
+pub task monotonic_us() -> Result[i64, text] {
+    unsafe {
+        bind value = larstd_monotonic_us();
+        when value < 0 { give Err("monotonic clock unavailable"); }
+        give Ok(value);
+    }
+}
+
 extern "C" task larstd_now() -> i64;
 pub task unix_seconds() -> Result[i64, text] {
     unsafe {

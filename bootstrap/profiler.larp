@@ -1,0 +1,24 @@
+use std.time;
+use std.io;
+use decimal;
+
+// No clock calls on the normal compilation path. Timings only go to stderr,
+// never to the IR stream or the program being compiled.
+pub task start(enabled: bool) -> i64 {
+    when !enabled { give -1; }
+    match time::monotonic_us() {
+        Ok(stamp) { give stamp; }
+        Err(message) {
+            bind warning = io::error_line(message);
+            give -1;
+        }
+    }
+}
+
+pub task step(previous: i64, phase: text) -> i64 {
+    when previous < 0 { give -1; }
+    bind end = start(true);
+    when end < 0 { give -1; }
+    bind written = io::error_line("larc-profile-v1 " + phase + " " + decimal::num(end - previous));
+    give start(true);
+}

@@ -714,7 +714,14 @@ Actual performance depends on the workload, optimization level, compiler impleme
 
 ### Benchmarks
 
-The project maintains a dedicated benchmark directory for evaluating compiler and generated-code performance.
+Compare LarProg with Goose, C, Rust, Zig and Go across nine checked workloads. The [runner](benchmarks/run.py) records per-process elapsed time, CPU time and peak resident memory alongside build time and executable size.
+
+```bash
+larc build benchmarks/suite.larp -O3 --profile
+python benchmarks/run.py build/native/compiler/larc --profile --output build/current.json
+```
+
+The `--profile` option on `larc check`, `build`, `run` and `fmt` writes phase timings to stderr in microseconds. The runner profiles the compiler separately from its timed workload runs.
 
 Benchmark results should be interpreted together with their methodology, compiler configuration, hardware environment, and comparison conditions.
 
