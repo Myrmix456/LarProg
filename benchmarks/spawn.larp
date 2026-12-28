@@ -1,0 +1,49 @@
+use std.thread;
+
+task echo(n: i64) -> i64 { give n; }
+
+task batch(n: i64) -> Result[i64, text] {
+    vary i = 0;
+    vary sum = 0;
+    bind first = thread::spawn(echo, 0)?;
+    bind zero = thread::join(first)?;
+    cycle i < n {
+        bind child = thread::spawn(echo, i)?;
+        when i == 0 {
+            match thread::join(first) {
+                Ok(unexpected) { give Err("stale handle"); }
+                Err(expected) {}
+            }
+        }
+        bind value = thread::join(child)?;
+        sum <- sum + value;
+        i <- i + 1;
+    }
+    give Ok(sum);
+}
+
+task parent(n: i64) -> i64 {
+    match batch(n) {
+        Ok(total) { give total; }
+        Err(reason) { give -1; }
+    }
+}
+
+task launch(n: i64) -> Result[i64, text] {
+    bind a = thread::spawn(parent, n)?;
+    bind b = thread::spawn(parent, n)?;
+    bind c = thread::spawn(parent, n)?;
+    bind d = thread::spawn(parent, n)?;
+    bind x = thread::join(a)?;
+    bind y = thread::join(b)?;
+    bind z = thread::join(c)?;
+    bind w = thread::join(d)?;
+    give Ok(x + y + z + w);
+}
+
+task main() -> i64 {
+    match launch(read()) {
+        Ok(total) { show total; give 0; }
+        Err(reason) { show reason; give 1; }
+    }
+}

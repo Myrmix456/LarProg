@@ -16,6 +16,11 @@ def build(path, opt):
 
 with tempfile.TemporaryDirectory(dir=".") as tmp:
     work = Path(tmp).resolve()
+    # Four concurrent parents create and join more children than the registry
+    # can hold at once. Each attempts to join a stale ID after slot reuse.
+    burst = build(root / "benchmarks/spawn.larp", "-O3")
+    total = subprocess.check_output([burst], input=b"80\n", cwd=work, timeout=30)
+    assert int(total) == 4 * sum(range(80)), total
     for name, result in [("threads", b"42"), ("sync", b"4000"), ("network", b"255")]:
         for opt in ("-O0", "-O3"):
             exe = build(root / "examples" / (name + ".larp"), opt)
