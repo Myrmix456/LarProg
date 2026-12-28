@@ -250,6 +250,46 @@ task invoke(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     give 0;
 }
 
+// A single subtraction suffices for unsigned values below 2*d. For
+// d = 2^k - 1, folding the high bits into the low k bits extends the
+// fast range to d*(d+1): both pieces are <= d and the high one is < d.
+// Negative operands take the signed remainder path via the unsigned guard.
+task constant_rem(n: text, dest: text, a: text, divisor: i64) -> i64 {
+    bind d = num(divisor);
+    vary shift = 1;
+    vary power = 2;
+    cycle power <= divisor {
+        power <- power * 2;
+        shift <- shift + 1;
+    }
+    when power == divisor * 2 {
+        show dest + "srem i64 " + a + ", " + d;
+        give 0;
+    }
+    vary limit = divisor * 2;
+    when power == divisor + 1 { limit <- divisor * power; }
+    show "%small" + n + " = icmp ult i64 " + a + ", " + num(limit);
+    show "br i1 %small" + n + ", label %reduce" + n + ", label %divide" + n;
+    show "reduce" + n + ":";
+    vary x = a;
+    when power == divisor + 1 {
+        show "%lo" + n + " = and i64 " + a + ", " + d;
+        show "%hi" + n + " = lshr i64 " + a + ", " + num(shift);
+        show "%fold" + n + " = add i64 %lo" + n + ", %hi" + n;
+        x <- "%fold" + n;
+    }
+    show "%less" + n + " = icmp ult i64 " + x + ", " + d;
+    show "%diff" + n + " = sub i64 " + x + ", " + d;
+    show "%reduced" + n + " = select i1 %less" + n + ", i64 " + x + ", i64 %diff" + n;
+    show "br label %remainder" + n;
+    show "divide" + n + ":";
+    show "%rem" + n + " = srem i64 " + a + ", " + d;
+    show "br label %remainder" + n;
+    show "remainder" + n + ":";
+    show dest + "phi i64 [ %reduced" + n + ", %reduce" + n + " ], [ %rem" + n + ", %divide" + n + " ]";
+    give 0;
+}
+
 task binary(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     bind r = c[i];
     bind op = r.z;
@@ -271,7 +311,15 @@ task binary(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     when op == 45 { name <- "sub"; }
     when op == 42 { name <- "mul"; }
     when op == 47 { name <- "sdiv"; }
-    when op == 37 { name <- "srem"; }
+    when op == 37 {
+        name <- "srem";
+        when c[r.y].op == "imm" {
+            bind d = c[r.y].x;
+            when d > 1 {
+                when d <= 2147483647 { give constant_rem(n, dest, a, d); }
+            }
+        }
+    }
     when sy::either(name, "sdiv", "srem") {
         show "%zero" + n + " = icmp eq i64 " + b + ", 0";
         show "%min" + n + " = icmp eq i64 " + a + ", -9223372036854775808";

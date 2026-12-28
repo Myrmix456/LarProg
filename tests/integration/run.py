@@ -19,6 +19,20 @@ with tempfile.TemporaryDirectory(dir=".") as d:
                 err = run("check", f, status=1).stderr
                 assert f.stem in err and "hint:" in err and "^" in err, err
         assert run("run", root/"examples/records.larp").stdout == "10\n3\n"
+        divisors = (2, 3, 7, 8, 31, 33, 65521, 1000000007, 2147483647, 2147483648)
+        values = [-(1 << 63), -19, -1, 0, 1, (1 << 63) - 1]
+        for d in divisors:
+            for boundary in (d, 2 * d, d * (d + 1)):
+                values.extend((boundary - 1, boundary, boundary + 1))
+        checks = "".join(f"show x % {d};\n" for d in divisors)
+        Path("remainders.larp").write_text(
+            "task main() -> i64 { vary i = read(); cycle i > 0 { bind x = read();\n"
+            + checks + "i <- i - 1; } give 0; }")
+        payload = "".join(f"{n}\n" for n in [len(values), *values])
+        expected = [(abs(x) % d) * (-1 if x < 0 else 1) for x in values for d in divisors]
+        for opt in ("-O0", "-O3"):
+            out = run("run", "remainders.larp", opt, stdin=payload)
+            assert list(map(int, out.stdout.split())) == expected
         arrays = root/"examples/arrays.larp"
         assert run("run", arrays, "-O2", stdin="1\n").stdout == "15\n4\n"
         assert "bounds" in run("run", arrays, stdin="-1\n", status=2).stderr
