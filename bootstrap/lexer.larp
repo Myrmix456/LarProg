@@ -5,7 +5,7 @@ pub const Number = 258;
 pub const String = 259;
 const FirstPair = 260;
 const FirstWord = 266;
-pub const MaxTokens = 32768;
+pub const MaxTokens = 65536;
 pub const MaxBytes = 1048576;
 
 pub record Token { kind: i64; pos: i64; size: i64; }

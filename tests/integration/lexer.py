@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(dir=".") as temp:
         b"-> <- == != <= >= ?.[](){}:;,=+-*/%&!<> 123x task2 _",
         b'"" "a\\n\\r\\t\\"\\\\"', '"Ім’я 🌍 世界"// ї\nx'.encode(),
         b'"unterminated', b'"line\r"', b'"line\n"', b'"bad\\q"', b'"trailing\\',
-        '  "ї" @'.encode(), b"ok\n  $", b";" * 32768, b";" * 32769,
+        '  "ї" @'.encode(), b"ok\n  $", b";" * 65536, b";" * 65537,
         b"//" + b"x" * (1048576 - 2), b" " * 1048577,
     ]
     for data in cases:

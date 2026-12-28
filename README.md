@@ -21,52 +21,31 @@ Compiled programs execute directly on the target platform without requiring a vi
 
 ---
 
-## Table of Contents
+<details>
+<summary>Contents</summary>
 
-- [Overview](#overview)
-- [Design Philosophy](#design-philosophy)
-- [Language Features](#language-features)
-- [Hello, LarProg](#hello-larprog)
-- [Compiler Architecture](#compiler-architecture)
-- [Type System](#type-system)
-- [Memory Management](#memory-management)
-- [Error Handling](#error-handling)
-- [Standard Library](#standard-library)
-- [Platform Support](#platform-support)
-- [Getting Started](#getting-started)
-- [Compiler Interface](#compiler-interface)
-- [Optimization and Performance](#optimization-and-performance)
-- [Freestanding Compilation](#freestanding-compilation)
-- [C Interoperability](#c-interoperability)
-- [Concurrency and Networking](#concurrency-and-networking)
-- [Self-Hosting](#self-hosting)
-- [Examples](#examples)
-- [Testing and Quality Assurance](#testing-and-quality-assurance)
-- [Repository Structure](#repository-structure)
-- [Current Limitations](#current-limitations)
-- [Development Roadmap](#development-roadmap)
-- [Documentation](#documentation)
-- [Contributing](#contributing)
-- [License](#license)
+| Start here | Write LarProg | Work on the compiler |
+|---|---|---|
+| [Overview](#overview) | [Types and syntax](#type-system) | [Architecture](#compiler-architecture) |
+| [First program](#hello-larprog) | [Memory](#memory-management) | [Self-hosting](#self-hosting) |
+| [Build instructions](#getting-started) | [Errors](#error-handling) | [Inspect MIR](#inspecting-bootstrap-mir) |
+| [Compiler commands](#compiler-interface) | [Standard library](#standard-library) | [Testing](#testing-and-quality-assurance) |
+| [Examples](#examples) | [C interop](#c-interoperability) | [Roadmap](#development-roadmap) |
+| [Limits](#current-limitations) | [Threads and TCP](#concurrency-and-networking) | [Contributing](#contributing) |
+
+</details>
 
 ## Overview
 
-LarProg is being developed as an independent programming language and compiler ecosystem for native software development.
+LarProg targets x86-64 Windows and Linux. A program can use a fixed array for local data, pass a mutable slice to another module, and return a typed error without an exception runtime. The compiler tracks which paths still own a buffer and inserts cleanup at scope exits.
 
-The project focuses on workloads where execution efficiency, resource management, predictable behavior, and direct access to underlying system capabilities are important.
+The project includes two compiler implementations at different stages.
 
-Potential application domains include:
-
-- Systems programming and low-level software.
-- Native command-line applications.
-- Performance-sensitive computational workloads.
-- Networking applications and services.
-- Development tools and compilers.
-- Native libraries and system utilities.
-- Resource-constrained software.
-- Operating system components as a long-term development direction.
-
-Rather than reproducing the syntax and semantics of an existing language, LarProg develops its own language constructs, ownership rules, intermediate representation, compiler infrastructure, and standard library.
+| Goal | Entry point | Output |
+|---|---|---|
+| Build or run a native program | [`larc`](compiler/src/driver/main.c) | Executable, object file, LLVM IR or assembly |
+| Study the compiler in LarProg | [`bootstrap/check.larp`](bootstrap/check.larp) | Diagnostics, symbol tables or typed MIR |
+| Follow a complete example | [`examples/modules/main.larp`](examples/modules/main.larp) | A calculation across three modules with explicit error handling |
 
 > **Development status**
 >
@@ -139,7 +118,7 @@ The long-term objective is to implement the compiler in LarProg itself, graduall
 
 ## Hello, LarProg
 
-The following example demonstrates several fundamental language constructs:
+The [first program](examples/freestanding.larp) reverses an array in place and prints its sum.
 
 ```text
 use std.collections as seq;
@@ -156,30 +135,14 @@ task main() -> i64 {
 }
 ```
 
-Output:
+After [building the compiler](#getting-started), run `larc run examples/freestanding.larp -O2`. The output is
 
 ```text
 LarProg
 42
 ```
 
-This program demonstrates:
-
-- Standard library imports through `use`.
-- Function declarations through `task`.
-- Mutable bindings through `vary`.
-- Immutable bindings through `bind`.
-- Explicit mutable access through `edit`.
-- Generic function specialization.
-- Non-copying array slices.
-- Native output through `show`.
-- Explicit function returns through `give`.
-
-The `reverse` function receives exclusive mutable access to the array. Once the operation completes, the same underlying memory is accessed through a slice and passed to `sum`.
-
-No additional element copies are required for these operations.
-
-The complete example is available in [`examples/freestanding.larp`](examples/freestanding.larp).
+The import gives `std.collections` the local name `seq`. The call to `reverse[i64]` borrows the array exclusively for the duration of the call and returns its length. The expression `data[:count]` then creates a read-only view over those same elements. To observe the mutation, add `show data[0];` after the call to `reverse`. It prints `10`.
 
 ## Compiler Architecture
 
@@ -231,13 +194,11 @@ The ownership analysis stage verifies supported resource operations across contr
 
 Its responsibilities include detecting invalid accesses to released resources and validating exclusive mutable access.
 
-### Middle Intermediate Representation
+### Mid-level intermediate representation
 
-LarProg uses a dedicated Middle Intermediate Representation, referred to as **MIR**.
+Both compilers lower expressions to typed temporary values. A mutable binding lives in a slot. Branches target explicit labels, and early returns include cleanup for active owners. See [the C implementation](compiler/src/ir/lower.c) and [the LarProg implementation](bootstrap/lower.larp).
 
-MIR provides an intermediate abstraction between the analyzed source program and LLVM IR.
-
-Maintaining an independent intermediate representation allows language-specific semantics to remain separated from backend-specific code generation.
+The two representations have different consumers. The native backend reads the C compiler's specialized MIR. The bootstrap frontend exposes [graph-local MIR](#inspecting-bootstrap-mir) for inspection and testing while generic bodies still have symbolic types.
 
 ### LLVM backend
 
@@ -255,32 +216,46 @@ For additional implementation details, see the [compiler architecture documentat
 
 ## Type System
 
-LarProg uses a static type system in which supported type relationships are verified during compilation.
+A `task` declares a function. Its parameters and return value have explicit types. Local declarations can use inference or a type annotation.
 
-The type system includes support for:
+| Form | Meaning | Example |
+|---|---|---|
+| `bind` | Immutable local binding | `bind answer: i64 = 42;` |
+| `vary` and `<-` | Mutable local and assignment | `vary x = 1; x <- x + 1;` |
+| `const` | Compile-time expression | `const Width = 2 + 2;` |
+| `[T; N]` | Fixed-size array | `bind a: [i64; 2] = [3, 5];` |
+| `[]T` | Read-only view | `bind xs: []i64 = a[:];` |
+| `mut []T` | Exclusive mutable view | `bind ys = edit(data[1:3]);` |
+| `record` | Named fields | `record Point { x: i64; y: i64; }` |
+| `choice` | Tagged alternatives | `choice Event { Closed; Click(Point); }` |
+| `Result[T, E]` | Success or error | `Result[i64, text]` |
 
-- Primitive numeric types.
-- Boolean values.
-- Arrays and slices.
-- Record types.
-- Generic functions and records.
-- Choice types.
-- Result-based error handling.
-- Function signatures.
-- Compile-time constants.
-- Typed memory structures.
+### Records, choices and exhaustive matching
 
-Generic constructs allow reusable algorithms to operate on multiple types while preserving static type information.
-
-For example:
+This complete program prints `42`. Adding a new variant to `Event` requires updating the match or supplying a catch-all arm.
 
 ```text
-bind count = seq::reverse[i64](edit(data));
+record Point { x: i64; y: i64; }
+choice Event { Closed; Click(Point); }
+
+task handle(event: Event) -> i64 {
+    match event {
+        Closed { give 0; }
+        Click(p) { give p.x + p.y; }
+    }
+}
+
+task main() -> i64 {
+    show handle(Event.Click(Point(12, 30)));
+    give 0;
+}
 ```
 
-The explicit type parameter `i64` specializes the generic operation for the corresponding integer type.
+The [extended example](examples/match.larp) adds a text payload, a wildcard and an owner that outlives some arms. [Generic records and tasks](examples/generics.larp) use square brackets for type arguments.
 
-Detailed type semantics are defined in the [language specification](docs/specification/README.md).
+### Text and offsets
+
+A `text` value contains UTF-8. For `"π"`, `len` returns one Unicode scalar and `bytes` returns two bytes. A scalar count can differ from the number of characters a reader sees on screen. The compiler reports source locations as byte offsets. See [text operations](examples/text.larp) and [reading UTF-8 files](examples/source.larp).
 
 ## Memory Management
 
@@ -320,7 +295,7 @@ They allow algorithms to operate on existing data without duplicating the underl
 
 ### Allocation strategies
 
-LarProg includes support for multiple memory-management mechanisms:
+The storage model determines when a value can be released.
 
 | Mechanism | Purpose |
 |---|---|
@@ -336,7 +311,7 @@ These mechanisms allow developers to select allocation strategies appropriate fo
 
 Ownership analysis considers resource state across different execution paths.
 
-Consider the following example:
+This example frees a buffer on only one path.
 
 ```text
 bind b = heap(1);
@@ -354,7 +329,7 @@ After the branches merge, the compiler cannot guarantee that accessing `b[0]` is
 
 This example is rejected by the ownership checker and is covered by the [`E411` regression test](tests/memory/E411.larp).
 
-One possible correction is to terminate the branch after releasing the resource:
+Return immediately from the branch that frees the buffer.
 
 ```text
 bind b = heap(1);
@@ -367,7 +342,18 @@ when read() == 1 {
 give b[0];
 ```
 
-Only the execution path on which the resource remains valid can reach the final access. This demonstrates the ownership check; complete resource cleanup remains the responsibility of the surrounding program.
+The final read now runs only when the buffer is live. Returning from this path releases the buffer automatically. A slot cleared by `free` or `move` has no remaining resource to release.
+
+### Choosing storage
+
+| Storage | Use case | Lifetime |
+|---|---|---|
+| Local array | Known element count | Lexical scope |
+| [Heap](examples/memory.larp) | Individually owned buffer | Move ownership, call `free` or leave the scope |
+| [Arena](examples/typed_memory.larp) | Many allocations with a shared lifetime | Release the arena together with its regions |
+| [Custom pool](examples/allocator.larp) | Select and reuse contiguous ranges | Release individual leases before the pool |
+
+A placement function receives a read-only occupancy map and a requested element count. It returns a starting index or `-1` when no range fits. [The typed example](examples/typed_memory.larp) stores two-element arrays in a pool and records containing text in an arena.
 
 See [`examples/branches.larp`](examples/branches.larp) for a complete example.
 
@@ -375,47 +361,51 @@ See [`examples/branches.larp`](examples/branches.larp) for a complete example.
 
 ## Error Handling
 
-LarProg supports explicit error representation through result types and structured variant handling.
+A function returning `Result[T, E]` produces either `Ok(value)` or `Err(reason)`. The postfix `?` extracts a successful value. On failure it returns the same error from the enclosing function, which may have a different success type.
 
-The language provides:
+```text
+task divide(n: i64, d: i64) -> Result[i64, text] {
+    when d == 0 { give Err("division by zero"); }
+    give Ok(n / d);
+}
 
-- Result-based return values.
-- Choice types with associated payloads.
-- Pattern matching through `match`.
-- Exhaustiveness validation.
-- Error propagation through the `?` operator.
+task valid(d: i64) -> Result[bool, text] {
+    bind scratch = heap(8);
+    bind answer = divide(84, d)?;
+    give Ok(answer == 42);
+}
 
-The `?` operator allows errors from nested operations to be propagated without introducing repetitive manual branching.
+task main() -> i64 {
+    match valid(read()) {
+        Ok(value) { show value; }
+        Err(reason) { show reason; }
+    }
+    give 0;
+}
+```
 
-This approach makes error-handling paths visible within the program's control flow.
-
-Relevant examples:
-
-- [`examples/result.larp`](examples/result.larp)
-- [`examples/choice.larp`](examples/choice.larp)
-- [`examples/match.larp`](examples/match.larp)
-- [`examples/modules/main.larp`](examples/modules/main.larp)
+With input `2`, `show` prints `1` for the boolean value `true`. With input `0`, the program prints `division by zero`. Both exits from `valid` release `scratch`. The [repository example](examples/result.larp) also constructs an explicitly typed `Result` and prints a final message.
 
 ## Standard Library
 
-The LarProg standard library provides foundational functionality for native application development.
+Import a module with `use std.string;` and call a public task with `string::parse_i64("42")`. Use `as` to choose a shorter local name. The links below open the implementations.
 
-Its implementation and public interfaces evolve alongside the language.
-
-| Component | Functionality |
+| Module | Operations |
 |---|---|
-| Collections | Array and slice algorithms |
-| Memory | Allocation and typed memory operations |
-| Text | UTF-8 text processing |
-| File I/O | Reading and processing files |
-| Threads | Native thread execution |
-| Synchronization | Mutex-based coordination |
-| Networking | Blocking TCP/IPv4 communication |
-| System interoperability | Access to supported native functionality |
+| [std.collections](std/collections.larp) | Reverse a mutable slice and sum integers |
+| [std.mem](std/mem.larp) | Fill and copy typed slices |
+| [std.math](std/math.larp) | Integer bounds, min, max and checked clamp |
+| [std.string](std/string.larp) | Prefix and suffix checks, decimal integer parsing |
+| [std.io](std/io.larp) | Read an integer or print a line |
+| [std.fs](std/fs.larp) | Read UTF-8, write, append and query file size |
+| [std.os](std/os.larp) | Command-line arguments and environment checks |
+| [std.time](std/time.larp) | Unix time in seconds |
+| [std.thread](std/thread.larp) | Spawn and join workers |
+| [std.sync](std/sync.larp) | Synchronize access to a shared integer |
+| [std.net](std/net.larp) | Blocking TCP over IPv4 |
+| [std.testing](std/testing.larp) | Assertions and equality checks returning results |
 
-The standard library is intended to provide reusable abstractions without requiring a managed execution environment.
-
-For module-level documentation and supported APIs, see the [standard library reference](std/README.md).
+The [library reference](std/README.md) includes return values, failure cases and resource lifetime rules.
 
 ## Platform Support
 
@@ -436,7 +426,7 @@ Additional architectures and operating systems are potential future development 
 
 ### Prerequisites
 
-The following tools are required or recommended for building LarProg:
+The default commands use Zig and Ninja. Native builds can also use Clang with a system linker and CRT.
 
 | Dependency | Requirement |
 |---|---|
@@ -458,7 +448,7 @@ All subsequent commands should be executed from the repository root.
 
 ### Windows
 
-Open PowerShell and execute:
+Run the build script from PowerShell.
 
 ```powershell
 .\scripts\build.ps1
@@ -466,7 +456,7 @@ Open PowerShell and execute:
 
 The build script configures CMake, builds the compiler, and executes the CTest suite.
 
-After compilation:
+Save the compiler path in your session and run the first example.
 
 ```powershell
 $larc = ".\build\local\compiler\larc.exe"
@@ -475,7 +465,7 @@ $larc = ".\build\local\compiler\larc.exe"
 & $larc run examples/freestanding.larp -O2
 ```
 
-Expected program output:
+The program prints two lines.
 
 ```text
 LarProg
@@ -486,7 +476,7 @@ During the initial build, Zig initializes its compilation cache in `build/zig-ca
 
 ### Linux
 
-Configure and build the compiler:
+Configure a Release build with Zig as the C compiler.
 
 ```bash
 cmake -S . -B build/native -G Ninja \
@@ -496,13 +486,13 @@ cmake -S . -B build/native -G Ninja \
 cmake --build build/native
 ```
 
-Run the test suite:
+Run CTest in the configured build directory.
 
 ```bash
 ctest --test-dir build/native --output-on-failure
 ```
 
-Execute an example:
+Use the resulting executable to run the first example.
 
 ```bash
 larc=./build/native/compiler/larc
@@ -535,10 +525,7 @@ Programs independently generated by `larc` during testing use their own compilat
 
 The LarProg compiler is distributed under the executable name `larc`.
 
-It supports source files with the following extensions:
-
-- `.larp`
-- `.lar`
+Source files can use either `.larp` or `.lar`. In the commands below, replace `larc` with the path to your built compiler.
 
 ### Available commands
 
@@ -558,7 +545,7 @@ It supports source files with the following extensions:
 larc check examples/main.larp
 ```
 
-Check a library module:
+Use `--lib` to check a module without an entry point.
 
 ```bash
 larc check examples/modules/ratio.larp --lib
@@ -628,13 +615,13 @@ The compilation model is designed around ahead-of-time native code generation, e
 
 | Flag | Purpose |
 |---|---|
-| `-O0` | Disable optimization; default compilation mode |
+| `-O0` | Disable optimization (default) |
 | `-O1` | Enable basic optimization |
 | `-O2` | Enable a broader set of optimizations |
 | `-O3` | Prioritize aggressive optimization |
 | `-Os` | Optimize for executable size |
 
-Example:
+For example, build the main program at `-O3`.
 
 ```bash
 larc build examples/main.larp -O3
@@ -642,7 +629,7 @@ larc build examples/main.larp -O3
 
 ### Performance objectives
 
-LarProg aims to achieve:
+The project tracks the following performance goals.
 
 - Low runtime overhead.
 - Efficient native machine-code generation.
@@ -673,7 +660,7 @@ larc build examples/freestanding.larp \
   --target x86_64-linux
 ```
 
-The current freestanding implementation supports:
+The freestanding example uses a subset of the language.
 
 - Static data.
 - Supported computational operations.
@@ -702,7 +689,7 @@ This allows LarProg programs to interact with existing native libraries and syst
 
 FFI operations remain subject to external ABI requirements and the correctness of the linked implementation.
 
-Examples:
+The two sides of the interface are available together.
 
 - [LarProg FFI example](examples/ffi.larp)
 - [External C implementation](examples/ffi.c)
@@ -739,78 +726,87 @@ See [`examples/network.larp`](examples/network.larp) and the [TCP module documen
 
 ## Self-Hosting
 
-One of LarProg's long-term architectural objectives is to become a self-hosted programming language.
-
-A self-hosted compiler is implemented in the language that it compiles.
-
-The primary LarProg compiler is currently written in C17. However, an independent frontend implementation written in LarProg is already being developed in the `bootstrap/` directory.
-
-### Bootstrap progression
-
-| Component | Status |
-|---|---|
-| C17 reference compiler | Implemented |
-| LarProg parser | Implemented |
-| LarProg module loader | Implemented |
-| LarProg semantic analyzer | Implemented, under development |
-| Self-analysis of bootstrap sources | Implemented |
-| MIR generation in LarProg | Planned next stage |
-| LLVM IR generation in LarProg | Planned |
-| Self-hosted native compiler | Long-term objective |
-
-### Bootstrap architecture
+The C17 compiler builds a second frontend written entirely in LarProg. This frontend can read, analyze and lower its own source graph. The native compiler still uses its own MIR and LLVM backend.
 
 ```mermaid
-flowchart TD
-    A[C17 Reference Compiler] --> B[Compile LarProg Bootstrap]
-    B --> C[LarProg Parser]
-    C --> D[LarProg Module Loader]
-    D --> E[LarProg Semantic Analyzer]
-    E --> F[Self-Analysis]
-    E -.-> G[Future MIR Generation]
-    G -.-> H[Future LLVM IR Generation]
-    H -.-> I[Future Self-Hosted Compiler]
-    I -.-> J[Compile Compiler Source]
-    J -.-> I
+flowchart LR
+    A[C17 larc] --> B[Build bootstrap/check.larp]
+    B --> C[Load and parse modules]
+    C --> D[Resolve symbols]
+    D --> E[Check types and ownership]
+    E --> F[Lower checked AST]
+    F --> G[Typed MIR]
+    G --> H[Dump and regression tests]
+    G -.-> I[Future native backend]
 ```
 
-Solid connections represent the current bootstrap direction. Dashed connections represent future development stages.
+| Pass | Source | Inspect |
+|---|---|---|
+| Tokenization | [lexer](bootstrap/lexer.larp) | UTF-8 byte spans and token kinds |
+| Parsing | [parser](bootstrap/parser.larp), [AST](bootstrap/ast.larp) | Postorder nodes and child links |
+| Module loading | [modules](bootstrap/modules.larp) | Imported declarations and file boundaries |
+| Name resolution | [symbols](bootstrap/symbols.larp), [semantic](bootstrap/semantic.larp) | Scope, declaration IDs and reachable exits |
+| Validation | [types](bootstrap/types.larp), [ownership](bootstrap/ownership.larp) | Interned types, borrows and owner states |
+| MIR | [instructions](bootstrap/mir.larp), [lowering](bootstrap/lower.larp) | Temporaries, control flow and cleanup |
 
 ### Running the bootstrap frontend
 
-Parse a source file and display its AST:
+From the repository root, use the PowerShell variable defined in [Getting Started](#windows). The first `--` separates compiler options from the arguments to each tool.
 
 ```powershell
 & $larc run bootstrap/parse.larp -O2 -- examples/main.larp --ast
-```
-
-Load a multi-module program:
-
-```powershell
 & $larc run bootstrap/load.larp -O2 -- examples/modules/main.larp
-```
-
-Perform semantic analysis and display symbols:
-
-```powershell
 & $larc run bootstrap/check.larp -O2 -- examples/main.larp --symbols
-```
-
-Analyze the bootstrap compiler's own source code:
-
-```powershell
 & $larc run bootstrap/check.larp -O2 -- bootstrap/check.larp
 ```
 
-The final command analyzes the semantic analyzer's own module graph and reports its declaration count.
+The symbol dump stops after indexing declarations. The last command checks the frontend itself and prints the number of declarations. For a module without `main`, add `--lib` after the module path. To run from outside the repository, supply `--std DIR` with the path to [std](std/).
 
-The [bootstrap analysis integration test](tests/integration/analysis.py) compares diagnostics produced by the LarProg implementation with those produced by the C reference compiler.
+### Inspecting bootstrap MIR
 
-The next major milestone is lowering the analyzed syntax tree into MIR using LarProg itself.
+Build the checker once to examine several programs. Run these commands from the repository root so the checker can find the standard library.
 
-The project is not yet fully self-hosted. Native executable generation continues to depend on the C17 compiler.
+**PowerShell**
 
-For implementation details, see the [bootstrap documentation](bootstrap/README.md).
+```powershell
+& $larc build bootstrap/check.larp -O2
+.\check.exe examples/result.larp --mir > build/result.mir
+Get-Content build/result.mir -First 9
+.\check.exe bootstrap/check.larp --mir > build/self.mir
+```
+
+**Bash**
+
+```bash
+"$larc" build bootstrap/check.larp -O2
+./check examples/result.larp --mir > build/result.mir
+head -n 9 build/result.mir
+./check bootstrap/check.larp --mir > build/self.mir
+```
+
+A successful dump starts with `LPMIR1` and an instruction count. Each instruction occupies seven lines. The first nine lines therefore contain the header and the first instruction. [The format guide](bootstrap/MIR.md) describes operands, type IDs, argument lists and label targets.
+
+In [`valid`](examples/result.larp), the expression `divide(84, d)?` changes the success type from `i64` to `bool` across a function boundary. The checker generates the following control flow. Labels and temporary names are abbreviated here.
+
+```text
+             call divide(84, d)
+                     |
+             case.tag == 0
+              /          \
+           yes            no
+            |              |
+        unpack Ok      unpack Err
+        compare 42     pack Err
+        pack Ok            |
+            |              |
+     release scratch   release scratch
+            |              |
+          return         return
+```
+
+If validation fails, the checker emits a path, numeric error code and byte offset. It exits with status 1 before writing any MIR. An invalid command line returns 2.
+
+The bootstrap representation retains symbolic type parameters and constant initializers. Specializing generic bodies, completing constant folding and connecting a native backend remain open work. Use `larc build examples/main.larp --emit-ir` for the native compiler's LLVM output.
 
 ## Examples
 
@@ -824,7 +820,7 @@ The repository includes examples covering the primary language constructs and su
 | Generics | [Generic constructs](examples/generics.larp) |
 | Modules | [Multi-module application](examples/modules/main.larp) |
 | Algebraic types | [Choice types](examples/choice.larp) |
-| Pattern matching | [Match expressions](examples/match.larp) |
+| Pattern matching | [Match statements](examples/match.larp) |
 | Error handling | [Result types](examples/result.larp) |
 | Ownership | [Control-flow branches](examples/branches.larp) |
 | Mutable access | [Edit and slices](examples/edit.larp) |
@@ -840,19 +836,19 @@ The repository includes examples covering the primary language constructs and su
 
 The multi-module example demonstrates dependency resolution, function calls across source files, input processing, pattern matching, and error propagation.
 
-Windows:
+**PowerShell**
 
 ```powershell
 "2" | & $larc run examples/modules/main.larp
 ```
 
-Linux:
+**Bash**
 
 ```bash
 echo 2 | "$larc" run examples/modules/main.larp
 ```
 
-Expected output:
+Both commands print the same result.
 
 ```text
 score
@@ -873,13 +869,13 @@ LarProg maintains automated tests covering supported language behavior, compiler
 
 ### Automated testing
 
-Execute the test suite through CTest:
+Use CTest to print failure details.
 
 ```bash
 ctest --test-dir build/native --output-on-failure
 ```
 
-Alternatively, use the compiler's test command:
+The compiler also provides a test command for its own build directory.
 
 ```bash
 larc test
@@ -893,7 +889,24 @@ These tests help prevent regressions in resource-state tracking and control-flow
 
 ### Bootstrap consistency
 
-The bootstrap frontend is tested against the reference compiler to identify differences in supported semantic behavior and diagnostics.
+The [analysis tests](tests/integration/analysis.py) compare error codes with the native compiler. The [MIR tests](tests/integration/mir.py) check instruction references, branch targets and terminators across examples, library modules and bootstrap sources. A small test interpreter runs two fixtures and compares their output with `larc run`. It also tracks allocations to detect duplicate or missing releases.
+
+Run just the frontend checks after rebuilding the compiler. Substitute `build/local` for `build/native` when using the Windows build script.
+
+```bash
+ctest --test-dir build/native -R 'bootstrap/(analysis|mir)' --output-on-failure
+```
+
+### Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| `larc` cannot be found | Use the full path from the build instructions or add its directory to `PATH` |
+| The checker cannot resolve `std` | Run from the repository root or pass `--std` to the checker |
+| A standalone library fails entry-point validation | Use `check FILE --lib` |
+| A read fails with E411 | Check whether a previous branch moved or freed the owner |
+| A saved dump starts with a path | Inspect the next two lines for the diagnostic code and offset |
+| The compiler refers to an old checkout | Configure a fresh build directory after moving the repository |
 
 ### Sanitizer-assisted development
 
@@ -935,20 +948,20 @@ LarProg/
 
 LarProg remains under active experimental development.
 
-The current implementation has the following documented limitations:
+These limits apply to the current toolchain.
 
 | Component | Current limitation |
 |---|---|
 | Module graph | Maximum of 128 source files |
 | Source data | Maximum of 1 MiB per program graph |
-| Token stream | Maximum of 32,768 tokens |
+| Token stream | Maximum of 65,536 tokens |
 | Diagnostics | Source offsets are measured in bytes |
 | Target architectures | x86-64 only |
 | Target operating systems | Windows and Linux |
 | Networking | Blocking TCP/IPv4 |
 | Thread management | Explicit `join` required |
 | Resource management | Explicit closure of sockets and mutexes |
-| Freestanding mode | Restricted functionality; requires an operating system |
+| Freestanding mode | Restricted functionality on supported operating systems |
 | Self-hosting | Native code generation still depends on the C17 compiler |
 | API stability | No stable compatibility guarantees |
 
@@ -960,7 +973,7 @@ LarProg is being developed incrementally, with emphasis on compiler correctness,
 
 ### Current development stage — 0.5.0
 
-The current foundation includes:
+The compiler currently supports the following features.
 
 - [x] Native compiler implemented in C17.
 - [x] Lexer and parser.
@@ -980,11 +993,12 @@ The current foundation includes:
 - [x] Bootstrap module loader.
 - [x] Bootstrap semantic analyzer.
 - [x] Analysis of the bootstrap frontend's own source code.
+- [x] Typed MIR generation in LarProg, including the frontend's own module graph.
 
 ### Proposed next development stages
 
 - [ ] Expand ownership and lifetime analysis.
-- [ ] Implement MIR generation in LarProg.
+- [ ] Specialize generic bodies and fully evaluate bootstrap constants.
 - [ ] Implement backend code generation in LarProg.
 - [ ] Expand standard library coverage.
 - [ ] Improve compiler diagnostics.
@@ -1011,6 +1025,7 @@ The authoritative development plan is maintained in [`ROADMAP.md`](ROADMAP.md).
 | [Formal Grammar](docs/grammar/0.5.ebnf) | EBNF grammar for LarProg 0.5 |
 | [Compiler Architecture](docs/architecture/README.md) | Internal compiler design |
 | [Standard Library](std/README.md) | Standard library modules and APIs |
+| [MIR format](bootstrap/MIR.md) | Bootstrap instruction and operand reference |
 | [Bootstrap Documentation](bootstrap/README.md) | Self-hosting infrastructure |
 | [Examples](examples/) | Practical language examples |
 | [Test Suite](tests/) | Compiler and language validation |
@@ -1023,7 +1038,7 @@ The authoritative development plan is maintained in [`ROADMAP.md`](ROADMAP.md).
 
 LarProg is an open-source project. Technical feedback, reproducible bug reports, implementation improvements, and documentation contributions are welcome.
 
-Potential contribution areas include:
+Contributions are welcome in these areas.
 
 - Compiler correctness.
 - Ownership and memory analysis.

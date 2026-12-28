@@ -16,6 +16,8 @@ add_executable(lexer_reference ../tests/unit/lexer_reference.c)
 target_link_libraries(lexer_reference PRIVATE front)
 add_test(NAME bootstrap/analysis COMMAND "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/analysis.py" $<TARGET_FILE:larc>)
+add_test(NAME bootstrap/mir COMMAND "${Python3_EXECUTABLE}"
+         "${PROJECT_SOURCE_DIR}/tests/integration/mir.py" $<TARGET_FILE:larc>)
 add_test(NAME bootstrap/modules COMMAND "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/modules.py" $<TARGET_FILE:larc>)
 add_test(NAME bootstrap/parser COMMAND "${Python3_EXECUTABLE}"

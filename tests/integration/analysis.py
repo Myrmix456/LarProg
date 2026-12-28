@@ -80,6 +80,15 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     sample.write_text(prefix + "} B {} } give b[0]; }")
     reject(sample, 411)
     check(root/"bootstrap/check.larp")
+    sample.write_text("task main() -> i64 { bind b = heap(1); free(b); give b[0]; }")
+    assert check(sample, "--mir", status=1)[1].startswith("4")
+    check(sample, "--mir", "--symbols", status=2)
+    rows = check(root/"examples/result.larp", "--mir")
+    assert rows[0] == "LPMIR1" and len(rows) == 2 + int(rows[1]) * 7
+    ops = rows[2::7]
+    assert ops.count("release") == 2
+    assert "unpack pack release return label unpack" in " ".join(ops)
+    assert check(root/"bootstrap/check.larp", "--mir")[0] == "LPMIR1"
     for folder in ("examples", "std", "bootstrap"):
         for path in (root/folder).rglob("*.lar*"):
             if path.suffix in (".lar", ".larp"):

@@ -1,0 +1,166 @@
+use symbols as sy;
+use semantic;
+use types as ty;
+use lexer;
+
+// Positive instruction indices double as temporary IDs. Slot zero holds
+// the instruction count (x) and the first node that overflowed (y).
+pub record Inst {
+    op: text;
+    node: i64;
+    id: i64;
+    x: i64;
+    y: i64;
+    z: i64;
+    next: i64;
+}
+
+pub task empty() -> Inst { give Inst("", 0, 0, 0, 0, 0, 0); }
+
+pub task emit(out: mut []Inst, op: text, node: i64, id: i64, x: i64, y: i64, z: i64) -> i64 {
+    bind n = out[0].x + 1;
+    when n >= len(out) {
+        when out[0].y == 0 { out[0].y <- node; }
+        give 0;
+    }
+    out[n] <- Inst(op, node, id, x, y, z, 0);
+    out[0].x <- n;
+    give n;
+}
+
+pub task ordinal(s: []sy::Info, item: ty::Type, name: text) -> i64 {
+    when item.tag == ty::Outcome {
+        when name == "Ok" { give 0; }
+        give 1;
+    }
+    vary field = semantic::skip(s, s[item.a].child, "generic");
+    vary n = 0;
+    cycle field != 0 {
+        when s[field].word == name { give n; }
+        field <- s[field].next;
+        n <- n + 1;
+    }
+    give n;
+}
+
+// Only the first operand of a projection may inherit a place request.
+// Views of fixed arrays must retain the address of the original storage.
+pub task place(s: []sy::Info, t: []ty::Type, i: i64, parent_place: bool) -> bool {
+    bind p = s[i].parent;
+    bind k = s[p].kind;
+    when k == "call" {
+        when s[p].ref == 0 {
+            when sy::either(s[p].word, "edit", "borrow") { give t[s[i].ty].tag == ty::Array; }
+        }
+    }
+    when s[p].child != i { give false; }
+    when k == "assign" { give true; }
+    when k == "field" { give parent_place; }
+    when sy::either(k, "index", "slice") { give t[s[i].ty].tag == ty::Array; }
+    give false;
+}
+
+task invoke(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64) -> i64 {
+    bind d = s[i].ref;
+    bind id = s[i].ty;
+    bind first = ty::args_start(s, i);
+    vary args = 0;
+    when first != s[i].child { args <- s[s[i].child].ty; }
+    vary op = "call";
+    when s[i].kind == "array" { op <- "array"; }
+    else {
+        when s[d].kind == "record" { op <- "record"; }
+        when d == 0 {
+            op <- s[i].word;
+            when sy::either(op, "Ok", "Err") {
+                give emit(out, "pack", i, id, v[first], ordinal(s, t[id], op), 0);
+            }
+            when op == "move" {
+                bind cleared = emit(out, "clear", i, id, s[first].ref, 0, 0);
+                give v[first];
+            }
+        }
+    }
+    // Argument expressions may themselves contain calls. Link just their
+    // result instructions, in source order, after all have been lowered.
+    vary a = first;
+    cycle a != 0 {
+        when v[a] != 0 { out[v[a]].next <- v[s[a].next]; }
+        a <- s[a].next;
+    }
+    give emit(out, op, i, id, d, v[first], args);
+}
+
+pub task value(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64, ptr: bool) -> i64 {
+    bind k = s[i].kind;
+    bind id = s[i].ty;
+    bind a = s[i].child;
+    bind b = s[a].next;
+    bind d = s[i].ref;
+    bind op = s[i].op;
+    when k == "literal" {
+        when op == lexer::String { give emit(out, "string", i, id, s[i].pivot, 0, 0); }
+        vary n = 0;
+        when op == 275 { n <- 1; }
+        when op == lexer::Number { n <- s[i].number; }
+        give emit(out, "imm", i, id, n, 0, 0);
+    }
+    when k == "address" { give emit(out, "address", i, id, d, 0, 0); }
+    when k == "name" {
+        when s[d].kind == "choice" { give 0; }
+        when s[i].word == "Result" { give 0; }
+        vary mode = "load";
+        when ptr { mode <- "slot"; }
+        when s[d].kind == "constant" { mode <- "const.ref"; }
+        when sy::function(s[d].kind) { mode <- "function"; }
+        give emit(out, mode, i, id, d, 0, 0);
+    }
+    when sy::either(k, "unary", "binary") {
+        when ptr { give v[a]; }
+        give emit(out, k, i, id, v[a], v[b], op);
+    }
+    when sy::either(k, "call", "array") { give invoke(s, t, v, out, i); }
+    when sy::either(k, "field", "variant") {
+        bind item = t[s[a].ty];
+        when item.tag != ty::Record {
+            give emit(out, "pack", i, id, v[b], ordinal(s, item, s[i].word), 0);
+        }
+        vary mode = "field";
+        when ptr { mode <- "field.ptr"; }
+        give emit(out, mode, i, id, v[a], ordinal(s, item, s[i].word), 0);
+    }
+    when k == "index" {
+        when s[a].ty == ty::Text { give emit(out, "scalar", i, id, v[a], v[b], 0); }
+        bind addr = emit(out, "index.ptr", i, id, v[a], v[b], 0);
+        when ptr { give addr; }
+        give emit(out, "deref", i, id, addr, 0, 0);
+    }
+    when k == "slice" {
+        vary lo = 0;
+        vary hi = b;
+        when b != 0 {
+            when s[b].first < s[i].pivot { lo <- b; hi <- s[b].next; }
+        }
+        give emit(out, "slice", i, id, v[a], v[lo], v[hi]);
+    }
+    // Type arguments are compile-time operands.
+    give 0;
+}
+
+pub task dump(code: []Inst) -> i64 {
+    show "LPMIR1";
+    show code[0].x;
+    vary i = 1;
+    cycle i <= code[0].x {
+        bind row = code[i];
+        show row.op;
+        show row.node;
+        show row.id;
+        show row.x;
+        show row.y;
+        show row.z;
+        show row.next;
+        i <- i + 1;
+    }
+    give 0;
+}

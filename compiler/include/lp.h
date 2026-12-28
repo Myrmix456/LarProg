@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define LIMIT 32768
+#define LIMIT 65536
 typedef enum {
   END = 256,
   ID,
