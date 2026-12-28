@@ -193,6 +193,19 @@ task runtime(local: bool, folder: text, name: text) -> i64 {
     give h::path(h::Root, "/" + folder + "/" + name + ".c");
 }
 
+// Keep selfhost outputs independent of the temporary directory and clock.
+// Zig otherwise emits a CodeView ID derived from its temporary PDB.
+task reproducible() -> i64 {
+    bind debug = h::arg("-g0");
+    when h::zig() { give h::arg("-s"); }
+    when h::windows() {
+        bind linker = h::arg("-fuse-ld=lld");
+        give h::arg("-Wl,/timestamp:0,/debug:none,/incremental:no");
+    }
+    bind strip = h::arg("-s");
+    give h::arg("-Wl,--build-id=none");
+}
+
 task freestanding(win: bool, local: bool) -> i64 {
     vary ignored = 0;
     ignored <- h::arg("-ffreestanding");
@@ -286,6 +299,7 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
         when h::execute() != 0 { give 1; }
     }
     ignored <- backend(o, ll);
+    when internal { ignored <- reproducible(); }
     when o.object { ignored <- h::arg("-c"); }
     else {
         when o.standalone { ignored <- freestanding(win, o.target == native()); }
