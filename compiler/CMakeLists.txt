@@ -128,9 +128,25 @@ larprog_test(bootstrap/selfhost "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/selfhost.py" "${driver}")
 # Keep the verifier itself out of its replay plan.
 file(GENERATE OUTPUT "${stages}/tests.txt" CONTENT "${stage4_plan}")
+# Configure the independent tree with the same host toolchain. Do not copy
+# CMakeCache.txt: it contains absolute paths into the first build.
+set(rebuild_options -G "${CMAKE_GENERATOR}" "-DLP_CC:FILEPATH=${LP_CC}"
+    "-DCMAKE_BUILD_TYPE:STRING=$<CONFIG>" "-DSANITIZE:BOOL=$<BOOL:${SANITIZE}>"
+    "-DPython3_EXECUTABLE:FILEPATH=${Python3_EXECUTABLE}")
+if(CMAKE_GENERATOR_PLATFORM)
+ list(APPEND rebuild_options -A "${CMAKE_GENERATOR_PLATFORM}")
+endif()
+if(CMAKE_GENERATOR_TOOLSET)
+ list(APPEND rebuild_options -T "${CMAKE_GENERATOR_TOOLSET}")
+endif()
+if(NOT CMAKE_GENERATOR MATCHES "Visual Studio")
+ list(APPEND rebuild_options "-DCMAKE_C_COMPILER:FILEPATH=${CMAKE_C_COMPILER}"
+      "-DCMAKE_C_COMPILER_ARG1:STRING=${CMAKE_C_COMPILER_ARG1}"
+      "-DCMAKE_MAKE_PROGRAM:FILEPATH=${CMAKE_MAKE_PROGRAM}")
+endif()
 add_test(NAME bootstrap/stage4 COMMAND "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/stage4.py"
-         "${driver}" "${stages}/tests.txt")
+         "${driver}" "${stages}/tests.txt" "${CMAKE_COMMAND}" "$<CONFIG>" ${rebuild_options})
 set_tests_properties(bootstrap/stage4 PROPERTIES RUN_SERIAL TRUE)
 add_custom_target(stage4
     COMMAND "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" -R "^bootstrap/stage4$" -V

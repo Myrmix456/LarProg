@@ -12,7 +12,7 @@ Use `--compiler=c` to compare against the C implementation or `--compiler=larpro
 
 ## Rebuilding the compiler
 
-After [building larc](../README.md#getting-started), run the following from the repository root with fresh output directories. Each pair invokes its own checker to produce LLVM IR for both sources. Zig or Clang consumes the IR and links the existing host objects. No C sources, CMake invocation or seed executable are required during `selfhost`. The native adapter retains absolute paths to the source root, support directory and configured tools. A change to native code or its ABI requires a new initial build.
+After [building larc](../README.md#getting-started), run the following from the repository root with fresh output directories. Each pair invokes its own checker to produce LLVM IR for both sources. Zig or Clang consumes the IR and links the existing host objects. No C sources, CMake invocation or seed executable are required during `selfhost`. CMake writes absolute paths for the source root, support directory and tools to `larc.paths` beside the driver. Each `selfhost` invocation propagates that configuration to its output directory. The native adapter ignores configuration files in the caller’s working directory. A change to native code or its ABI requires a new initial build.
 
 ### PowerShell 7
 
@@ -40,7 +40,7 @@ cmp build/third/larc-check.ll build/fourth/larc-check.ll
 
 The [self-hosting test](../tests/integration/selfhost.py) compares both executables and both IR files byte for byte. The commands above compare just the IR. Use the [Stage 4 target](../README.md#stage-4-verification) for the complete check.
 
-The driver requests stripped self-builds with Zig. With Clang it uses LLD on Windows to suppress PE timestamps and debug records, and disables linker build IDs on Linux. These flags apply only to `selfhost`. The verifier never edits binaries or skips byte ranges. Stage 3 and Stage 4 must use the same host, sources, support objects and configured tools.
+The driver requests stripped self-builds with Zig. With Clang it uses LLD on Windows to suppress PE timestamps and debug records, and disables linker build IDs on Linux. These flags apply only to `selfhost`. The verifier never edits binaries or skips byte ranges. Each verification uses one host and toolchain. It creates a second source tree under the system temporary directory and rebuilds the seed and native objects from scratch. Both trees produce Stage 3 and Stage 4. The verifier requires identical binaries and IR across all four pairs, and checks that each driver uses its own tree’s configuration.
 
 The [Stage 4 runner](../tests/integration/stage4.py) reads the argument lists registered with CTest. It substitutes each generated driver in turn. The two native unit suites run their original reference executables. The runner compares suite exit codes and raw output streams, excluding CTest timing and progress messages. Matching failures still fail verification. The verifier excludes itself from replay to avoid recursion.
 

@@ -1,11 +1,23 @@
 name: LarProg
 on: [push, pull_request]
+
+permissions:
+  contents: read
+
 jobs:
   test:
+    name: Stage 4 (${{ matrix.os }})
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        include:
+          - os: ubuntu-24.04
+            config: Debug
+          - os: windows-2022
+            config: Release
     runs-on: ${{ matrix.os }}
+    env:
+      UBSAN_OPTIONS: halt_on_error=1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,7 +29,14 @@ jobs:
       - name: Configure Windows
         if: runner.os == 'Windows'
         run: cmake -S . -B build -A x64 -DLP_CC="C:/Program Files/LLVM/bin/clang.exe"
-      - run: cmake --build build --config Release
-      - run: ctest --test-dir build -C Release --output-on-failure
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
+      - run: cmake --build build --config ${{ matrix.config }} --parallel 3
+      - name: Run reference and integration suites
+        run: ctest --test-dir build -C ${{ matrix.config }} -E "^bootstrap/stage4$" -j 3 --output-on-failure
+      - name: Compare both generations in two independent trees
+        run: cmake --build build --config ${{ matrix.config }} --target stage4
+      - name: Publish platform verification report
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage4-${{ matrix.os }}
+          path: build/compiler/stages/${{ matrix.config }}/stage4.json
+          if-no-files-found: error

@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     objects = []
     libs = ["-pthread"]
     if windows:
-        libs = ["-lws2_32" if zig else "ws2_32.lib"]
+        libs = ["-lws2_32" if zig else "-Wl,ws2_32.lib"]
     for path in ["std/string", "std/io", "std/mem", "std/platform", "runtime/fault",
                  "std/thread", "std/sync", "std/net"]:
         obj = work / (Path(path).name + (".obj" if windows else ".o"))

@@ -537,7 +537,7 @@ larc run examples/generics.larp --compiler=c
 
 The first two commands use the same LarProg backend. The last uses the C implementation for comparison. The first line of `generics.ll` begins with `; LarProg hosted` when the stage 2 compiler produced it. Compiler selection applies to `check`, `fmt`, `build` and `run`, including `--freestanding`. A failed stage 2 compilation returns an error without retrying a different compiler.
 
-Keep the configured build tree intact. The driver looks for `larc-check` beside its own executable. Keep these two files together. Rebuild the `larc` target after changing the compiler sources.
+Keep `larc`, `larc-check` and `larc.paths` together. The driver reads tool and source paths only from the configuration beside the executable. Treat this file as trusted executable configuration. Rebuild the `larc` target after changing the compiler sources.
 
 ### Rebuilding with LarProg
 
@@ -569,9 +569,11 @@ cmake --build build/local --target stage4 --config Release
 cmake --build build/native --target stage4
 ```
 
-The [verifier](tests/integration/stage4.py) builds two consecutive generations in separate directories. It compares all bytes of `larc`, `larc-check` and their two LLVM IR files. It also replays the registered suites for each generation. Each suite must succeed and produce identical stdout and stderr. The report at `compiler/stages/<configuration>/stage4.json` under the build directory records SHA-256 digests and exit codes. A mismatch fails the target.
+The [verifier](tests/integration/stage4.py) copies the source inputs into a temporary directory, configures a fresh CMake tree and rebuilds the C seed and runtime objects there. This check needs the bootstrap toolchain. Each tree independently builds Stage 3 and then Stage 4. It compares all bytes of `larc`, `larc-check` and their two LLVM IR files. It also replays the registered suites for each generation. Each suite must succeed and produce identical stdout and stderr. The report at `compiler/stages/<configuration>/stage4.json` under the build directory records SHA-256 digests and exit codes. A mismatch fails the target.
 
-The guarantee applies to an unchanged checkout, build configuration, native objects and toolchain on one host. The adapter embeds configured paths. Moving the build tree or switching toolchain versions can change the binaries.
+Each build has its own `larc.paths` file. The verifier checks the local paths separately and requires matching binaries and IR across all four self-builds. It compares test results within each platform. Windows PE files and Linux ELF files have different formats.
+
+[GitHub Actions](https://github.com/Myrmix456/LarProg/actions/workflows/test.yml) runs Stage 4 independently on Ubuntu and Windows. Each successful job publishes its own `stage4.json`. Results apply to the same sources, configuration, target and toolchain version.
 
 Source files can use either `.larp` or `.lar`. In the commands below, replace `larc` with the path to your built compiler.
 
@@ -1105,6 +1107,7 @@ The compiler currently supports the following features.
 - [x] LLVM IR generation in LarProg and a repeatable compiler rebuild.
 - [x] Stage 2 as the default compiler for `larc check`, `larc fmt`, `larc build` and `larc run`.
 - [x] LarProg command driver and two successive self-builds with matching binaries, LLVM IR and test results.
+- [x] Stage 4 verification across independent source and build directories on Linux and Windows CI.
 - [x] Source diagnostics in LarProg and differential tests against the C reference.
 - [x] Freestanding LLVM output for Windows and Linux x86-64.
 
@@ -1120,7 +1123,6 @@ The compiler currently supports the following features.
 - [ ] Establish reproducible performance benchmarks.
 - [ ] Develop additional developer tooling.
 - [ ] Evaluate additional target architectures.
-- [ ] Verify reproducible native artifacts across independent build directories.
 - [ ] Stabilize the language specification.
 - [ ] Establish compatibility guarantees.
 - [ ] Prepare the first stable release.

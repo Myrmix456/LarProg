@@ -339,7 +339,7 @@ int main(int argc, char **argv) {
       args[n++] = "-lkernel32";
 #else
       args[n++] = "-Wl,/entry:mainCRTStartup,/subsystem:console";
-      args[n++] = "kernel32.lib";
+      args[n++] = "-Wl,kernel32.lib";
 #endif
     } else {
       args[n++] = "-static";
@@ -359,12 +359,17 @@ int main(int argc, char **argv) {
 #ifdef USE_ZIG
         args[n++] = "-lws2_32";
 #else
-        args[n++] = "ws2_32.lib";
+        args[n++] = "-Wl,ws2_32.lib";
 #endif
       }
     }
     if ((threads || sync || net) && !win)
       args[n++] = "-pthread";
+#if defined(_WIN32) && !defined(USE_ZIG)
+    // Match the MSVC bootstrap flags for the portable CRT calls in std.
+    if (platform || text)
+      args[n++] = "-D_CRT_SECURE_NO_WARNINGS";
+#endif
     if (platform)
       args[n++] = ROOT_PATH "/std/platform.c";
     if (memory)

@@ -221,7 +221,7 @@ task freestanding(win: bool, local: bool) -> i64 {
             ignored <- h::arg("-lkernel32");
         } else {
             ignored <- h::arg("-Wl,/entry:mainCRTStartup,/subsystem:console");
-            ignored <- h::arg("kernel32.lib");
+            ignored <- h::arg("-Wl,kernel32.lib");
         }
     } else { ignored <- h::arg("-static"); }
     give 0;
@@ -250,7 +250,7 @@ task hosted(o: Options, links: []text, header: text, win: bool) -> i64 {
         ignored <- runtime(local, "std", "net");
         when win {
             when h::zig() { ignored <- h::arg("-lws2_32"); }
-            else { ignored <- h::arg("ws2_32.lib"); }
+            else { ignored <- h::arg("-Wl,ws2_32.lib"); }
         }
     }
     when !win { when header != "; LarProg hosted" { ignored <- h::arg("-pthread"); } }

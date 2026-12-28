@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -25,18 +26,43 @@ def replay(item, driver, installed, work):
     return name, (p.returncode, p.stdout, p.stderr)
 
 
-def verify(installed, manifest, work):
+def independent_tree(installed, manifest, folder, cmake, config, options):
+    """Build a fresh seed and runtime from a separate copy of the input files."""
+    root = Path(__file__).resolve().parents[2]
+    source = folder / "second source"
+    build = folder / "second build"
+    (source / "compiler").mkdir(parents=True)
+    for name in ("CMakeLists.txt", "compiler/CMakeLists.txt"):
+        shutil.copy2(root / name, source / name)
+    for name in ("bootstrap", "compiler/src", "compiler/include", "examples", "runtime", "std", "tests"):
+        shutil.copytree(root / name, source / name, ignore=shutil.ignore_patterns("__pycache__"))
+    sp.run([cmake, "-S", source, "-B", build, *options], check=True, timeout=300)
+    command = [cmake, "--build", build, "--parallel", "3"]
+    if config:
+        command.extend(["--config", config])
+    sp.run(command, check=True, timeout=600)
+    second_plan = build / "compiler" / "stages" / config / manifest.name
+    second_driver = build / "compiler"
+    if installed.parent.name == config:
+        second_driver /= config
+    return second_driver / installed.name, second_plan, source, build
+
+
+def verify(installed, manifest, work, artifacts, baseline):
     plan = [block.splitlines() for block in manifest.read_text(encoding="utf8").strip().split("\n\n")]
     names = [entry[0] for entry in plan]
     if len(set(names)) != len(plan) or not {"bootstrap/selfhost", "integration/run"} <= set(names):
         raise ValueError("invalid Stage 4 test plan")
     previous = installed
-    artifacts = {}
-    baseline = {}
+    if baseline and set(names) != set(baseline):
+        raise AssertionError("different test plans across build directories")
+    config = (installed.parent / "larc.paths").read_bytes()
     for generation in ("stage3", "stage4"):
         dest = work / generation
         sp.run([previous, "selfhost", dest, "--emit-ir"], cwd=work, check=True, timeout=300)
         driver = dest / installed.name
+        if (dest / "larc.paths").read_bytes() != config:
+            raise AssertionError("selfhost did not preserve its local configuration")
         for program in ("larc", "larc-check"):
             for suffix in (installed.suffix, ".ll"):
                 name = program + suffix
@@ -68,10 +94,28 @@ def verify(installed, manifest, work):
 
 
 if __name__ == "__main__":
-    installed, manifest = (Path(arg).resolve() for arg in sys.argv[1:])
+    installed, manifest = (Path(arg).resolve() for arg in sys.argv[1:3])
+    cmake, config, *options = sys.argv[3:]
     report = manifest.with_name("stage4.json")
     report.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory(dir=".") as scratch:
-        result = verify(installed, manifest, Path(scratch).resolve())
+    artifacts = {}
+    baseline = {}
+    with tempfile.TemporaryDirectory(dir=".") as scratch, tempfile.TemporaryDirectory() as other:
+        work = Path(scratch).resolve()
+        folder = Path(other).resolve()
+        second, second_plan, source, build = independent_tree(
+            installed, manifest, folder, cmake, config, options)
+        paths = (second.parent / "larc.paths").read_text(encoding="utf8").splitlines()
+        if Path(paths[1]).resolve() != source or Path(paths[5]).resolve() != build:
+            raise AssertionError("second build still references the original tree")
+        if not Path(paths[7]).resolve().is_relative_to(build):
+            raise AssertionError("second build reused original support objects")
+        print("Checking original tree", flush=True)
+        result = verify(installed, manifest, work, artifacts, baseline)
+        print("Checking independent tree", flush=True)
+        verify(second, second_plan, folder, artifacts, baseline)
+        result["independent_builds"] = 2
+        result["platform"] = sys.platform
     report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf8")
-    print(f"Identical artifacts and {len(result['tests'])} matching test results. SHA-256 report: {report}")
+    print(f"Identical artifacts and {len(result['tests'])} matching test results in two trees. "
+          f"SHA-256 report: {report}")
