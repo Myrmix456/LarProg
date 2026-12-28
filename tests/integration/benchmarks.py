@@ -31,3 +31,43 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         assert len(rows) == 2
         for row in rows:
             assert row["peak_bytes"] > 0 and row["wall_ms"] > 0 and row["cpu_ms"] >= 0
+
+
+    # Deterministic fixtures exercise the exit policy without imposing timing
+    # thresholds on shared CI runners.
+    report = root / "benchmarks/report.py"
+    base = work / "base.json"
+    changed = work / "changed.json"
+    md = work / "report.md"
+    summary = work / "report.json"
+    data["runs"] = 5
+    for case in data["cases"].values():
+        case["samples"]["LP"] = [
+            {"wall_ms": 100, "cpu_ms": 50, "peak_bytes": 4096} for _ in range(5)]
+    for phases in data["profile_us"].values():
+        for key in phases:
+            phases[key] = [100] * 5
+    base.write_text(json.dumps(data), encoding="utf8")
+
+    def compare(status):
+        changed.write_text(json.dumps(data), encoding="utf8")
+        p = sp.run([sys.executable, report, changed, "--baseline", base, "--output", md,
+                    "--json", summary, "--fail-on-regression"], capture_output=True, cwd=work)
+        assert p.returncode == status, (p.stdout, p.stderr)
+        if status != 2:
+            return json.loads(summary.read_text(encoding="utf8"))
+
+    assert compare(0)["regressions"] == 0
+    data["builds"]["LP"]["build_ms"] *= 10
+    for row, noisy in zip(data["cases"]["sort"]["samples"]["LP"], [70, 90, 120, 150, 180]):
+        row["wall_ms"] = noisy
+    assert compare(0)["regressions"] == 0
+    assert "noisy" in md.read_text(encoding="utf8")
+    data["profile_us"]["suite"]["mir"] = [125] * 5
+    for row in data["cases"]["threads"]["samples"]["LP"]:
+        row["wall_ms"] = 130
+        row["peak_bytes"] *= 2
+    assert compare(1)["regressions"] == 3
+    assert "mir_us" in md.read_text(encoding="utf8")
+    data["machine"]["cpu"] = "incompatible"
+    compare(2)

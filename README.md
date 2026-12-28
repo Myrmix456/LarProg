@@ -723,7 +723,13 @@ python benchmarks/run.py build/native/compiler/larc --profile --output build/cur
 
 The `--profile` option on `larc check`, `build`, `run` and `fmt` writes phase timings to stderr in microseconds. The runner profiles the compiler separately from its timed workload runs.
 
-Benchmark results should be interpreted together with their methodology, compiler configuration, hardware environment, and comparison conditions.
+Read the [measured Windows results](benchmarks/results/windows.md) together with the [methodology](benchmarks/README.md). In this run the geometric mean of LP / Goose was 1.579× for wall time and 0.997× for peak memory, excluding startup. Insertion sort showed the largest slowdown. Generate a Markdown summary for any run or compare matching runs and export all changes as JSON.
+
+```bash
+python benchmarks/report.py build/current.json --baseline build/baseline.json --output build/report.md --json build/changes.json --fail-on-regression
+```
+
+The optional regression gate uses a 10% threshold and a noise check based on the median absolute deviation. Compare measurements taken on the same host. Single build times are informational.
 
 See the [benchmark documentation](benchmarks/README.md).
 
@@ -1115,6 +1121,7 @@ The compiler currently supports the following features.
 - [x] Stage 2 as the default compiler for `larc check`, `larc fmt`, `larc build` and `larc run`.
 - [x] LarProg command driver and two successive self-builds with matching binaries, LLVM IR and test results.
 - [x] Stage 4 verification across independent source and build directories on Linux and Windows CI.
+- [x] Checked cross-language benchmarks, compiler phase profiling and regression reports.
 - [x] Source diagnostics in LarProg and differential tests against the C reference.
 - [x] Freestanding LLVM output for Windows and Linux x86-64.
 
@@ -1127,7 +1134,6 @@ The compiler currently supports the following features.
 - [ ] Extend compiler optimization capabilities.
 - [ ] Improve compiler scalability.
 - [ ] Expand automated and regression testing.
-- [ ] Establish reproducible performance benchmarks.
 - [ ] Develop additional developer tooling.
 - [ ] Evaluate additional target architectures.
 - [ ] Stabilize the language specification.
