@@ -22,9 +22,15 @@ static void *storage(int64_t n, size_t width, size_t header) {
 }
 static void *initialize(unsigned char *data, int64_t n, size_t width,
                         const void *initial) {
-  if (initial)
-    for (int64_t i = 0; i < n; i++)
-      memcpy(data + i * width, initial, width);
+  if (initial && n) {
+    size_t bytes = (size_t)n * width;
+    memcpy(data, initial, width);
+    for (size_t filled = width; filled < bytes;) {
+      size_t take = filled < bytes - filled ? filled : bytes - filled;
+      memcpy(data + filled, data, take);
+      filled += take;
+    }
+  }
   return data;
 }
 void *lp_buffer(int64_t count, int64_t width, const void *initial) {
@@ -33,6 +39,34 @@ void *lp_buffer(int64_t count, int64_t width, const void *initial) {
   return initialize(storage(count, width, 0), count, width, initial);
 }
 void *lp_heap(int64_t n) { return lp_buffer(n, sizeof(int64_t), NULL); }
+
+// One lazy page per activation with a heap allocation inside a loop.
+// The first slot owns the page, the second is non-null only while idle.
+// Nested live buffers use the ordinary allocator and never alias the page.
+enum { PAGE_BYTES = 4096 };
+void *lp_local_buffer(void **slot, int64_t n, int64_t width, const void *initial) {
+  if (width <= 0 || n <= 0 || n > PAGE_BYTES / width)
+    return lp_buffer(n, width, initial);
+  if (!slot[0]) {
+    slot[0] = malloc(PAGE_BYTES);
+    if (!slot[0])
+      return lp_buffer(n, width, initial);
+  } else if (!slot[1]) {
+    return lp_buffer(n, width, initial);
+  }
+  slot[1] = NULL;
+  if (!initial)
+    return memset(slot[0], 0, (size_t)n * width);
+  return initialize(slot[0], n, (size_t)width, initial);
+}
+void lp_local_release(void **slot, void *p) {
+  if (!p)
+    return;
+  if (p == slot[0])
+    slot[1] = p;
+  else
+    free(p);
+}
 void *lp_arena_typed(int64_t n, int64_t width) {
   if (width <= 0)
     fail();

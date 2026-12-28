@@ -69,6 +69,8 @@ task declarations(standalone: bool) -> i64 {
     show "declare ptr @lp_claim_typed(ptr,i64,i64,ptr)";
     show "declare void @lp_return(ptr,ptr,i64)";
     show "declare ptr @lp_buffer(i64,i64,ptr)";
+    show "declare ptr @lp_local_buffer(ptr,i64,i64,ptr)";
+    show "declare void @lp_local_release(ptr,ptr)";
     show "declare ptr @lp_arena_typed(i64,i64)";
     show "declare ptr @lp_alloc_typed(ptr,i64,ptr)";
     show "declare void @lp_free(ptr)";
@@ -182,7 +184,22 @@ task local_text(t: []ty::Type, c: []mir::Inst, i: i64) -> bool {
     give false;
 }
 
-task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool) -> i64 {
+task loop_heap(s: []sy::Info, c: []mir::Inst, fn: i64) -> bool {
+    vary p = fn + 1;
+    cycle c[p].op != "end" {
+        when c[p].op == "heap" {
+            vary node = c[p].node;
+            cycle node != 0 {
+                when s[node].kind == "control" { when s[node].op == 272 { give true; } }
+                node <- s[node].parent;
+            }
+        }
+        p <- p + 1;
+    }
+    give false;
+}
+
+task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool, reuse: bool) -> i64 {
     when c[i].op != "task" {
         bind end = bridge(s, t, c, i);
         when c[i].op == "extern" { give end + 1; }
@@ -190,6 +207,10 @@ task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool) -> 
     bind body = signature(s, t, c, i, false, "define internal ");
     show "{";
     when mark { show "%mark = call ptr @lp_mark()"; }
+    when reuse {
+        show "%cache = alloca [2 x ptr]";
+        show "store [2 x ptr] zeroinitializer, ptr %cache";
+    }
     // Reserve all slots in the entry block, including loop-local storage.
     vary p = i + 1;
     cycle c[p].op != "end" {
@@ -400,7 +421,7 @@ task initializer(c: []mir::Inst, i: i64) -> i64 {
     give c[second].next;
 }
 
-task allocate(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+task allocate(t: []ty::Type, c: []mir::Inst, i: i64, reuse: bool) -> i64 {
     bind r = c[i];
     bind n = num(i);
     bind dst = val(i) + " = ";
@@ -425,7 +446,11 @@ task allocate(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     bind tail = ", ptr " + init + ")";
     vary count = a;
     bind buf = "%buf" + n + " = call ptr @lp_";
-    when r.op == "heap" { show buf + "buffer" + args + tail; }
+    when r.op == "heap" {
+        when reuse {
+            show buf + "local_buffer(ptr %cache, i64 " + a + ", i64 " + num(t[item.a].width) + tail;
+        } else { show buf + "buffer" + args + tail; }
+    }
     else {
         count <- b;
         when item.tag == ty::Lease {
@@ -449,9 +474,15 @@ task allocate(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     give 0;
 }
 
-task release(t: []ty::Type, r: mir::Inst, n: text) -> i64 {
+task release(t: []ty::Type, r: mir::Inst, n: text, reuse: bool) -> i64 {
     bind addr = slot(r.x);
     show "%raw" + n + " = load ptr, ptr " + addr;
+    when reuse {
+        when t[r.id].tag == ty::Heap {
+            show "call void @lp_local_release(ptr %cache, ptr %raw" + n + ")";
+            give 0;
+        }
+    }
     when t[r.id].tag == ty::Lease {
         show "%lease" + n + " = load {ptr,i64,ptr}, ptr " + addr;
         show "%pool" + n + " = extractvalue {ptr,i64,ptr} %lease" + n + ", 2";
@@ -461,7 +492,7 @@ task release(t: []ty::Type, r: mir::Inst, n: text) -> i64 {
     give 0;
 }
 
-task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64) -> i64 {
+task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bool) -> i64 {
     bind r = c[i];
     bind op = r.op;
     bind n = num(i);
@@ -516,9 +547,9 @@ task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64) -> i64 {
     when sy::either(op, "slice", "scalar") { give sequence(t, c, i, inputs); }
     when sy::either(op, "edit", "borrow") { give sequence(t, c, i, inputs); }
     when op == "index.ptr" { give sequence(t, c, i, inputs); }
-    when sy::either(op, "arena", "heap") { give allocate(t, c, i); }
-    when sy::either(op, "alloc", "allocator") { give allocate(t, c, i); }
-    when op == "release" { give release(t, r, n); }
+    when sy::either(op, "arena", "heap") { give allocate(t, c, i, reuse); }
+    when sy::either(op, "alloc", "allocator") { give allocate(t, c, i, reuse); }
+    when op == "release" { give release(t, r, n, reuse); }
     when op == "clear" { show "store " + name + " zeroinitializer, ptr " + slot(r.x); give 0; }
     give 1;
 }
@@ -543,11 +574,13 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
     }
     i <- 1;
     vary reset = false;
+    vary reuse = false;
     vary inputs = heap(len(s));
     cycle i < len(c) {
         when sy::function(c[i].op) {
             when !standalone { reset <- local_text(t[:], c, i); }
-            i <- begin(s, t[:], c, i, reset);
+            reuse <- loop_heap(s, c, i);
+            i <- begin(s, t[:], c, i, reset, reuse);
         }
         else {
             when reset { when c[i].op == "return" { show "call void @lp_reset(ptr %mark)"; } }
@@ -567,7 +600,13 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
                     }
                 }
             }
-            bind failed = instruction(t[:], c, i, inputs[:]);
+            when reuse {
+                when c[i].op == "return" {
+                    show "%page" + num(i) + " = load ptr, ptr %cache";
+                    show "call void @lp_free(ptr %page" + num(i) + ")";
+                }
+            }
+            bind failed = instruction(t[:], c, i, inputs[:], reuse);
             when failed != 0 { give 1; }
             i <- i + 1;
         }

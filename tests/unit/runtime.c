@@ -10,6 +10,8 @@ const char *lp_sub(const char *, int64_t, int64_t);
 int64_t lp_chars(const char *);
 int64_t lp_code(const char *, int64_t);
 void *lp_buffer(int64_t, int64_t, const void *);
+void *lp_local_buffer(void **, int64_t, int64_t, const void *);
+void lp_local_release(void **, void *);
 void *lp_heap(int64_t);
 void *lp_arena(int64_t);
 void *lp_alloc(void *, int64_t);
@@ -36,6 +38,23 @@ int main(void) {
   if (larstd_arg_count() || *lp_arg(0, &status) || status != 1)
     return 11;
   int64_t init[] = {4, 8};
+  void *slot[2] = {NULL, NULL};
+  int64_t *small = lp_local_buffer(slot, 3, 16, init);
+  int64_t *other = lp_local_buffer(slot, 1, 8, NULL);
+  other[0] = 9;
+  if (small[0] != 4 || small[5] != 8 || small == other)
+    return 22;
+  lp_local_release(slot, small);
+  int64_t *again = lp_local_buffer(slot, 512, 8, NULL);
+  if (again != small || again[0] || again[5] || again[511] || other[0] != 9)
+    return 23;
+  lp_local_release(slot, other);
+  lp_local_release(slot, again);
+  int64_t *large = lp_local_buffer(slot, 513, 8, NULL);
+  if (large == again || large[512])
+    return 24;
+  lp_local_release(slot, large);
+  lp_free(slot[0]);
   int64_t *cells = lp_buffer(5, sizeof(init), init);
   cells[2] = 6;
   if (cells[0] != 4 || cells[9] != 8)
