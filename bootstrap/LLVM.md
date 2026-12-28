@@ -6,9 +6,9 @@ The [bootstrap entry point](check.larp) reads a root source file, loads imports,
 
 Building the CMake target `larc` also builds `larc_seed` and two compiler executables. The seed first uses `--compiler=c` to build `stages/<config>/one/check`. It then invokes that executable to build `stages/<config>/two/check` from the same sources. Windows adds the `.exe` suffix. Both stages are host programs, including when a user requests a different output target.
 
-The normal driver uses stage 2 by default for `build` and `run`. It passes the source path and configured standard library directory as separate arguments. The first LLVM comment carries the runtime mode and optional standard modules. The driver reads that comment to select thread, synchronization and network support. Only the driver chooses linker inputs. An unsuccessful invocation stops before linking or publishing output files.
+The normal driver uses stage 2 by default for `check`, `build` and `run`. It passes the source path and configured standard library directory as separate arguments. The first LLVM comment carries the runtime mode and optional standard modules. The driver reads that comment to select thread, synchronization and network support. Only the driver chooses linker inputs. An unsuccessful invocation stops before linking or publishing output files.
 
-Use `--compiler=c` to compare against the C implementation or `--compiler=larprog` to explicitly request the default. The checker and formatter in the driver still use C.
+Use `--compiler=c` to compare against the C implementation or `--compiler=larprog` to explicitly request the default. For `check` the driver forwards `--diagnostics` and the selected validation mode directly to stage 2, without creating an IR file. The formatter still uses C.
 
 ## Rebuilding the compiler
 

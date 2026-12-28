@@ -94,15 +94,20 @@ const char *lp_read_text(const char *path, int64_t *status) {
     return "";
   }
   buf[n] = 0;
-  if (memchr(buf, 0, n) || !valid_text(buf)) {
-    free(buf);
-    *status = 2;
-    return "";
+  // Keep the valid prefix on encoding failure. Its byte length locates the
+  // offending byte without exposing malformed data to LarProg text values.
+  const char *cursor = buf;
+  *status = 0;
+  while (cursor < buf + n) {
+    if (!*cursor || decode_utf8(&cursor) < 0) {
+      *status = *cursor ? 2 : 3;
+      n = (size_t)(cursor - buf);
+      break;
+    }
   }
   char *result = reserve_text(n);
   memcpy(result, buf, n);
   free(buf);
-  *status = 0;
   return result;
 }
 

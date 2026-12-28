@@ -153,6 +153,12 @@ pub task index_tree(nodes: []ast::Node, tokens: []lexer::Token, data: []i64, s: 
         s[i] <- empty();
         s[i].kind <- n.kind;
         s[i].pos <- t.pos;
+        // A slice pivots on ':' for lowering, but diagnostics point at '['.
+        when n.kind == "slice" {
+            vary bracket = nodes[n.child].end;
+            cycle tokens[bracket].kind == 41 { bracket <- bracket + 1; }
+            s[i].pos <- tokens[bracket].pos;
+        }
         s[i].op <- t.kind;
         s[i].lead <- tokens[n.first].kind;
         s[i].pivot <- n.pivot;

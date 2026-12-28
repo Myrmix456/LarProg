@@ -113,7 +113,8 @@ task arguments(s: []sy::Info, t: []ty::Type, call: i64) -> Result[i64, lexer::Is
 }
 
 task access(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, owner: i64, expr: i64, write: bool) -> Result[i64, lexer::Issue] {
-    bind pos = s[expr].pos;
+    vary pos = s[expr].pos;
+    when sy::either(s[expr].kind, "slice", "index") { pos <- s[s[expr].child].pos; }
     when state[owner].status == Dead { give Err(lexer::Issue(413, pos)); }
     when state[owner].status == Maybe { give Err(lexer::Issue(411, pos)); }
     vary j = 1;
@@ -124,11 +125,11 @@ task access(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, owner: 
             when loan.status != Dead {
                 bind tag = t[s[slot].ty].tag;
                 when tag == ty::Lease {
-                    when write { give Err(lexer::Issue(417, pos)); }
+                    when write { give Err(sy::problem(s, owner, 417)); }
                 } else {
                     when !separate(s, loan.access, expr) {
                         when tag == ty::Mutable { give Err(lexer::Issue(420, pos)); }
-                        when write { give Err(lexer::Issue(407, pos)); }
+                        when write { give Err(sy::problem(s, owner, 407)); }
                     }
                 }
             }
@@ -185,7 +186,7 @@ task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64
         cycle part != 0 {
             when s[part].kind == "slice" { give Err(lexer::Issue(408, pos)); }
             when s[part].kind == "index" {
-                when s[s[part].child].ty == ty::Text { give Err(lexer::Issue(409, pos)); }
+                when s[s[part].child].ty == ty::Text { give Err(sy::problem(s, part, 409)); }
             }
             part <- s[part].child;
         }
@@ -200,7 +201,7 @@ task consume(s: []sy::Info, t: []ty::Type, state: mut []State, active: []i64, op
     bind slot = s[operand].ref;
     bind tag = t[s[slot].ty].tag;
     when tag < ty::Heap { give Err(lexer::Issue(410, pos)); }
-    when tag == ty::Region { give Err(lexer::Issue(410, pos)); }
+    when tag == ty::Region { give Err(sy::problem(s, slot, 410)); }
     bind checked = access(s, t, state[:], active, slot, operand, true)?;
     state[slot].status <- Dead;
     give Ok(slot);

@@ -254,19 +254,20 @@ pub task load(entry: text, library: text, units: mut []Unit, nodes: mut []ast::N
         bind path = units[i].path;
         bind start = used.bytes_used;
         bind base = used.nodes;
-        match fs::read_text(path) {
-            Ok(s) {
-                units[i].raw <- start;
-                units[i].contents <- s;
-                match append_file(s, i, used, data, t, nodes) {
-                    Ok(size) { used <- size; }
-                    Err(problem) { give Err(Error(path, problem.code, problem.pos)); }
-                }
-            }
-            Err(reason) {
-                when reason == "invalid UTF-8 text" { give Err(Error(path, 107, 0)); }
-                give Err(Error(path, 503, 0));
-            }
+        bind input_file = fs::read_checked(path);
+        when input_file.status == 1 { give Err(Error(path, 503, 0)); }
+        bind s = input_file.contents;
+        units[i].raw <- start;
+        units[i].contents <- s;
+        when start + bytes(s) > len(data) { give Err(Error(path, 101, 0)); }
+        when input_file.status != 0 {
+            bind pos = source::unpack(s, edit(data[start:]));
+            when input_file.status == 3 { give Err(Error(path, 102, pos)); }
+            give Err(Error(path, 107, pos));
+        }
+        match append_file(s, i, used, data, t, nodes) {
+            Ok(size) { used <- size; }
+            Err(problem) { give Err(Error(path, problem.code, problem.pos)); }
         }
         units[i].first <- base + 1;
         units[i].root <- used.nodes;

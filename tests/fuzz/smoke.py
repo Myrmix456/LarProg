@@ -15,6 +15,10 @@ with tempfile.TemporaryDirectory() as d:
         seeds.append(rng.randbytes(rng.randrange(200)))
     for data in seeds:
         file.write_bytes(b"task main() -> i64 { give "+data+b"; }")
-        p = subprocess.run([sys.argv[1], "check", file], capture_output=True, timeout=5)
-        if p.returncode not in (0,1) or (p.returncode and b"hint:" not in p.stderr) or b"Sanitizer" in p.stderr or b"runtime error:" in p.stderr:
-            raise RuntimeError((data, p.stderr))
+        for mode in ("c", "larprog"):
+            p = subprocess.run([sys.argv[1], "check", file, "--compiler=" + mode],
+                               capture_output=True, timeout=10)
+            if (p.returncode not in (0, 1) or p.stdout or
+                    (p.returncode and b"hint:" not in p.stderr) or
+                    b"Sanitizer" in p.stderr or b"runtime error:" in p.stderr):
+                raise RuntimeError((mode, data, p.stderr))

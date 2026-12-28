@@ -146,7 +146,7 @@ The import gives `std.collections` the local name `seq`. The call to `reverse[i6
 
 ## Compiler Architecture
 
-By default, `larc build` and `larc run` use the **stage 2 compiler written in LarProg**. The C17 driver manages files, invokes the compiler, links the LLVM output and runs the resulting program. The reference C compiler still provides `check`, `fmt` and the initial bootstrap.
+By default, `larc check`, `larc build` and `larc run` use the **stage 2 compiler written in LarProg**. The C17 driver manages files, invokes the compiler, links the LLVM output and runs the resulting program. The reference C compiler provides `fmt`, the initial bootstrap and an explicit comparison mode.
 
 ```mermaid
 flowchart TD
@@ -533,7 +533,7 @@ larc run examples/generics.larp --compiler=larprog
 larc run examples/generics.larp --compiler=c
 ```
 
-The first two commands use the same LarProg backend. The last uses the C implementation for comparison. The first line of `generics.ll` begins with `; LarProg hosted` when the stage 2 compiler produced it. Compiler selection applies to `build` and `run`, including `--freestanding`. A failed stage 2 compilation returns an error without retrying a different compiler.
+The first two commands use the same LarProg backend. The last uses the C implementation for comparison. The first line of `generics.ll` begins with `; LarProg hosted` when the stage 2 compiler produced it. Compiler selection applies to `check`, `build` and `run`, including `--freestanding`. A failed stage 2 compilation returns an error without retrying a different compiler.
 
 Keep the configured build tree intact. The driver uses an absolute path to the stage 2 executable under `compiler/stages/<configuration>/two/`. Rebuild the `larc` target after changing the compiler sources.
 
@@ -563,6 +563,27 @@ Use `--lib` to check a module without an entry point.
 
 ```bash
 larc check examples/modules/ratio.larp --lib
+```
+
+### Reading diagnostics
+
+A successful `larc check` is silent and returns zero. The checker reads the module graph without writing build artifacts or invoking the linker. Try `larc check tests/negative/E301.larp` to see a type error.
+
+```text
+tests/negative/E301.larp:1:27: E301 type mismatch
+task main() -> i64 { when 42 { give 0; } give 1; }
+                          ^
+hint: match the expression type to the expected type
+```
+
+Here `when` expects a boolean. Replacing `42` with `42 > 0` makes the example valid.
+
+The [LarProg diagnostic renderer](bootstrap/diagnostics.larp) uses the source text loaded for the current compilation. The driver writes errors to standard error and returns 1. Lines and UTF-8 byte columns start at one. For an error in a dependency the path and position refer to that module. The caret preserves tabs and counts Unicode scalars, so a terminal can display it off by a column for wide or combining characters.
+
+```bash
+larc check examples/modules/main.larp --compiler=larprog
+larc check examples/modules/main.larp --compiler=c
+larc check examples/freestanding.larp --freestanding
 ```
 
 ### Native compilation
@@ -758,7 +779,7 @@ flowchart LR
     G --> H[LLVM IR]
     H --> I[Zig or Clang plus C runtime]
     I --> J[Stage 2 compiler]
-    J --> M[larc build and run]
+    J --> M[larc check, build and run]
     J --> K[Compile the same source graph]
     K --> L[Compare LLVM IR]
     H --> L
@@ -831,7 +852,7 @@ In [`valid`](examples/result.larp), the expression `divide(84, d)?` changes the 
           return         return
 ```
 
-If validation fails, the checker emits a path, numeric error code and byte offset. It exits with status 1 before writing any MIR. An invalid command line returns 2.
+By default the standalone bootstrap tool reports a failure as three lines containing the path, numeric error code and zero-based byte offset. Pass `--diagnostics` to request the same human-readable format as `larc check`. It exits with status 1 before writing any MIR. An invalid command line returns 2.
 
 ### Generating LLVM IR in LarProg
 
@@ -940,10 +961,12 @@ These tests help prevent regressions in resource-state tracking and control-flow
 
 The [analysis tests](tests/integration/analysis.py) compare error codes with the native compiler. The [MIR tests](tests/integration/mir.py) check instruction references, branch targets and terminators across examples, library modules and bootstrap sources. A small test interpreter runs two fixtures and compares their output with `larc run`. It also tracks allocations to detect duplicate or missing releases.
 
-Run just the frontend checks after rebuilding the compiler. Substitute `build/local` for `build/native` when using the Windows build script.
+The [differential suite](tests/integration/differential.py) invokes both implementations explicitly. It compares acceptance of the source corpus, diagnostic codes and source locations on negative fixtures, and the output and exit status of compiled programs. Both checkers also run the [malformed input corpus](tests/fuzz/smoke.py).
+
+Run the frontend and differential checks after rebuilding the compiler. Substitute `build/local` for `build/native` when using the Windows build script.
 
 ```bash
-ctest --test-dir build/native -R 'bootstrap/(analysis|mir|llvm)' --output-on-failure
+ctest --test-dir build/native -R 'bootstrap/(analysis|mir|llvm)|integration/differential' --output-on-failure
 ```
 
 ### Troubleshooting
@@ -1045,7 +1068,8 @@ The compiler currently supports the following features.
 - [x] Typed MIR generation in LarProg, including the frontend's own module graph.
 - [x] Concrete generic instances and scalar constant evaluation in LarProg.
 - [x] LLVM IR generation in LarProg and a repeatable compiler rebuild.
-- [x] Stage 2 as the default compiler for `larc build` and `larc run`.
+- [x] Stage 2 as the default compiler for `larc check`, `larc build` and `larc run`.
+- [x] Source diagnostics in LarProg and differential tests against the C reference.
 - [x] Freestanding LLVM output for Windows and Linux x86-64.
 
 ### Proposed next development stages

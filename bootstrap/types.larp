@@ -214,9 +214,10 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
     when k == "pointer" { give Ok(Pointer); }
     when k == "types" { give type_list(s, t, a, 0); }
     when k == "array-type" {
-        bind n = s[s[a].next].number;
-        when n < 1 { give Err(lexer::Issue(323, pos)); }
-        when n > 8192 { give Err(lexer::Issue(323, pos)); }
+        bind bound = s[a].next;
+        bind n = s[bound].number;
+        when n < 1 { give Err(sy::problem(s, bound, 323)); }
+        when n > 8192 { give Err(sy::problem(s, bound, 323)); }
         when !plain(t[s[a].ty].tag) { give Err(lexer::Issue(405, pos)); }
         give Ok(intern(t, Array, s[a].ty, n));
     }
@@ -253,8 +254,8 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
             vary p = a;
             cycle s[p].kind == "parameter" {
                 bind id = s[p].ty;
-                when id == Bool { give Err(lexer::Issue(384, pos)); }
-                when id > Pointer { give Err(lexer::Issue(384, pos)); }
+                when id == Bool { give Err(sy::problem(s, p, 384)); }
+                when id > Pointer { give Err(sy::problem(s, p, 384)); }
                 p <- s[p].next;
             }
         }
@@ -305,7 +306,7 @@ task pattern(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] 
             give Ok(0);
         }
         bind payload = variant(s, t, owner, arm)?;
-        when (payload != 0) != (s[s[arm].child].kind == "payload") { give Err(lexer::Issue(363, pos)); }
+        when (payload != 0) != (s[s[arm].child].kind == "payload") { give Err(sy::problem(s, arm, 363)); }
         count <- count - 1;
         arm <- s[arm].next;
     }
@@ -382,16 +383,17 @@ task storage(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Result[
     }
     bind width = layout(s, t, elem, pos, 0)?;
     when name == "allocator" {
+        when b == 0 { give Err(lexer::Issue(344, pos)); }
         bind fn = s[b].ref;
         bind p = s[fn].child;
         bind q = s[p].next;
         when c != 0 { give Err(lexer::Issue(344, pos)); }
-        when s[fn].kind != "task" { give Err(lexer::Issue(345, pos)); }
-        when s[fn].ty != Int { give Err(lexer::Issue(345, pos)); }
-        when s[p].ty != intern(t, Slice, Int, 0) { give Err(lexer::Issue(345, pos)); }
-        when s[q].kind != "parameter" { give Err(lexer::Issue(345, pos)); }
-        when s[q].ty != Int { give Err(lexer::Issue(345, pos)); }
-        when s[s[q].next].kind == "parameter" { give Err(lexer::Issue(345, pos)); }
+        when s[fn].kind != "task" { give Err(sy::problem(s, b, 345)); }
+        when s[fn].ty != Int { give Err(sy::problem(s, b, 345)); }
+        when s[p].ty != intern(t, Slice, Int, 0) { give Err(sy::problem(s, b, 345)); }
+        when s[q].kind != "parameter" { give Err(sy::problem(s, b, 345)); }
+        when s[q].ty != Int { give Err(sy::problem(s, b, 345)); }
+        when s[s[q].next].kind == "parameter" { give Err(sy::problem(s, b, 345)); }
         give Ok(intern(t, Pool, elem, 0));
     }
     when name == "arena" {
@@ -619,12 +621,12 @@ pub task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue
     when k == "constant" { give Ok(x); }
     when k == "assign" {
         bind left = s[a].ref;
-        when s[left].kind == "constant" { give Err(lexer::Issue(378, pos)); }
-        when s[left].lead == 287 { give Err(lexer::Issue(378, pos)); }
+        when s[left].kind == "constant" { give Err(sy::problem(s, a, 378)); }
+        when s[left].lead == 287 { give Err(sy::problem(s, a, 378)); }
         when x != y { give Err(lexer::Issue(301, pos)); }
     }
     when k == "control" {
-        when op != 273 { when x != Bool { give Err(lexer::Issue(301, pos)); } }
+        when op != 273 { when x != Bool { give Err(sy::problem(s, a, 301)); } }
     }
     when k == "action" {
         when op == 269 { when s[fn].ty != x { give Err(sy::problem(s, a, 301)); } }

@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         main.write_text(source)
         path, actual, pos = run(exe, main, status=1).stdout.splitlines()
         assert int(actual) == code and 0 <= int(pos) <= len(source), (code, actual)
-        assert f"E{code}" in run(larc, "check", main, "--lib", status=1).stderr
+        assert f"E{code}" in run(larc, "check", main, "--compiler=c", "--lib", status=1).stderr
     main.write_text("use dep;")
     dep.write_text("use main;")
     assert run(exe, main, status=1).stdout.splitlines()[1] == "501"

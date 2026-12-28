@@ -1,0 +1,110 @@
+"""Exercise both compiler implementations through the public driver."""
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[2]
+larc = Path(sys.argv[1]).resolve()
+diagnostic = re.compile(rb"^(.+):(\d+):(\d+): E(\d{3}) (.+)$")
+
+
+def invoke(mode, command, path, *flags, stdin=b""):
+    result = sp.run([larc, command, path, "--compiler=" + mode, *flags],
+                    input=stdin, cwd=work, capture_output=True, timeout=120)
+    assert b"Sanitizer" not in result.stderr and b"runtime error:" not in result.stderr, result
+    return result
+
+
+def compare(path, *flags, error=None, location=True):
+    results = []
+    for mode in ("c", "larprog"):
+        p = invoke(mode, "check", path, *flags)
+        assert not p.stdout, p
+        if error is None:
+            assert p.returncode == 0 and not p.stderr, p
+            continue
+        assert p.returncode == 1, p
+        lines = p.stderr.splitlines()
+        match = diagnostic.fullmatch(lines[0])
+        assert match and int(match[4]) == error, p
+        assert b"^" in lines[2] and lines[3].startswith(b"hint: "), p
+        results.append((Path(match[1].decode()), int(match[2]), int(match[3]), lines[1]))
+    if error is not None and location:
+        assert results[0] == results[1], (path, results)
+    return results
+
+
+def execute(path, stdin=b"", flags=(), expected_status=0):
+    results = []
+    for mode in ("c", "larprog"):
+        p = invoke(mode, "run", path, *flags, stdin=stdin)
+        assert p.returncode == expected_status, p
+        results.append((p.stdout, p.stderr))
+    assert results[0] == results[1], (path, results)
+    return results[0]
+
+
+with tempfile.TemporaryDirectory(dir=".") as d:
+    work = Path(d).resolve()
+    for folder in ("negative", "memory"):
+        for path in sorted((root/"tests"/folder).glob("E*.larp")):
+            compare(path, error=int(path.stem[1:]))
+    for folder in ("examples", "std", "bootstrap"):
+        for path in sorted((root/folder).rglob("*.lar*")):
+            if path.suffix in (".lar", ".larp"):
+                compare(path, "--lib")
+    compare(root/"bootstrap/check.larp")
+
+    main = work/"main file.larp"
+    dep = work/"dep.larp"
+    main.write_text("use dep; task main() -> i64 { give dep::f(); }")
+    for ending in ("\n", "\r\n"):
+        dep.write_bytes(ending.join(["// π", "pub task f() -> i64 {",
+                                     "\tgive true;", "}"]).encode())
+        failures = compare(main, error=301)
+        assert failures[0][:3] == (dep, 3, 7), failures
+    for code, src in [
+        (104, "task main() -> i64 { show \"🌍\"; give @; }"),
+        (305, "task main() -> i64 { give 9223372036854775808; }"),
+        (382, "extern task lp_arg(i: c_int, status: *i64) -> text;"),
+        (383, "extern task arbitrary() -> text;"),
+        (384, "extern task invalid(value: bool) -> i64;"),
+    ]:
+        main.write_bytes(src.encode())
+        compare(main, "--lib", error=code)
+    # The C scanner anchors malformed strings at the opening quote. The
+    # LarProg diagnostic identifies the exact bad byte after the valid prefix.
+    for bad, code in [(b"\x00", 102), (b"\xff", 107), (b"\xed\xa0\x80", 107)]:
+        prefix = 'task main() -> i64 {\n    show "π'.encode()
+        main.write_bytes(prefix + bad + b'"; give 0; }')
+        for mode in ("c", "larprog"):
+            p = invoke(mode, "check", main)
+            assert p.returncode == 1 and f"E{code}".encode() in p.stderr, p
+            if mode == "larprog":
+                assert b":2:13:" in p.stderr and b"hint:" in p.stderr, p
+                p.stderr.decode("utf8")
+    dep.write_text("extern task duplicate() -> i64;")
+    main.write_text("use dep; extern task duplicate() -> i64;")
+    compare(main, "--lib", error=385, location=False)
+
+    # Stage 0 reports the enclosing task for restricted operations.
+    # Stage 2 can point at the offending instruction.
+    for code, statement in [(388, "bind a = heap(2);"), (389, "show read();"),
+                            (390, 'show "a" + "b";')]:
+        main.write_text("task main() -> i64 { " + statement + " give 0; }")
+        compare(main, "--freestanding", error=code, location=False)
+
+    examples = root/"examples"
+    for name, stdin in [("modules/main", b"2\n"), ("modules/main", b"0\n"),
+                        ("generics", b""), ("branches", b""), ("typed_memory", b""),
+                        ("text", "π\n".encode())]:
+        execute(examples/(name + ".larp"), stdin, ("-O2",))
+    execute(examples/"freestanding.larp", flags=("--freestanding",))
+    main.write_text("task main() -> i64 { give 23; }")
+    execute(main, expected_status=23)
+    main.write_text("task main() -> i64 { give 42 / read(); }")
+    _, err = execute(main, b"0\n", expected_status=2)
+    assert b"division" in err
+    assert not list(work.glob(".larc-*"))
