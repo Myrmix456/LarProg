@@ -33,6 +33,18 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         for opt in ("-O0", "-O3"):
             out = run("run", "remainders.larp", opt, stdin=payload)
             assert list(map(int, out.stdout.split())) == expected
+        Path("wrap.larp").write_text(
+            "task main() -> i64 { vary n = read(); cycle n > 0 { bind x = read(); "
+            "bind d = read(); show x % d; n <- n - 1; } give 0; }")
+        pairs = [(x, d) for x in values for d in (1, 2, 8, 17, -8, 1 << 62, -(1 << 63))]
+        inputs = f"{len(pairs)}\n" + "".join(f"{x}\n{d}\n" for x, d in pairs)
+        for opt in ("-O0", "-O3"):
+            out = run("run", "wrap.larp", opt, stdin=inputs)
+            assert list(map(int, out.stdout.split())) == [
+                (abs(x) % abs(d)) * (-1 if x < 0 else 1) for x, d in pairs]
+        for x, d in ((7, 0), (-(1 << 63), -1)):
+            err = run("run", "wrap.larp", "-O3", stdin=f"1\n{x}\n{d}\n", status=2)
+            assert "invalid division" in err.stderr
         arrays = root/"examples/arrays.larp"
         assert run("run", arrays, "-O2", stdin="1\n").stdout == "15\n4\n"
         assert "bounds" in run("run", arrays, stdin="-1\n", status=2).stderr

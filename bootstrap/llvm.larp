@@ -329,6 +329,27 @@ task binary(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
         show "br i1 %bad" + n + ", label %fail" + n + ", label %ok" + n;
         show "fail" + n + ":\ncall void @lp_fault()\nunreachable\nok" + n + ":";
     }
+    // Circular indexing with a runtime capacity. Keep the signed fallback
+    // for negative offsets and arbitrary lengths, after the fault checks.
+    when op == 37 {
+        when c[r.y].op != "imm" {
+            show "%mask" + n + " = sub i64 " + b + ", 1";
+            show "%low" + n + " = and i64 " + b + ", %mask" + n;
+            show "%pow2" + n + " = icmp eq i64 %low" + n + ", 0";
+            show "%positive" + n + " = icmp sge i64 " + a + ", 0";
+            show "%wrap" + n + " = and i1 %pow2" + n + ", %positive" + n;
+            show "br i1 %wrap" + n + ", label %masked" + n + ", label %signed" + n;
+            show "masked" + n + ":";
+            show "%offset" + n + " = and i64 " + a + ", %mask" + n;
+            show "br label %wrapped" + n;
+            show "signed" + n + ":";
+            show "%rest" + n + " = srem i64 " + a + ", " + b;
+            show "br label %wrapped" + n;
+            show "wrapped" + n + ":";
+            show dest + "phi i64 [ %offset" + n + ", %masked" + n + " ], [ %rest" + n + ", %signed" + n + " ]";
+            give 0;
+        }
+    }
     bind args = " i64 " + a + ", " + b;
     when op >= 60 {
         when op == 60 { name <- "slt"; }

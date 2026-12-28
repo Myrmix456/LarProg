@@ -5,6 +5,34 @@ permissions:
   contents: read
 
 jobs:
+  arrays:
+    name: Linux array benchmarks
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release compiler
+        run: |
+          cmake -S . -B build -DCMAKE_C_COMPILER=clang -DLP_CC=/usr/bin/clang -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 3
+      - name: Verify the Goose archive
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --retry 3 -fsSL https://github.com/aardappel/goose/releases/download/v2026.6/goose-v2026.6-linux-x64.tar.gz -o goose.tar.gz
+          echo '76a4b32b72f8af6e2dbe117a7bcb39318a95781c1f0292e27bc946a83702640b  goose.tar.gz' | sha256sum --check
+          tar -xzf goose.tar.gz
+          echo "$RUNNER_TEMP/goose-v2026.6-linux-x64" >> "$GITHUB_PATH"
+      - name: Measure array traversal
+        run: |
+          python3 benchmarks/run.py build/compiler/larc LP Rust Goose --clang --case array --case large --runs 21 --output build/linux.json
+          python3 benchmarks/report.py build/linux.json --output build/linux.md
+          cat build/linux.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arrays
+          path: build/linux.*
+
   test:
     name: Stage 4 (${{ matrix.os }})
     strategy:

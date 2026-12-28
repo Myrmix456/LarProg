@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import statistics
+import sys
 import subprocess as sp
 import tempfile
 import time
@@ -68,9 +69,9 @@ def expected(mode, n):
     raise ValueError(mode)
 
 
-def commands(lang, larc):
+def commands(lang, larc, clang=False):
     src = "suite." + LANGUAGES[lang]
-    cc = ["zig", "cc", "-O3"]
+    cc = ["clang", "-O3"] if clang else ["zig", "cc", "-O3"]
     if os.name != "nt":
         cc.append("-pthread")
     return {
@@ -80,16 +81,16 @@ def commands(lang, larc):
         "Go": [["go", "build", "-o", EXE, src]],
         "Zig": [["zig", "build-exe", src, "-O", "ReleaseFast", "-lc", "-femit-bin=" + EXE]],
         "Goose": [["goose", "-o", "generated.c", "--standalone", "-O2", "--offline", src],
-                  cc + ["generated.c", "-o", EXE]],
+                  cc + ["generated.c", "-o", EXE] + (["-lm", "-ldl"] if clang else [])],
     }[lang]
 
 
-def build(lang, larc, folder):
+def build(lang, larc, folder, clang=False):
     folder.mkdir()
     source = "suite." + LANGUAGES[lang]
     data = (SRC / source).read_bytes()
     (folder / source).write_bytes(data)
-    steps = commands(lang, larc)
+    steps = commands(lang, larc, clang)
     start = time.perf_counter_ns()
     for cmd in steps:
         sp.run(cmd, check=True, cwd=folder, timeout=300)
@@ -110,12 +111,13 @@ def machine():
             "logical_cpus": os.cpu_count(), "python": platform.python_version()}
 
 
-def versions(langs, larc):
+def versions(langs, larc, clang=False):
     cmds = {"LP": [larc, "--version"], "Rust": ["rustc", "-V"], "Go": ["go", "version"],
             "Zig": ["zig", "version"], "Goose": ["goose", "--version"]}
     needed = set(langs)
     if needed.intersection(("Goose", "C")):
-        needed.add("Zig")
+        cmds["Clang"] = ["clang", "--version"]
+        needed.add("Clang" if clang else "Zig")
     if "LP" in langs:
         config = (larc.parent / "larc.paths").read_text(encoding="utf8").splitlines()
         backend = Path(config[2])
@@ -161,13 +163,13 @@ def profile(larc, folder, count):
 def run(args, work):
     langs = args.languages or list(LANGUAGES)
     larc = args.larc.resolve()
-    result = {"schema": 1, "machine": machine(), "tools": versions(langs, larc),
+    result = {"schema": 1, "machine": machine(), "tools": versions(langs, larc, args.clang),
               "created": dt.datetime.now(dt.timezone.utc).isoformat(),
               "quick": args.quick, "warmups": args.warmups, "runs": args.runs,
               "builds": {}, "cases": {}}
     for lang in langs:
         print(f"Building {lang}", flush=True)
-        result["builds"][lang] = build(lang, larc, work / lang)
+        result["builds"][lang] = build(lang, larc, work / lang, args.clang)
     available = CASES | EXTRA_CASES
     for name in args.case or CASES:
         mode, normal, small = available[name]
@@ -200,9 +202,12 @@ def main():
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--profile", action="store_true", help="record separate LP compiler phase samples")
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--clang", action="store_true", help="use Clang for C and Goose on Linux")
     parser.add_argument("--scalar-sort", action="store_true", help="run the original LP insertion loop")
     parser.add_argument("--output", type=Path, default=Path("build/benchmarks.json"))
     args = parser.parse_args()
+    if args.clang and not sys.platform.startswith("linux"):
+        parser.error("--clang requires Linux")
     if args.scalar_sort and args.languages != ["LP"]:
         parser.error("--scalar-sort requires LP alone")
     if args.profile and args.languages and "LP" not in args.languages:
