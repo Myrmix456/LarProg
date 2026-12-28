@@ -3,7 +3,6 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
-#include "host_config.h"
 #include "process.h"
 #include <string.h>
 
@@ -36,13 +35,60 @@ static const char *binary_dir(void) {
   return sibling;
 }
 
+// Load only the configuration beside the running executable. Never look
+// in the caller's working directory for tool paths.
+static char paths[8][32768];
+
+static int absolute(const char *s) {
+#ifdef _WIN32
+  if (s[0] && s[1] == ':' && (s[2] == '/' || s[2] == '\\'))
+    return 1;
+  return !strncmp(s, "//", 2) || !strncmp(s, "\\\\", 2);
+#else
+  return s[0] == '/';
+#endif
+}
+
+static void load_paths(void) {
+  static int loaded;
+  if (loaded)
+    return;
+  char file[sizeof sibling + 16];
+  snprintf(file, sizeof file, "%slarc.paths", binary_dir());
+  FILE *in = fopen(file, "rb");
+  if (!in)
+    fail("cannot open larc.paths beside the driver");
+  for (int i = 0; i < 8; ++i) {
+    char *line = paths[i];
+    if (!fgets(line, sizeof paths[i], in) || !strchr(line, '\n'))
+      fail("incomplete larc.paths");
+    line[strcspn(line, "\r\n")] = 0;
+    if (i == 0 ? strcmp(line, "LarProgPaths1") : (i != 6 && !absolute(line)))
+      fail("invalid larc.paths");
+  }
+  if (fgetc(in) != EOF || ferror(in) || fclose(in))
+    fail("invalid larc.paths");
+  loaded = 1;
+}
+
+int64_t larhost_save_paths(const char *file) {
+  load_paths();
+  FILE *out = fopen(file, "wb");
+  if (!out)
+    return -1;
+  for (int i = 0; i < 8; ++i)
+    fprintf(out, "%s\n", paths[i]);
+  int bad = ferror(out);
+  return fclose(out) || bad ? -1 : 0;
+}
+
 // Keep slots synchronized with bootstrap/host.larp.
 void larhost_arg(int64_t slot, const char *value) {
-  static const char *paths[] = {"", ROOT_PATH, CC_PATH, SEED_PATH, CTEST_PATH,
-                                BUILD_PATH, CONFIG_NAME, SUPPORT_PATH};
   if (slot < 0 || slot > 8)
     fail("invalid path slot");
-  const char *prefix = slot == 8 ? binary_dir() : paths[slot];
+  if (slot > 0 && slot < 8)
+    load_paths();
+  const char *prefix = slot == 8 ? binary_dir() : slot ? paths[slot] : "";
   if (count + 1 >= capacity) {
     capacity = capacity ? capacity * 2 : 32;
     argv_buf = realloc(argv_buf, capacity * sizeof *argv_buf);
@@ -86,7 +132,7 @@ int64_t larhost_zig(void) { return HAS_ZIG; }
 #ifdef _WIN32
 int64_t larhost_windows(void) { return 1; }
 int64_t larhost_pid(void) { return _getpid(); }
-int64_t larhost_mkdir(const char *path) { return _mkdir(path); }
+int64_t larhost_mkdir(const char *path) { load_paths(); return _mkdir(path); }
 int64_t larhost_rmdir(const char *path) { return _rmdir(path); }
 int64_t larhost_rename(const char *src, const char *dst) {
   return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
@@ -94,7 +140,7 @@ int64_t larhost_rename(const char *src, const char *dst) {
 #else
 int64_t larhost_windows(void) { return 0; }
 int64_t larhost_pid(void) { return getpid(); }
-int64_t larhost_mkdir(const char *path) { return mkdir(path, 0700); }
+int64_t larhost_mkdir(const char *path) { load_paths(); return mkdir(path, 0700); }
 int64_t larhost_rmdir(const char *path) { return rmdir(path); }
 int64_t larhost_rename(const char *src, const char *dst) { return rename(src, dst); }
 #endif

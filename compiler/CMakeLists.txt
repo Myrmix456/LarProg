@@ -70,20 +70,23 @@ set(check_source "${PROJECT_SOURCE_DIR}/bootstrap/check.larp")
 # The installed CLI is a LarProg program. Only process and filesystem
 # primitives and the initial tool paths come from the host object.
 set(support "${stages}/support")
-file(GENERATE OUTPUT "${support}/host_config.h" CONTENT
-"#define ROOT_PATH \"${PROJECT_SOURCE_DIR}\"
-#define CC_PATH \"${LP_CC}\"
-#define SEED_PATH \"$<TARGET_FILE:larc_seed>\"
-#define CTEST_PATH \"${CMAKE_CTEST_COMMAND}\"
-#define BUILD_PATH \"${PROJECT_BINARY_DIR}\"
-#define CONFIG_NAME \"$<CONFIG>\"
-#define SUPPORT_PATH \"${support}\"
-#define HAS_ZIG ${zig}
-")
+# Keep installation-specific data outside the linked program. Slot order
+# matches bootstrap/host.larp. Even a single-config build may have an empty config.
+set(paths "${support}/larc.paths")
+file(GENERATE OUTPUT "${paths}" CONTENT
+"LarProgPaths1
+${PROJECT_SOURCE_DIR}
+${LP_CC}
+$<TARGET_FILE:larc_seed>
+${CMAKE_CTEST_COMMAND}
+${PROJECT_BINARY_DIR}
+$<CONFIG>
+${support}
+" NEWLINE_STYLE UNIX)
 set(host_object "${support}/host.o")
 add_custom_command(OUTPUT "${host_object}"
-    COMMAND ${tool} -O2 -I "${support}" -c "${CMAKE_CURRENT_SOURCE_DIR}/src/driver/host.c" -o "${host_object}"
-    DEPENDS src/driver/host.c src/driver/process.h "${support}/host_config.h" VERBATIM)
+    COMMAND ${tool} -O2 -g0 -DHAS_ZIG=${zig} -c "${CMAKE_CURRENT_SOURCE_DIR}/src/driver/host.c" -o "${host_object}"
+    DEPENDS src/driver/host.c src/driver/process.h VERBATIM)
 # Compile the native ABI once. Subsequent host builds consume objects,
 # including both parts of the self-hosted compiler.
 set(runtime_objects "")
@@ -95,22 +98,23 @@ foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net 
   set(flags -ffreestanding -fno-sanitize=all -fno-stack-protector)
  endif()
  add_custom_command(OUTPUT "${obj}"
-    COMMAND ${tool} -O2 ${flags} -c "${PROJECT_SOURCE_DIR}/${unit}.c" -o "${obj}"
+    COMMAND ${tool} -O2 -g0 ${flags} -c "${PROJECT_SOURCE_DIR}/${unit}.c" -o "${obj}"
     DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h VERBATIM)
  list(APPEND runtime_objects "${obj}")
 endforeach()
 set(driver_source "${PROJECT_SOURCE_DIR}/bootstrap/larc.larp")
 set(first_driver "${stages}/one/larc${CMAKE_EXECUTABLE_SUFFIX}")
 set(first_checker "${stages}/one/larc-check${CMAKE_EXECUTABLE_SUFFIX}")
-add_custom_command(OUTPUT "${stage1}" "${first_driver}" "${first_checker}"
+add_custom_command(OUTPUT "${stage1}" "${first_driver}" "${first_checker}" "${stages}/one/larc.paths"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${stages}/one"
     COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/one" $<TARGET_FILE:larc_seed>
             build "${check_source}" --compiler=c -O2
     COMMAND "${CMAKE_COMMAND}" -E copy "${stage1}" "${first_checker}"
     COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/one" $<TARGET_FILE:larc_seed>
             build "${driver_source}" --compiler=c --link "${host_object}" -O2
-    DEPENDS larc_seed ${bootstrap_sources} "${host_object}" VERBATIM)
-add_custom_command(OUTPUT "${stage2}" "${driver}" "${checker}"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${paths}" "${stages}/one/larc.paths"
+    DEPENDS larc_seed "${paths}" ${bootstrap_sources} "${host_object}" VERBATIM)
+add_custom_command(OUTPUT "${stage2}" "${driver}" "${checker}" "${bin_dir}/larc.paths"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${stages}/two"
     COMMAND "${CMAKE_COMMAND}" -E chdir "${stages}/two" "${first_driver}"
             build "${check_source}" -O2
@@ -118,7 +122,8 @@ add_custom_command(OUTPUT "${stage2}" "${driver}" "${checker}"
             build "${driver_source}" --link "${host_object}" -O2
     COMMAND "${CMAKE_COMMAND}" -E copy "${stage2}" "${checker}"
     COMMAND "${CMAKE_COMMAND}" -E copy "${stages}/two/larc${CMAKE_EXECUTABLE_SUFFIX}" "${driver}"
-    DEPENDS "${first_driver}" "${first_checker}" ${runtime_objects} "${host_object}" VERBATIM)
+    COMMAND "${CMAKE_COMMAND}" -E copy "${paths}" "${bin_dir}/larc.paths"
+    DEPENDS "${first_driver}" "${first_checker}" "${stages}/one/larc.paths" ${runtime_objects} "${host_object}" VERBATIM)
 larprog_test(bootstrap/selfhost "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/selfhost.py" "${driver}")
 # Keep the verifier itself out of its replay plan.
@@ -132,7 +137,7 @@ add_custom_target(stage4
     DEPENDS larprog_driver unit runtime_unit lexer_reference
     WORKING_DIRECTORY "${PROJECT_BINARY_DIR}" USES_TERMINAL VERBATIM)
 add_custom_target(bootstrap_compiler DEPENDS "${stage2}")
-add_custom_target(larprog_driver DEPENDS "${driver}" "${checker}")
+add_custom_target(larprog_driver DEPENDS "${driver}" "${checker}" "${bin_dir}/larc.paths")
 
 target_sources(front PRIVATE src/backend/llvm.c)
 target_sources(front PRIVATE src/ir/lower.c src/optimizer/fold.c)

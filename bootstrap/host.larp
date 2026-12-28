@@ -9,6 +9,7 @@ pub const Config = 6;
 pub const Support = 7;
 pub const Sibling = 8;
 
+extern "C" task larhost_save_paths(file: text) -> i64;
 extern "C" task larhost_arg(slot: i64, value: text) -> void;
 extern "C" task larhost_exec(mode: i64, path: text) -> i64;
 extern "C" task larhost_zig() -> i64;
@@ -19,6 +20,7 @@ extern "C" task larhost_rmdir(path: text) -> i64;
 extern "C" task larhost_remove(path: text) -> i64;
 extern "C" task larhost_rename(src: text, dst: text) -> i64;
 
+pub task save_paths(file: text) -> i64 { unsafe { give larhost_save_paths(file); } }
 pub task path(slot: i64, suffix: text) -> i64 {
     unsafe { larhost_arg(slot, suffix); }
     give 0;

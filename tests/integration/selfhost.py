@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         dest = work / generation
         run(previous, "selfhost", dest, "--emit-ir")
         driver = dest / installed.name
+        assert (dest / "larc.paths").read_bytes() == (installed.parent / "larc.paths").read_bytes()
         for name in ("larc", "larc-check"):
             compare(dest / (name + ext), samples)
             ir = compare(dest / (name + ".ll"), samples)
@@ -58,9 +59,17 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
 
     # A missing sibling must not silently route requests to the seed or a
     # globally configured checker. No installation files are modified.
-    isolated = work / installed.name
+    (work / "isolated").mkdir()
+    shutil.copy2(previous.parent / "larc.paths", work)
+    isolated = work / "isolated" / installed.name
     shutil.copy2(previous, isolated)
     assert run(isolated, "--version").stdout.startswith(b"larc ")
+    # A config in the working directory is not a trusted fallback.
+    assert b"larc.paths" in run(isolated, "check", source, status=1).stderr
+    config = isolated.parent / "larc.paths"
+    config.write_bytes(b"LarProgPaths1\nrelative\n")
+    assert b"invalid larc.paths" in run(isolated, "check", source, status=1).stderr
+    shutil.copy2(previous.parent / "larc.paths", config)
     assert run(isolated, "check", source, status=1 if ext else 127).stderr
     failed = work / "failed"
     run(isolated, "selfhost", failed, status=1)

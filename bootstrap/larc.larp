@@ -367,7 +367,11 @@ task selfhost(args: []text) -> i64 {
     when dir[0] == 64 { give usage(1); }
     when h::mkdir(dir) != 0 { give fail("selfhost requires a new directory: " + dir); }
     when rebuild(dir, "check", "larc-check", keep, args) == 0 {
-        when rebuild(dir, "larc", "larc", keep, args) == 0 { give 0; }
+        when rebuild(dir, "larc", "larc", keep, args) == 0 {
+            when h::save_paths(dir + "/larc.paths") == 0 { give 0; }
+            bind config = h::remove(dir + "/larc.paths");
+            bind driver = h::remove(dir + "/larc" + suffix(h::windows(), false));
+        }
     }
     bind checker = h::remove(dir + "/larc-check" + suffix(h::windows(), false));
     bind first = h::remove(dir + "/larc-check.ll");
