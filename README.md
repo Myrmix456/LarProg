@@ -394,7 +394,8 @@ Import a module with `use std.string;` and call a public task with `string::pars
 
 | Module | Operations |
 |---|---|
-| [std.collections](std/collections.larp) | Reverse a mutable slice, sum integers and sort an i64 slice in place with `insertion_sort` |
+| [std.collections](std/collections.larp) | Reverse, sum, sort in place and traverse circular buffers with a positive or negative stride |
+| [std.simd](std/simd.larp) | Sum an i64 slice, add a scalar in place or generate a modular sequence using four CPU lanes |
 | [std.mem](std/mem.larp) | Fill and copy typed slices |
 | [std.math](std/math.larp) | Integer bounds, min, max and checked clamp |
 | [std.string](std/string.larp) | Prefix and suffix checks, decimal integer parsing |
@@ -723,7 +724,9 @@ python benchmarks/run.py build/native/compiler/larc --profile --output build/cur
 
 The `--profile` option on `larc check`, `build`, `run` and `fmt` writes phase timings to stderr in microseconds. The runner profiles the compiler separately from its timed workload runs.
 
-In the [latest nine-case Windows run](benchmarks/results/windows-workers.md), the geometric mean of LP / Goose was 0.793× for wall time and 0.994× for peak memory, excluding startup. Goose remained faster on the strided array workload. The [21-sample comparison](benchmarks/results/workers.md) recorded 45.5 ms for LP versus 50.1 ms for Goose on buffer allocation and filling, and 44.3 versus 65.1 ms on two CPU-bound workers. Both cases include arithmetic. The [methodology](benchmarks/README.md) also covers a separate short-task experiment and the differences in insertion sort implementations.
+In the [nine-case Windows run](benchmarks/results/windows-array-suite.md), the geometric mean of LP / Rust was 0.752× for wall time and 0.978× for peak memory. LP / Goose measured 0.747× and 0.993× respectively. These ratios exclude startup. Rust recorded slightly lower medians for Fibonacci and text. Results apply to these programs, inputs and machines.
+
+The [Windows](benchmarks/results/windows-stride.md) and [Linux](benchmarks/results/linux-stride.md) array measurements include initialization, strided reads, a weighted checksum and process startup. LP uses `simd::fill_cycle` and two wrapping cursors. Rust and Goose compute indices with remainder. The order of reads and expected results are identical. See the [methodology](benchmarks/README.md) and [vector lowering](bootstrap/LLVM.md#cpu-vectors-and-circular-indexing).
 
 The [extended ASCII run](benchmarks/results/windows-long.json) increased the iteration count from 1.5 million to 15 million. Across 21 samples the median was 94.4 ms for LP and 117.0 ms for Goose. This test exercises cyclic ASCII indexing and integer arithmetic. It does not measure multibyte Unicode decoding.
 

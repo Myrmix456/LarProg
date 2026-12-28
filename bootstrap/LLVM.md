@@ -10,6 +10,14 @@ The driver uses its sibling for `fmt`, `check`, `build` and `run`. It passes the
 
 Use `--compiler=c` to compare against the C implementation or `--compiler=larprog` to explicitly request the default. For `check` the driver forwards `--diagnostics` and the selected validation mode directly to stage 2, without creating an IR file. For `fmt` it passes `--fmt --diagnostics` to stage 2. The [formatter](formatter.larp) writes the entry file to stdout after parsing the module graph. Parse errors go to stderr.
 
+## CPU vectors and circular indexing
+
+The checker identifies [std.simd](../std/simd.larp) by path. The [vector emitter](vectors.larp) checks the module scope and signatures of three internal kernels. It lowers full blocks of four elements to LLVM vector operations. The C seed runs the scalar LarProg bodies. Changes to the kernel contracts must update both implementations. Public wrappers validate arguments and handle the final zero to three elements. A slice only needs the alignment of one i64, including a view starting at an odd offset.
+
+The cycle generator keeps four residues in 32-bit lanes. With a modulus of at most 2³¹ − 1, the difference between the next value and the modulus fits a signed lane even if the addition wrapped across the sign bit. The emitter widens each result to i64 before storing. The x86-64 backend can split wider vectors into SSE2 instructions. This path requires no GPU or additional worker threads.
+
+For dynamic remainder, the backend checks division faults first. A nonnegative dividend and a power-of-two divisor permit masking. All other cases use signed remainder. The sign-bit-only divisor represents the minimum i64, for which masking a nonnegative dividend also gives the correct result.
+
 ## Loop buffers and arithmetic
 
 When a function allocates a heap buffer inside a loop, its entry block initializes a two-pointer cache. The [runtime](../std/mem.c) reserves up to 4096 bytes on demand for the entire call. Each request initializes the visible elements. A second live buffer, an empty request or a larger request uses the regular allocator. Each recursive invocation and worker has its own cache. Releasing a cached owner makes the block reusable, and each normal return frees the backing allocation. Arenas and user-defined pool policies keep their own lifetimes.
