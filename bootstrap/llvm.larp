@@ -337,7 +337,13 @@ task sequence(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     }
     when r.op == "len" { show dst + "add i64 0, " + size; give 0; }
     when r.op == "index.ptr" {
+        // Lengths are nonnegative. Unsigned comparison rejects negative
+        // indices too, and exposes the successful edge to LLVM's loop passes.
+        show "%inside" + n + " = icmp ult i64 " + val(r.y) + ", " + size;
+        show "br i1 %inside" + n + ", label %indexed" + n + ", label %outside" + n;
+        show "outside" + n + ":";
         show "call void @lp_bounds(i64 " + val(r.y) + ", i64 " + size + ")";
+        show "unreachable\nindexed" + n + ":";
         show dst + "getelementptr " + kind(t, r.id) + ", ptr " + data + ", i64 " + val(r.y);
         give 0;
     }

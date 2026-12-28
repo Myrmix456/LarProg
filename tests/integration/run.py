@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory(dir=".") as d:
         arrays = root/"examples/arrays.larp"
         assert run("run", arrays, "-O2", stdin="1\n").stdout == "15\n4\n"
         assert "bounds" in run("run", arrays, stdin="-1\n", status=2).stderr
+        for index in (-1, 2):
+            assert "index out of bounds" in run("run", arrays, "-O3", stdin=f"{index}\n", status=2).stderr
         slices = root/"examples/slices.larp"
         assert run("run", slices, "-O3", stdin="3\n").stdout == "12\n1\n0\n13\n"
         assert "bounds" in run("run", slices, stdin="5\n", status=2).stderr
