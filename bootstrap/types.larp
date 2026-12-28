@@ -456,7 +456,7 @@ task intrinsic(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Resul
     give Ok(intern(t, Slice, item.a, 0));
 }
 
-task call_type(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
+task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
     bind pos = s[i].pos;
     bind d = s[i].ref;
     bind actual = args_start(s, i);
@@ -487,7 +487,7 @@ task call_type(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue
             when ctor { give Err(lexer::Issue(321, pos)); }
             give Err(lexer::Issue(308, pos));
         }
-        bind expected = substitute(t, s[p].ty, args);
+        bind expected = substitute(t, defs[p].ty, args);
         when s[arg].ty != expected { give Err(lexer::Issue(301, pos)); }
         arg <- s[arg].next;
         p <- s[p].next;
@@ -497,10 +497,10 @@ task call_type(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue
         give Err(lexer::Issue(308, pos));
     }
     when ctor { give Ok(intern(t, Record, d, args)); }
-    when s[d].ty == Void {
+    when defs[d].ty == Void {
         when s[s[i].parent].kind != "discard" { give Err(lexer::Issue(380, pos)); }
     }
-    give Ok(substitute(t, s[d].ty, args));
+    give Ok(substitute(t, defs[d].ty, args));
 }
 
 task project(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
@@ -544,7 +544,7 @@ task project(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] 
     give Ok(intern(t, Slice, item.a, 0));
 }
 
-pub task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
+task infer(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
     bind k = s[i].kind;
     bind op = s[i].op;
     bind a = s[i].child;
@@ -568,7 +568,7 @@ pub task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue
         when s[d].ty != Int { give Err(lexer::Issue(301, pos)); }
         give Ok(Pointer);
     }
-    when k == "call" { give call_type(s, t, i); }
+    when k == "call" { give call_type(s, defs, t, i); }
     when sy::either(k, "field", "variant") { give selector(s, t, i); }
     when sy::either(k, "match", "payload") { give pattern(s, t, i); }
     when sy::either(k, "slice", "index") { give project(s, t, i); }
@@ -585,7 +585,6 @@ pub task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue
         give Ok(intern(t, Array, x, count));
     }
     when k == "unary" {
-        when t[x].tag == Param { when op != 42 { give Ok(x); } }
         when op == 33 { when x != Bool { give Err(lexer::Issue(301, pos)); } give Ok(Bool); }
         when op == 42 { when x != Pointer { give Err(lexer::Issue(301, pos)); } give Ok(Int); }
         when x != Int { give Err(lexer::Issue(301, pos)); }
@@ -593,10 +592,6 @@ pub task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue
     }
     when k == "binary" {
         when x != y { give Err(lexer::Issue(301, pos)); }
-        when t[x].tag == Param {
-            when op >= 60 { give Ok(Bool); }
-            give Ok(x);
-        }
         when op == 43 { when x == Text { give Ok(Text); } }
         when op >= 262 {
             when op <= 263 {
@@ -632,10 +627,24 @@ pub task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue
         when op == 269 { when s[fn].ty != x { give Err(sy::problem(s, a, 301)); } }
         when op == 274 {
             when x == Pointer { give Err(lexer::Issue(310, pos)); }
-            when x > Text { when t[x].tag != Param { give Err(lexer::Issue(322, pos)); } }
+            when x > Text { give Err(lexer::Issue(322, pos)); }
         }
     }
     give Ok(s[i].ty);
+}
+
+// Calls always use the declaration's original signature, including
+// recursive calls with a different ordering of type arguments.
+pub task checked_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
+    bind id = infer(s, defs, t, i)?;
+    when t[0].b != 0 { give Err(sy::problem(s, i, 315)); }
+    bind tag = t[id].tag;
+    when tag >= Record {
+        when tag <= Array {
+            when tag != List { bind width = layout(s, t, id, s[i].pos, 0)?; }
+        }
+    }
+    give Ok(id);
 }
 
 pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, lexer::Issue] {
@@ -670,18 +679,11 @@ pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, 
                 s[i].number <- s[d].number;
             }
         }
-        bind id = infer(s[:], t, i)?;
-        bind tag = t[id].tag;
-        when tag >= Record {
-            when tag <= Array {
-                when tag != List {
-                    bind pos = s[i].pos;
-                    bind width = layout(s[:], t, id, pos, 0)?;
-                }
-            }
+        bind fn = s[i].fn;
+        when s[s[fn].child].kind != "generic" {
+            bind id = checked_type(s[:], s[:], t, i)?;
+            s[i].ty <- id;
         }
-        s[i].ty <- id;
-        when t[0].b != 0 { give Err(sy::problem(s[:], i, 315)); }
         i <- i + 1;
     }
     give Ok(t[0].a);

@@ -45,26 +45,14 @@ pub task instantiate(s: []sy::Info, t: mut []ty::Type, concrete: mut []sy::Info,
         bind id = ty::substitute(t, s[i].ty, job.args);
         when t[0].b != 0 { give Err(sy::problem(s, i, 315)); }
         concrete[i].ty <- id;
-        bind tag = t[id].tag;
-        when tag >= ty::Record {
-            when tag <= ty::Array {
-                when tag != ty::List { bind width = ty::layout(s, t, id, s[i].pos, 0)?; }
-            }
-        }
         i <- i + 1;
     }
-    // Recheck operations whose legality or initialization depends on the
-    // concrete arguments. The symbolic pass has already checked call arity.
+    // Children precede their parents. Rebuild local and expression types
+    // from concrete parameters before lowering any instruction in this job.
     i <- s[job.fn].base;
-    cycle i < job.fn {
-        bind k = s[i].kind;
-        vary validate = sy::either(k, "binary", "unary");
-        when k == "action" { validate <- true; }
-        when k == "call" { when s[i].ref == 0 { validate <- true; } }
-        when validate {
-            bind actual = ty::infer(concrete[:], t, i)?;
-            when actual != concrete[i].ty { give Err(sy::problem(s, i, 301)); }
-        }
+    cycle i <= job.fn {
+        bind actual = ty::checked_type(concrete[:], s, t, i)?;
+        concrete[i].ty <- actual;
         i <- i + 1;
     }
     give Ok(job.fn);

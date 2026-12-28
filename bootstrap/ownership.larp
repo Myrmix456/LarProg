@@ -9,7 +9,7 @@ const Live = 0;
 const Dead = 1;
 const Maybe = 2;
 const Max = 9223372036854775807;
-record State { status: i64; origin: i64; access: i64; }
+pub record State { status: i64; origin: i64; access: i64; }
 record Span { lo: i64; hi: i64; }
 
 task root(s: []sy::Info, expr: i64) -> i64 {
@@ -312,14 +312,20 @@ task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, b
     give Ok(0);
 }
 
+pub task check_body(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, fn: i64) -> Result[i64, lexer::Issue] {
+    bind body = s[semantic::return_node(s, fn)].next;
+    give walk(s, t, state, active, body);
+}
+
 pub task check(s: []sy::Info, t: []ty::Type) -> Result[i64, lexer::Issue] {
     vary state = heap[State](len(s));
     vary active = heap(len(s));
     vary i = 1;
     cycle i < len(s) {
         when sy::either(s[i].kind, "task", "export") {
-            bind body = s[semantic::return_node(s, i)].next;
-            bind checked = walk(s, t, edit(state), edit(active), body)?;
+            when s[s[i].child].kind != "generic" {
+                bind checked = check_body(s, t, edit(state), edit(active), i)?;
+            }
         }
         i <- i + 1;
     }

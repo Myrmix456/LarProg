@@ -75,6 +75,35 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     dep.write_bytes(b"pub task f( {")
     invalid = invoke("larprog", "fmt", main)
     assert invalid.returncode == 1 and not invalid.stdout and b"dep.larp:" in invalid.stderr, invalid
+    main.write_text("""record Box[T] { value: T; }
+task extract[T](x: T) -> i64 { give x.value + 1; }
+task inc[T](x: T) -> T { give x + 1; }
+task number(x: i64) -> i64 { give x; }
+task convert[T](x: T) -> i64 { give number(x); }
+task flip[A,B](a: A, b: B, n: i64) -> A {
+    when n == 0 { give a; }
+    bind other = flip[B,A](b, a, n - 1);
+    give a;
+}
+task main() -> i64 {
+    show extract[Box[i64]](Box[i64](41));
+    show inc[i64](40);
+    show convert[i64](40);
+    show flip[text,i64]("ok", 1, 2);
+    give 0;
+}""")
+    compare(main)
+    assert execute(main)[0].splitlines() == [b"42", b"41", b"40", b"ok"]
+    for declarations, calls in [
+        ("task one[T]() -> T { give 1; }", "show one[i64](); show one[bool]();"),
+        ("task set[T](x:T) -> i64 { vary y = 0; y <- x; give y; }", "show set[bool](true);"),
+        ("task f(x:i64) -> i64 { give x; } task pass[T](v:T) -> i64 { give f(v); }",
+         'show pass[i64](1); show pass[text]("a");'),
+        ("record Box[T] { value:T; } task get[T](x:T) -> i64 { give x.value; }",
+         "show get[Box[i64]](Box[i64](1)); show get[Box[bool]](Box[bool](true));"),
+    ]:
+        main.write_text(declarations + " task main() -> i64 { " + calls + " give 0; }")
+        compare(main, error=301, location=False)
     main.write_text("use dep; task main() -> i64 { give dep::f(); }")
     for ending in ("\n", "\r\n"):
         dep.write_bytes(ending.join(["// π", "pub task f() -> i64 {",
