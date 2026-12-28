@@ -3,9 +3,17 @@ target_include_directories(front PUBLIC include)
 target_compile_definitions(front PRIVATE ROOT_PATH="${PROJECT_SOURCE_DIR}")
 add_executable(unit ../tests/unit/front.c)
 target_link_libraries(unit PRIVATE front)
-add_test(NAME front COMMAND unit)
+# Record the same argv for CTest and Stage 4. A blank line separates
+# suites, and one argument per line preserves paths containing spaces.
+function(larprog_test name)
+ add_test(NAME "${name}" COMMAND ${ARGN})
+ string(JOIN "\n" command ${ARGN})
+ set(stage4_plan "${stage4_plan}${name}\n${command}\n\n" PARENT_SCOPE)
+endfunction()
+
+larprog_test(front "$<TARGET_FILE:unit>")
 add_executable(runtime_unit ../tests/unit/runtime.c ../std/mem.c ../std/string.c)
-add_test(NAME runtime COMMAND runtime_unit)
+larprog_test(runtime "$<TARGET_FILE:runtime_unit>")
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 set(bin_dir "${CMAKE_CURRENT_BINARY_DIR}")
 if(CMAKE_CONFIGURATION_TYPES)
@@ -14,25 +22,25 @@ endif()
 set(driver "${bin_dir}/larc${CMAKE_EXECUTABLE_SUFFIX}")
 set(checker "${bin_dir}/larc-check${CMAKE_EXECUTABLE_SUFFIX}")
 foreach(suite integration/run integration/concurrency integration/differential fuzz/smoke)
- add_test(NAME ${suite} COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
+ larprog_test(${suite} "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
 endforeach()
 add_executable(larc_seed src/driver/main.c)
 target_link_libraries(larc_seed PRIVATE front)
 add_executable(lexer_reference ../tests/unit/lexer_reference.c)
 target_link_libraries(lexer_reference PRIVATE front)
-add_test(NAME bootstrap/analysis COMMAND "${Python3_EXECUTABLE}"
+larprog_test(bootstrap/analysis "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/analysis.py" "${driver}")
-add_test(NAME bootstrap/mir COMMAND "${Python3_EXECUTABLE}"
+larprog_test(bootstrap/mir "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/mir.py" "${driver}")
-add_test(NAME bootstrap/modules COMMAND "${Python3_EXECUTABLE}"
+larprog_test(bootstrap/modules "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/modules.py" "${driver}")
-add_test(NAME bootstrap/parser COMMAND "${Python3_EXECUTABLE}"
+larprog_test(bootstrap/parser "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/parser.py" "${driver}")
-add_test(NAME bootstrap/lexer COMMAND "${Python3_EXECUTABLE}"
+larprog_test(bootstrap/lexer "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/lexer.py"
          "${driver}" $<TARGET_FILE:lexer_reference>)
 find_program(LP_CC NAMES zig clang REQUIRED)
-add_test(NAME bootstrap/llvm COMMAND "${Python3_EXECUTABLE}"
+larprog_test(bootstrap/llvm "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/llvm.py" "${driver}" "${LP_CC}")
 get_filename_component(cc_name "${LP_CC}" NAME_WE)
 set(tool "${LP_CC}")
@@ -43,7 +51,7 @@ if(cc_name STREQUAL "zig")
  target_compile_definitions(larc_seed PRIVATE USE_ZIG)
  set(freestanding_cross --cross)
 endif()
-add_test(NAME integration/freestanding COMMAND "${Python3_EXECUTABLE}"
+larprog_test(integration/freestanding "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/freestanding.py"
          "${driver}" ${freestanding_cross})
 target_compile_definitions(larc_seed PRIVATE CC_PATH="${LP_CC}" ROOT_PATH="${PROJECT_SOURCE_DIR}" BUILD_PATH="${PROJECT_BINARY_DIR}" CONFIG_NAME="$<CONFIG>" CTEST_PATH="${CMAKE_CTEST_COMMAND}")
@@ -111,8 +119,18 @@ add_custom_command(OUTPUT "${stage2}" "${driver}" "${checker}"
     COMMAND "${CMAKE_COMMAND}" -E copy "${stage2}" "${checker}"
     COMMAND "${CMAKE_COMMAND}" -E copy "${stages}/two/larc${CMAKE_EXECUTABLE_SUFFIX}" "${driver}"
     DEPENDS "${first_driver}" "${first_checker}" ${runtime_objects} "${host_object}" VERBATIM)
-add_test(NAME bootstrap/selfhost COMMAND "${Python3_EXECUTABLE}"
+larprog_test(bootstrap/selfhost "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/selfhost.py" "${driver}")
+# Keep the verifier itself out of its replay plan.
+file(GENERATE OUTPUT "${stages}/tests.txt" CONTENT "${stage4_plan}")
+add_test(NAME bootstrap/stage4 COMMAND "${Python3_EXECUTABLE}"
+         "${PROJECT_SOURCE_DIR}/tests/integration/stage4.py"
+         "${driver}" "${stages}/tests.txt")
+set_tests_properties(bootstrap/stage4 PROPERTIES RUN_SERIAL TRUE)
+add_custom_target(stage4
+    COMMAND "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" -R "^bootstrap/stage4$" -V
+    DEPENDS larprog_driver unit runtime_unit lexer_reference
+    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}" USES_TERMINAL VERBATIM)
 add_custom_target(bootstrap_compiler DEPENDS "${stage2}")
 add_custom_target(larprog_driver DEPENDS "${driver}" "${checker}")
 

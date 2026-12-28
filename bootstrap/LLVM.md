@@ -38,7 +38,13 @@ cmp build/third/larc.ll build/fourth/larc.ll
 cmp build/third/larc-check.ll build/fourth/larc-check.ll
 ```
 
-The [self-hosting test](../tests/integration/selfhost.py) checks both IR files byte for byte and exercises each generated pair. It does not require identical PE or ELF binaries. A matching result verifies repeatable LLVM output on the same host and source graph. The [integration test](../tests/integration/llvm.py) also uses stage 2 to compile and run programs, including nested generic calls, error propagation, Unicode text, custom allocators, threads and loopback TCP.
+The [self-hosting test](../tests/integration/selfhost.py) compares both executables and both IR files byte for byte. The commands above compare just the IR. Use the [Stage 4 target](../README.md#stage-4-verification) for the complete check.
+
+The driver requests stripped self-builds with Zig. With Clang it uses LLD on Windows to suppress PE timestamps and debug records, and disables linker build IDs on Linux. These flags apply only to `selfhost`. The verifier never edits binaries or skips byte ranges. Stage 3 and Stage 4 must use the same host, sources, support objects and configured tools.
+
+The [Stage 4 runner](../tests/integration/stage4.py) reads the argument lists registered with CTest. It substitutes each generated driver in turn. The two native unit suites run their original reference executables. The runner compares suite exit codes and raw output streams, excluding CTest timing and progress messages. Matching failures still fail verification. The verifier excludes itself from replay to avoid recursion.
+
+The [integration test](../tests/integration/llvm.py) also uses stage 2 to compile and run programs, including nested generic calls, error propagation, Unicode text, custom allocators, threads and loopback TCP.
 
 ## How the passes fit together
 

@@ -557,6 +557,22 @@ After the initial CMake build, use the installed compiler to rebuild both the dr
 
 Each new pair uses the original source tree, configured Zig or Clang toolchain and prebuilt runtime objects. The self-hosting path invokes neither the C17 seed nor a C source compilation. Use CMake again after editing the native runtime, changing the toolchain or moving the checkout. The optional `--emit-ir` keeps `larc.ll` and `larc-check.ll` for [reproducibility checks](bootstrap/LLVM.md#rebuilding-the-compiler).
 
+### Stage 4 verification
+
+To verify the bootstrap on a configured build tree, use one of these commands. The `stage4` target builds the prerequisites and runs the same `bootstrap/stage4` check included in `larc test`.
+
+```powershell
+cmake --build build/local --target stage4 --config Release
+```
+
+```bash
+cmake --build build/native --target stage4
+```
+
+The [verifier](tests/integration/stage4.py) builds two consecutive generations in separate directories. It compares all bytes of `larc`, `larc-check` and their two LLVM IR files. It also replays the registered suites for each generation. Each suite must succeed and produce identical stdout and stderr. The report at `compiler/stages/<configuration>/stage4.json` under the build directory records SHA-256 digests and exit codes. A mismatch fails the target.
+
+The guarantee applies to an unchanged checkout, build configuration, native objects and toolchain on one host. The adapter embeds configured paths. Moving the build tree or switching toolchain versions can change the binaries.
+
 Source files can use either `.larp` or `.lar`. In the commands below, replace `larc` with the path to your built compiler.
 
 ### Available commands
@@ -985,7 +1001,7 @@ The [differential suite](tests/integration/differential.py) invokes both impleme
 Run the frontend and differential checks after rebuilding the compiler. Substitute `build/local` for `build/native` when using the Windows build script.
 
 ```bash
-ctest --test-dir build/native -R 'bootstrap/(analysis|mir|llvm|selfhost)|integration/differential' --output-on-failure
+ctest --test-dir build/native -R 'bootstrap/(analysis|mir|llvm|selfhost|stage4)|integration/differential' --output-on-failure
 ```
 
 ### Troubleshooting
@@ -1088,7 +1104,7 @@ The compiler currently supports the following features.
 - [x] Concrete generic instances and scalar constant evaluation in LarProg.
 - [x] LLVM IR generation in LarProg and a repeatable compiler rebuild.
 - [x] Stage 2 as the default compiler for `larc check`, `larc fmt`, `larc build` and `larc run`.
-- [x] LarProg command driver and two successive self-builds with matching LLVM IR.
+- [x] LarProg command driver and two successive self-builds with matching binaries, LLVM IR and test results.
 - [x] Source diagnostics in LarProg and differential tests against the C reference.
 - [x] Freestanding LLVM output for Windows and Linux x86-64.
 
