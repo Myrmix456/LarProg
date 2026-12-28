@@ -12,6 +12,7 @@ pub const NodeSlots = 3 * TokenSlots;
 // first..root is the inclusive node interval for one file.
 pub record Unit {
     path: text;
+    contents: text;
     raw: i64;
     first: i64;
     root: i64;
@@ -20,7 +21,7 @@ pub record Unit {
 pub record Size { files: i64; bytes_used: i64; tokens: i64; nodes: i64; }
 pub record Error { path: text; code: i64; pos: i64; }
 
-pub task empty() -> Unit { give Unit("", 0, 0, 0, 0); }
+pub task empty() -> Unit { give Unit("", "", 0, 0, 0, 0); }
 
 task directory(path: text) -> text {
     vary i = len(path);
@@ -156,7 +157,7 @@ task imports(dir: text, library: text, index: i64, count: i64, units: mut []Unit
             when files >= MaxFiles { give Err(lexer::Issue(502, alias.pos)); }
             files <- files + 1;
             id <- files;
-            units[id] <- Unit(path, 0, 0, 0, 0);
+            units[id] <- Unit(path, "", 0, 0, 0, 0);
         }
         nodes[i].target <- id;
         i <- n.next;
@@ -246,7 +247,7 @@ pub task load(entry: text, library: text, units: mut []Unit, nodes: mut []ast::N
     when len(data) < lexer::MaxBytes { give Err(Error(entry, 101, 0)); }
     nodes[0] <- ast::empty();
     bind dir = directory(entry);
-    units[1] <- Unit(entry, 0, 0, 0, 0);
+    units[1] <- Unit(entry, "", 0, 0, 0, 0);
     vary used = Size(1, 0, 0, 0);
     vary i = 1;
     cycle i <= used.files {
@@ -255,14 +256,20 @@ pub task load(entry: text, library: text, units: mut []Unit, nodes: mut []ast::N
         bind base = used.nodes;
         match fs::read_text(path) {
             Ok(s) {
+                units[i].raw <- start;
+                units[i].contents <- s;
                 match append_file(s, i, used, data, t, nodes) {
                     Ok(size) { used <- size; }
                     Err(problem) { give Err(Error(path, problem.code, problem.pos)); }
                 }
             }
-            Err(reason) { give Err(Error(path, 503, 0)); }
+            Err(reason) {
+                when reason == "invalid UTF-8 text" { give Err(Error(path, 107, 0)); }
+                give Err(Error(path, 503, 0));
+            }
         }
-        units[i] <- Unit(path, start, base + 1, used.nodes, 0);
+        units[i].first <- base + 1;
+        units[i].root <- used.nodes;
         match imports(dir, library, i, used.files, units, nodes, t[:], data[:]) {
             Ok(count) { used.files <- count; }
             Err(issue) { give Err(Error(path, issue.code, issue.pos - start)); }

@@ -602,7 +602,7 @@ pub task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue
         when op != 273 { when x != Bool { give Err(lexer::Issue(301, pos)); } }
     }
     when k == "action" {
-        when op == 269 { when s[fn].ty != x { give Err(lexer::Issue(301, pos)); } }
+        when op == 269 { when s[fn].ty != x { give Err(sy::problem(s, a, 301)); } }
         when op == 274 {
             when x == Pointer { give Err(lexer::Issue(310, pos)); }
             when x > Text { when t[x].tag != Param { give Err(lexer::Issue(322, pos)); } }

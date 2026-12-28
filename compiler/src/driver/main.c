@@ -113,28 +113,19 @@ static int compile_to(FILE *out, const char **args) {
   return result;
 }
 
+// The LarProg compiler formats diagnostics against the loaded source graph.
+// Forward its output without interpreting the path, code or source text.
 static void report_error(FILE *stream) {
-  char path[4096];
-  int code, pos;
-  if (fgets(path, sizeof path, stream) &&
-      fscanf(stream, "%d%d", &code, &pos) == 2 && pos >= 0) {
-    path[strcspn(path, "\r\n")] = 0;
-    FILE *input = fopen(path, "rb");
-    if (input) {
-      size_t size = fread(source, 1, sizeof source - 1, input);
-      fclose(input);
-      source[size] = 0;
-      if ((size_t)pos <= size) {
-        files[0] = path;
-        file_count = 1;
-        print_diagnostic((Token){.pos = pos}, code, "LarProg compilation failed",
-                         "check the indicated expression and its enclosing declaration");
-        return;
-      }
-    }
-    fprintf(stderr, "%s: byte %d: E%03d LarProg compilation failed\n", path, pos, code);
-  } else
-    fputs("LarProg compiler failed to produce LLVM IR\n", stderr);
+  int c = fgetc(stream);
+  if (c == EOF)
+    fputs("LarProg compiler failed without a diagnostic\n", stderr);
+  for (; c != EOF; c = fgetc(stream)) {
+#ifdef _WIN32
+    if (c == '\r')
+      continue; // stderr translates LF to CRLF.
+#endif
+    fputc(c, stderr);
+  }
 }
 
 typedef struct {
@@ -143,7 +134,7 @@ typedef struct {
 
 static int compile_larprog(FILE *out, const char *file, bool object,
                             bool freestanding, Imports *libs) {
-  const char *args[] = {LP_COMPILER, file, "--std", ROOT_PATH "/std", "--llvm",
+  const char *args[] = {LP_COMPILER, file, "--std", ROOT_PATH "/std", "--diagnostics", "--llvm",
                         object ? "--object" : freestanding ? "--freestanding" : NULL, NULL};
   int result = compile_to(out, args);
   if (fseek(out, 0, SEEK_SET))

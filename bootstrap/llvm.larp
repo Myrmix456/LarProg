@@ -3,18 +3,9 @@ use semantic;
 use types as ty;
 use mir;
 
-// Work in the negative half so the magnitude of MinI64 is representable.
-task digits(n: i64) -> text {
-    bind d = 0 - n % 10;
-    bind last = "0123456789"[d:d + 1];
-    when n > -10 { give last; }
-    give digits(n / 10) + last;
-}
+use decimal;
 
-task num(n: i64) -> text {
-    when n < 0 { give "-" + digits(n); }
-    give digits(0 - n);
-}
+task num(n: i64) -> text { give decimal::num(n); }
 
 task val(i: i64) -> text { give "%v" + num(i); }
 task slot(i: i64) -> text { give "%a" + num(i); }

@@ -10,6 +10,7 @@ use ownership;
 use mir;
 use lower;
 use llvm;
+use diagnostics;
 
 // Only the driver selects linker inputs. Identify standard modules by path
 // so a user module or a string literal cannot accidentally enable a library.
@@ -90,16 +91,10 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     give Ok(0);
 }
 
-task report(path: text, code: i64, pos: i64) -> i64 {
-    show path;
-    show code;
-    show pos;
-    give 1;
-}
-
 task run() -> Result[i64, text] {
     bind entry = os::arg(0)?;
     vary dir = "std";
+    vary pretty = false;
     vary dump = false;
     vary ir = false;
     vary backend = false;
@@ -114,13 +109,14 @@ task run() -> Result[i64, text] {
             dir <- os::arg(i)?;
         } else {
             vary recognized = false;
+            when option == "--diagnostics" { pretty <- true; recognized <- true; }
             when option == "--llvm" { backend <- true; recognized <- true; }
             when option == "--mir" { ir <- true; recognized <- true; }
             when option == "--symbols" { dump <- true; recognized <- true; }
             when option == "--lib" { library <- true; recognized <- true; }
             when option == "--freestanding" { standalone <- true; recognized <- true; }
             when option == "--object" { object <- true; library <- true; recognized <- true; }
-            when !recognized { give Err("usage: check FILE [--std DIR] [--lib | --freestanding] [--symbols | --mir | --llvm]"); }
+            when !recognized { give Err("usage: check FILE [--std DIR] [--diagnostics] [--lib | --freestanding] [--symbols | --mir | --llvm]"); }
         }
         i <- i + 1;
     }
@@ -139,14 +135,14 @@ task run() -> Result[i64, text] {
     vary tokens = heap[lexer::Token](modules::TokenSlots);
     vary data = heap(lexer::MaxBytes);
     match modules::load(entry, dir, edit(units), edit(nodes), edit(tokens), edit(data)) {
-        Err(issue) { give Ok(report(issue.path, issue.code, issue.pos)); }
+        Err(issue) { give Ok(diagnostics::report(units[:], data[:], issue.path, issue.code, issue.pos, pretty)); }
         Ok(size) {
             match analyze(nodes[:size.nodes + 1], tokens[:size.tokens], data[:], units[:size.files + 1], dump, library, ir, backend, object, dir, standalone) {
                 Ok(status) { give Ok(status); }
                 Err(problem) {
                     vary file = size.files;
                     cycle units[file].raw > problem.pos { file <- file - 1; }
-                    give Ok(report(units[file].path, problem.code, problem.pos - units[file].raw));
+                    give Ok(diagnostics::report(units[:], data[:], units[file].path, problem.code, problem.pos - units[file].raw, pretty));
                 }
             }
         }

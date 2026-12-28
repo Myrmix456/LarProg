@@ -1,0 +1,220 @@
+use modules;
+use decimal;
+
+record Message { title: text; hint: text; }
+
+// The same codes are part of the machine-readable checker protocol.
+task explain(code: i64) -> Message {
+    when code == 101 { give Message("source limit", "reduce combined source size"); }
+    when code == 102 { give Message("NUL byte", "save as UTF-8 text"); }
+    when code == 103 { give Message("unterminated string", "close the quote on this line"); }
+    when code == 104 { give Message("unknown character", "use ASCII identifiers and operators"); }
+    when code == 105 { give Message("token limit", "reduce combined program size"); }
+    when code == 106 { give Message("unknown escape", "use n, t, r, quote or backslash after backslash"); }
+    when code == 107 { give Message("invalid UTF-8", "save text as UTF-8"); }
+    when code == 201 { give Message("tree limit", "split input"); }
+    when code == 202 { give Message("syntax error", "check the declaration, delimiters and statement terminator"); }
+    when code == 203 { give Message("nesting too deep", "extract a task"); }
+    when code == 204 { give Message("MIR limit", "split input"); }
+    when code == 301 { give Message("type mismatch", "match the expression type to the expected type"); }
+    when code == 302 { give Message("unknown local", "declare in this scope before use"); }
+    when code == 303 { give Message("duplicate binding", "choose another name"); }
+    when code == 304 { give Message("expression too deep", "introduce intermediate bindings"); }
+    when code == 305 { give Message("integer out of range", "use a smaller literal"); }
+    when code == 306 { give Message("unexpected argument", "use read()"); }
+    when code == 307 { give Message("unknown task", "define the task in this file"); }
+    when code == 308 { give Message("argument count mismatch", "check task signature"); }
+    when code == 309 { give Message("unreachable statement", "remove code after give"); }
+    when code == 310 { give Message("cannot show pointer", "show its value inside unsafe"); }
+    when code == 311 { give Message("reserved task", "choose a non-builtin name"); }
+    when code == 312 { give Message("duplicate task", "rename task"); }
+    when code == 313 { give Message("missing or invalid entry point", "define task main() -> i64"); }
+    when code == 314 { give Message("missing return", "give a value on every path"); }
+    when code == 315 { give Message("type limit", "split input"); }
+    when code == 316 { give Message("duplicate field", "choose distinct names"); }
+    when code == 317 { give Message("record too large", "reduce inline storage"); }
+    when code == 318 { give Message("unknown type", "declare record before use"); }
+    when code == 319 { give Message("duplicate declaration", "give each declaration a distinct name"); }
+    when code == 320 { give Message("unknown field", "check record definition"); }
+    when code == 321 { give Message("field count mismatch", "supply every field in declaration order"); }
+    when code == 322 { give Message("cannot print aggregate", "select a scalar field"); }
+    when code == 323 { give Message("invalid array length", "use 1 to 65536 bytes of storage"); }
+    when code == 324 { give Message("not indexable", "use an array"); }
+    when code == 325 { give Message("index out of bounds", "use 0 <= index < len(array)"); }
+    when code == 326 { give Message("len takes one argument", "use len(array)"); }
+    when code == 327 { give Message("no length", "use len(array)"); }
+    when code == 328 { give Message("cannot slice this type", "use an array or slice"); }
+    when code == 329 { give Message("invalid slice range", "require 0 <= start <= end <= length"); }
+    when code == 330 { give Message("input takes no arguments", "use input()"); }
+    when code == 331 { give Message("bytes needs a text", "use bytes(text)"); }
+    when code == 332 { give Message("expected one source", "use borrow(buffer)"); }
+    when code == 333 { give Message("missing resource argument", "provide a size or an owner"); }
+    when code == 334 { give Message("invalid allocation", "use alloc(owner, count[, initial])"); }
+    when code == 335 { give Message("too many arguments", "provide one size or owner"); }
+    when code == 336 { give Message("reserved constructor", "rename the record"); }
+    when code == 337 { give Message("declaration limit", "split input"); }
+    when code == 338 { give Message("too many parameters", "use up to eight type parameters"); }
+    when code == 339 { give Message("duplicate type parameter", "rename parameter"); }
+    when code == 340 { give Message("specialization limit", "check recursive type arguments"); }
+    when code == 341 { give Message("invalid record specialization", "check type name and argument count"); }
+    when code == 342 { give Message("recursive inline type", "remove recursive field"); }
+    when code == 343 { give Message("invalid task specialization", "check name and type argument count"); }
+    when code == 344 { give Message("invalid allocator", "use allocator(capacity, placementTask)"); }
+    when code == 345 { give Message("invalid placement task", "expected task choose(used: []i64, count: i64) -> i64"); }
+    when code == 346 { give Message("edit needs one source", "use edit(array) or edit(array[start:end])"); }
+    when code == 347 { give Message("out of compiler memory", "reduce nesting"); }
+    when code == 348 { give Message("invalid storage specialization", "provide exactly one element type"); }
+    when code == 349 { give Message("missing initializer", "provide an initial value for elements containing text"); }
+    when code == 350 { give Message("duplicate variant", "choose distinct variant names"); }
+    when code == 351 { give Message("reserved pattern", "use a named variant"); }
+    when code == 352 { give Message("choice too large", "reduce the largest payload"); }
+    when code == 353 { give Message("missing type arguments", "supply the choice parameters"); }
+    when code == 354 { give Message("unknown variant", "check the choice declaration"); }
+    when code == 355 { give Message("wrong variant payload", "check whether this variant takes a value"); }
+    when code == 356 { give Message("choice payload is protected", "use match to select a variant"); }
+    when code == 357 { give Message("tag needs one choice", "use tag(value)"); }
+    when code == 358 { give Message("not a choice", "pass a choice to tag"); }
+    when code == 359 { give Message("missing variant", "use Choice.Variant"); }
+    when code == 360 { give Message("match requires a choice", "use when for a boolean"); }
+    when code == 361 { give Message("invalid wildcard", "place one _ last for remaining variants"); }
+    when code == 362 { give Message("duplicate match arm", "handle this variant once"); }
+    when code == 363 { give Message("pattern payload mismatch", "bind payload as Variant(name) or Variant(_)"); }
+    when code == 364 { give Message("incomplete match", "cover every variant or add a final _"); }
+    when code == 365 { give Message("Result expects two types", "use Result[Value, Error]"); }
+    when code == 366 { give Message("expected Result before ?", "use ? on a Result value"); }
+    when code == 367 { give Message("incompatible error propagation", "return Result with the same error type or handle it with match"); }
+    when code == 368 { give Message("cannot infer Result", "use Result[T,E].Ok(value) or Result[T,E].Err(error)"); }
+    when code == 370 { give Message("cyclic constant", "remove the circular reference"); }
+    when code == 371 { give Message("constant already declared", "choose a distinct local name"); }
+    when code == 372 { give Message("constant expression too deep", "simplify the expression"); }
+    when code == 373 { give Message("not a compile-time constant", "use a literal or const name"); }
+    when code == 374 { give Message("operation unavailable at compile time", "use scalar arithmetic, comparisons, len or bytes"); }
+    when code == 375 { give Message("constant text limit", "reduce concatenation"); }
+    when code == 376 { give Message("invalid constant division", "check divisor and signed overflow"); }
+    when code == 377 { give Message("unsupported constant type", "use i64, bool or text"); }
+    when code == 378 { give Message("constant has no writable storage", "use vary for mutable storage"); }
+    when code == 379 { give Message("generic C symbol", "use a concrete ABI signature"); }
+    when code == 380 { give Message("void has no value", "call it as a statement"); }
+    when code == 381 { give Message("unused expression", "bind or handle the result"); }
+    when code == 382 { give Message("reserved C symbol", "avoid main and lp_ names"); }
+    when code == 383 { give Message("unsupported C result", "use i64, c_int or imported void"); }
+    when code == 384 { give Message("unsupported C parameter", "use i64, c_int, text or *i64"); }
+    when code == 385 { give Message("duplicate C symbol", "share one declaration through a module"); }
+    when code == 386 { give Message("no C exports", "add export task to the object module"); }
+    when code == 387 { give Message("freestanding: external import", "remove extern tasks or build without --freestanding"); }
+    when code == 388 { give Message("freestanding: dynamic allocation", "use fixed arrays and slices"); }
+    when code == 389 { give Message("freestanding: input unavailable", "remove read and input"); }
+    when code == 390 { give Message("freestanding: dynamic text allocation", "use constant text expressions"); }
+    when code == 391 { give Message("invalid thread worker", "pass a task accepting and returning i64"); }
+    when code == 401 { give Message("address may outlive local storage", "use bind for pointers"); }
+    when code == 402 { give Message("raw pointer access", "use an unsafe block"); }
+    when code == 403 { give Message("immutable binding", "declare with vary"); }
+    when code == 404 { give Message("pointer escape", "return a value"); }
+    when code == 405 { give Message("borrowed field", "store values instead of addresses"); }
+    when code == 406 { give Message("temporary slice source", "bind the source first"); }
+    when code == 407 { give Message("storage is borrowed", "end the borrow before modifying, moving or freeing its owner"); }
+    when code == 408 { give Message("read-only slice", "write to the source outside the borrow"); }
+    when code == 409 { give Message("immutable text", "assign a new text value"); }
+    when code == 410 { give Message("not a heap owner", "consume a heap, arena, pool or allocated block"); }
+    when code == 411 { give Message("owner not live on every path", "return from paths that free or move the owner before using it again"); }
+    when code == 412 { give Message("implicit resource copy", "use move(owner) or borrow(owner)"); }
+    when code == 413 { give Message("owner already moved or freed", "use the new owner or remove the access after free"); }
+    when code == 414 { give Message("expected owner name", "use move(owner)"); }
+    when code == 415 { give Message("invalid release", "use free(owner)"); }
+    when code == 416 { give Message("cannot overwrite owner", "write an element or move to a new name"); }
+    when code == 417 { give Message("allocator still owns live blocks", "release blocks first"); }
+    when code == 418 { give Message("exclusive slice cannot be copied", "use edit(source) to reborrow"); }
+    when code == 419 { give Message("overlapping call arguments", "use distinct sources or disjoint constant ranges"); }
+    when code == 420 { give Message("source exclusively borrowed", "use the mutable slice until the block ends"); }
+    when code == 421 { give Message("cannot edit text", "use a mutable array or buffer"); }
+    when code == 422 { give Message("nested slice is read-only", "edit the source directly"); }
+    when code == 423 { give Message("loop would consume an outer owner", "create the owner in the loop or return after consuming it"); }
+    when code == 424 { give Message("foreign call outside unsafe", "verify the C contract and use an unsafe block"); }
+    when code == 501 { give Message("cyclic import", "remove the dependency cycle"); }
+    when code == 502 { give Message("module limit", "use fewer than 128 dependencies"); }
+    when code == 503 { give Message("cannot read module", "check the file path and read permissions"); }
+    when code == 504 { give Message("module read failed", "check file access"); }
+    when code == 505 { give Message("invalid module name", "use ident or directory.ident"); }
+    when code == 506 { give Message("import path too long", "shorten root path"); }
+    when code == 507 { give Message("duplicate module alias", "choose a distinct alias with as"); }
+    when code == 508 { give Message("expected a declaration", "place imports first and pub before a declaration"); }
+    when code == 509 { give Message("private declaration", "export with pub in the defining module"); }
+    when code == 510 { give Message("unknown module member", "check the exported name"); }
+    when code == 511 { give Message("module not imported", "add a use declaration"); }
+    when code == 512 { give Message("invalid qualification", "use module::name"); }
+    when code == 513 { give Message("expected a value", "call the qualified task or constructor"); }
+    when code == 514 { give Message("unknown ABI", "specify C"); }
+    when code == 515 { give Message("expected task", "declare an extern or export task"); }
+    give Message("invalid program", "check the highlighted expression");
+}
+
+// A byte column identifies the source location. In the excerpt, preserve
+// tabs and skip UTF-8 continuation bytes when positioning the caret.
+task prefix(data: []i64, lo: i64, hi: i64) -> text {
+    when lo >= hi { give ""; }
+    when hi - lo == 1 {
+        when data[lo] == 9 { give "\t"; }
+        when data[lo] / 64 == 2 { give ""; }
+        give " ";
+    }
+    bind mid = (lo + hi) / 2;
+    give prefix(data, lo, mid) + prefix(data, mid, hi);
+}
+
+task heading(path: text, line: i64, column: i64, code: i64, title: text) -> text {
+    give path + ":" + decimal::num(line) + ":" + decimal::num(column) + ": E" + decimal::num(code) + " " + title;
+}
+
+task excerpt(unit: modules::Unit, data: []i64, pos: i64, code: i64, title: text) -> i64 {
+    bind size = bytes(unit.contents);
+    when size + unit.raw > len(data) { show heading(unit.path, 1, 1, code, title); give 0; }
+    bind src = data[unit.raw:unit.raw + size];
+    vary line = 1;
+    vary start = 0;
+    vary first = 0;
+    vary end = 0;
+    vary i = 0;
+    cycle i < size {
+        when i >= pos {
+            when src[i] == 10 { i <- size; }
+            else { when src[i] == 13 { i <- size; } }
+        }
+        when i < size {
+            when src[i] / 64 != 2 { end <- end + 1; }
+            when src[i] == 10 {
+                line <- line + 1;
+                start <- i + 1;
+                first <- end;
+            }
+            i <- i + 1;
+        }
+    }
+    show heading(unit.path, line, pos - start + 1, code, title);
+    when pos <= len(src) {
+        show unit.contents[first:end];
+        show prefix(src, start, pos) + "^";
+    }
+    give 0;
+}
+
+pub task report(units: []modules::Unit, data: []i64, path: text, code: i64, pos: i64, pretty: bool) -> i64 {
+    when !pretty {
+        show path;
+        show code;
+        show pos;
+        give 1;
+    }
+    bind message = explain(code);
+    vary file = 1;
+    cycle file < len(units) {
+        when units[file].path == path {
+            bind printed = excerpt(units[file], data, pos, code, message.title);
+            show "hint: " + message.hint;
+            give 1;
+        }
+        file <- file + 1;
+    }
+    show heading(path, 1, 1, code, message.title);
+    show "hint: " + message.hint;
+    give 1;
+}
