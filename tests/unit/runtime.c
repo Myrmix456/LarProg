@@ -70,8 +70,16 @@ int main(void) {
     return 14;
   lp_free(arena);
   const char *root = lp_concat("a", "\xf0\x9f\x8c\x8d");
+  if (lp_chars(root) != 2 || lp_code(root, 0) != 'a' ||
+      lp_code(root, 1) != 127757 || lp_code(root, 0) != 'a' ||
+      lp_chars(root) != 2 || lp_code(root, 1) != 127757)
+    return 20;
   void *outer = lp_mark();
   for (int i = 0; i < 1000; i++) {
+    const char *ascii = lp_concat("ab", "cd");
+    if (lp_chars(ascii) != 4 || lp_code(ascii, 3) != 'd')
+      return 21;
+    lp_reset(outer);
     const char *s = lp_sub(root, 1, 2);
     if (lp_chars(s) != 1 || lp_code(s, 0) != 127757)
       return 1;

@@ -11,6 +11,14 @@ typedef struct Block {
   char data[];
 } Block;
 static _Thread_local Block *head;
+// Only retain immutable region data whose lifetime we can observe. Pointers
+// from arguments, literals and foreign code never enter this cache.
+typedef struct {
+  const char *text, *cursor;
+  int64_t chars, next;
+  int ascii;
+} TextIndex;
+static _Thread_local TextIndex recent;
 static _Thread_local int registered;
 // Worker threads release their own region on return instead of at process exit.
 void lp_worker_begin(void) { registered = 1; }
@@ -18,6 +26,8 @@ void *lp_mark(void) { return head; }
 void lp_reset(void *mark) {
   while (head != mark) {
     Block *p = head;
+    if (recent.text == p->data)
+      recent = (TextIndex){0};
     head = p->prev;
     free(p);
   }
@@ -112,12 +122,17 @@ const char *lp_read_text(const char *path, int64_t *status) {
 }
 
 int64_t lp_chars(const char *p) {
+  if (recent.text == p)
+    return recent.chars;
+  const char *start = p;
   int64_t n = 0;
   while (*p) {
     if (decode_utf8(&p) < 0)
       fail("invalid UTF-8");
     n++;
   }
+  if (head && head->data == start)
+    recent = (TextIndex){start, start, n, 0, p - start == n};
   return n;
 }
 int64_t lp_bytes(const char *s) { return (int64_t)strlen(s); }
@@ -141,6 +156,19 @@ static const char *seek_char(const char *s, int64_t index) {
   return s;
 }
 int64_t lp_code(const char *s, int64_t index) {
+  if (recent.text == s) {
+    if ((uint64_t)index >= (uint64_t)recent.chars)
+      fail("text index out of bounds");
+    if (recent.ascii)
+      return (unsigned char)s[index];
+    const char *at = index >= recent.next
+                         ? seek_char(recent.cursor, index - recent.next)
+                         : seek_char(s, index);
+    int code = decode_utf8(&at);
+    recent.cursor = at;
+    recent.next = index + 1;
+    return code;
+  }
   s = seek_char(s, index);
   if (!*s)
     fail("text index out of bounds");
@@ -149,7 +177,8 @@ int64_t lp_code(const char *s, int64_t index) {
 const char *lp_sub(const char *s, int64_t lo, int64_t hi) {
   if (lo > hi)
     fail("text range out of bounds");
-  const char *start = seek_char(s, lo), *end = seek_char(s, hi);
+  const char *start = seek_char(s, lo);
+  const char *end = seek_char(start, hi - lo);
   size_t n = (size_t)(end - start);
   char *r = reserve_text(n);
   memcpy(r, start, n);
