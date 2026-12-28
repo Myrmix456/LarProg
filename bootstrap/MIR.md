@@ -14,9 +14,9 @@ Run `larc run bootstrap/check.larp -O2 -- examples/result.larp --mir` from the r
 | x, y, z | Three signed integer operands, one per line |
 | next | Next argument result, or zero at the end of the list |
 
-Instruction numbers start at one. A value operand refers to an earlier instruction. Zero denotes an absent link. In memory, instruction zero stores the count in x and the first overflowing node in y. The CLI reserves six instructions per AST table entry. Exhaustion reports E204 before any dump is written.
+Instruction numbers start at one. A value operand refers to an earlier instruction. Zero denotes an absent link. In memory, instruction zero stores the count in x and the first overflowing node in y. The CLI reserves eight instructions per AST table entry plus 512 slots. Exhaustion reports E204 before any dump is written.
 
-Keep the checked graph, tokens, source bytes and type pool alive while consuming the in-memory instructions. IDs are local to that graph. This diagnostic format omits symbol spellings, decoded strings and layout tables. A standalone backend will need these tables or a richer serialization.
+Keep the checked graph, decoded string arena and type pool alive while consuming the in-memory instructions. IDs are local to that graph. This diagnostic format omits symbol spellings, decoded strings and layout tables. A standalone backend will need these tables or a richer serialization.
 
 ## Operands
 
@@ -24,17 +24,16 @@ A slot is identified by its declaration node. A label belongs to one function. M
 
 | Operation | x | y | z |
 |---|---|---|---|
-| task, export, extern | Declaration | Return type token kind | — |
+| task, export, extern | Function symbol | Return type token kind | Concrete type list or zero |
 | param | Declaration | Parameter type token kind | — |
-| end | Function declaration | — | — |
-| const.begin, const.end | Declaration | Initializer result on closing row | — |
-| const.ref, function | Declaration | — | — |
-| imm, string | Integer or boolean value, or string token index | — | — |
+| end | Function symbol | — | — |
+| function | Function symbol | — | — |
+| imm, string | Integer or boolean value, or offset in the decoded string arena | — | — |
 | load, slot, address | Local declaration | — | — |
 | init | Local declaration | Value | — |
 | store | Destination address | Value | — |
 | unary, binary | First value | Second value if present | Operator kind |
-| record, array, call | Declaration or zero | First argument result | Type argument list ID or zero |
+| record, array, call | Declaration, zero or function symbol | First argument result | Type argument list ID or zero |
 | read, input, len, bytes, tag, heap, arena, allocator, alloc, borrow, edit | — | First argument result if present | Type argument list ID or zero |
 | pack, unpack | Payload or tagged value | Variant ordinal | — |
 | case.tag | Tagged value | — | — |
@@ -56,4 +55,4 @@ For a call, follow y and then the next field on each argument result. This skips
 - The error path of `?` unpacks the error, repacks it using the enclosing task's result type, releases owners and returns. The success path extracts the payload.
 - Owners form a lexical stack. A move loads the old value and clears its slot. Explicit free releases and clears the slot. Cleanup visits slots in reverse order and treats a cleared slot as empty. Arena regions share their arena's lifetime.
 
-[bootstrap/mir](../tests/integration/mir.py) checks structural invariants across the source corpus and compares execution of a subset with native code. Generic specialization, full constant evaluation, runtime text reclamation and LLVM emission remain responsibilities of the native compiler.
+[bootstrap/mir](../tests/integration/mir.py) checks structural invariants across the source corpus and compares execution of a subset with native code. [specialize.larp](specialize.larp) assigns synthetic symbols above the AST range to concrete generic tasks. The node field still identifies the original declaration. [constants.larp](constants.larp) resolves local and global constants before lowering. Their uses become imm or string instructions. The [LLVM backend](LLVM.md) consumes the in-memory instructions directly.

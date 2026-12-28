@@ -144,16 +144,18 @@ task block(s: []sy::Info, t: []ty::Type, v: mut []i64, out: mut []mir::Inst, sco
         bind k = s[i].kind;
         bind a = s[i].child;
         bind id = s[i].ty;
-        when k == "binding" { when s[i].lead != 287 {
-            bind value = expr(s, t, v, out, i - 1, head);
-            bind init = mir::emit(out, "init", i, id, i, value, 0);
-            when t[id].tag >= ty::Heap {
-                when t[id].tag != ty::Region {
-                    v[i] <- head;
-                    head <- i;
+        when k == "binding" {
+            when s[i].lead != 287 {
+                bind value = expr(s, t, v, out, i - 1, head);
+                bind init = mir::emit(out, "init", i, id, i, value, 0);
+                when t[id].tag >= ty::Heap {
+                    when t[id].tag != ty::Region {
+                        v[i] <- head;
+                        head <- i;
+                    }
                 }
             }
-        } }
+        }
         when k == "assign" {
             bind dest = expr(s, t, v, out, a, head);
             bind rhs = expr(s, t, v, out, s[a].next, head);

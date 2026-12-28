@@ -517,7 +517,7 @@ task project(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] 
     give Ok(intern(t, Slice, item.a, 0));
 }
 
-task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
+pub task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
     bind k = s[i].kind;
     bind op = s[i].op;
     bind a = s[i].child;
@@ -558,6 +558,7 @@ task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
         give Ok(intern(t, Array, x, count));
     }
     when k == "unary" {
+        when t[x].tag == Param { when op != 42 { give Ok(x); } }
         when op == 33 { when x != Bool { give Err(lexer::Issue(301, pos)); } give Ok(Bool); }
         when op == 42 { when x != Pointer { give Err(lexer::Issue(301, pos)); } give Ok(Int); }
         when x != Int { give Err(lexer::Issue(301, pos)); }
@@ -565,11 +566,14 @@ task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
     }
     when k == "binary" {
         when x != y { give Err(lexer::Issue(301, pos)); }
+        when t[x].tag == Param {
+            when op >= 60 { give Ok(Bool); }
+            give Ok(x);
+        }
         when op == 43 { when x == Text { give Ok(Text); } }
         when op >= 262 {
             when op <= 263 {
                 when x <= Text { give Ok(Bool); }
-                when t[x].tag == Param { give Ok(Bool); }
             }
         }
         when x != Int { give Err(lexer::Issue(301, pos)); }
@@ -601,7 +605,7 @@ task infer(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
         when op == 269 { when s[fn].ty != x { give Err(lexer::Issue(301, pos)); } }
         when op == 274 {
             when x == Pointer { give Err(lexer::Issue(310, pos)); }
-            when x > Text { give Err(lexer::Issue(322, pos)); }
+            when x > Text { when t[x].tag != Param { give Err(lexer::Issue(322, pos)); } }
         }
     }
     give Ok(s[i].ty);

@@ -51,12 +51,19 @@ pub task instantiate(s: []sy::Info, t: mut []ty::Type, concrete: mut []sy::Info,
                 when tag != ty::List { bind width = ty::layout(s, t, id, s[i].pos, 0)?; }
             }
         }
-        when s[i].kind == "binary" {
-            when s[i].op >= 262 {
-                when s[i].op <= 263 {
-                    when concrete[s[i].child].ty > ty::Text { give Err(sy::problem(s, i, 301)); }
-                }
-            }
+        i <- i + 1;
+    }
+    // Recheck operations whose legality or initialization depends on the
+    // concrete arguments. The symbolic pass has already checked call arity.
+    i <- s[job.fn].base;
+    cycle i < job.fn {
+        bind k = s[i].kind;
+        vary validate = sy::either(k, "binary", "unary");
+        when k == "action" { validate <- true; }
+        when k == "call" { when s[i].ref == 0 { validate <- true; } }
+        when validate {
+            bind actual = ty::infer(concrete[:], t, i)?;
+            when actual != concrete[i].ty { give Err(sy::problem(s, i, 301)); }
         }
         i <- i + 1;
     }

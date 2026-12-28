@@ -28,7 +28,7 @@ Compiled programs execute directly on the target platform without requiring a vi
 |---|---|---|
 | [Overview](#overview) | [Types and syntax](#type-system) | [Architecture](#compiler-architecture) |
 | [First program](#hello-larprog) | [Memory](#memory-management) | [Self-hosting](#self-hosting) |
-| [Build instructions](#getting-started) | [Errors](#error-handling) | [Inspect MIR](#inspecting-bootstrap-mir) |
+| [Build instructions](#getting-started) | [Errors](#error-handling) | [Inspect MIR](#inspecting-bootstrap-mir) · [Emit LLVM](#generating-llvm-ir-in-larprog) |
 | [Compiler commands](#compiler-interface) | [Standard library](#standard-library) | [Testing](#testing-and-quality-assurance) |
 | [Examples](#examples) | [C interop](#c-interoperability) | [Roadmap](#development-roadmap) |
 | [Limits](#current-limitations) | [Threads and TCP](#concurrency-and-networking) | [Contributing](#contributing) |
@@ -44,7 +44,7 @@ The project includes two compiler implementations at different stages.
 | Goal | Entry point | Output |
 |---|---|---|
 | Build or run a native program | [`larc`](compiler/src/driver/main.c) | Executable, object file, LLVM IR or assembly |
-| Study the compiler in LarProg | [`bootstrap/check.larp`](bootstrap/check.larp) | Diagnostics, symbol tables or typed MIR |
+| Study the compiler in LarProg | [`bootstrap/check.larp`](bootstrap/check.larp) | Diagnostics, symbol tables, specialized MIR or LLVM IR |
 | Follow a complete example | [`examples/modules/main.larp`](examples/modules/main.larp) | A calculation across three modules with explicit error handling |
 
 > **Development status**
@@ -198,7 +198,7 @@ Its responsibilities include detecting invalid accesses to released resources an
 
 Both compilers lower expressions to typed temporary values. A mutable binding lives in a slot. Branches target explicit labels, and early returns include cleanup for active owners. See [the C implementation](compiler/src/ir/lower.c) and [the LarProg implementation](bootstrap/lower.larp).
 
-The two representations have different consumers. The native backend reads the C compiler's specialized MIR. The bootstrap frontend exposes [graph-local MIR](#inspecting-bootstrap-mir) for inspection and testing while generic bodies still have symbolic types.
+The bootstrap compiler exposes [graph-local MIR](#inspecting-bootstrap-mir). It folds constant initializers before lowering, specializes generic tasks for each distinct type list and passes the concrete instructions to its [LLVM backend](bootstrap/llvm.larp).
 
 ### LLVM backend
 
@@ -726,7 +726,7 @@ See [`examples/network.larp`](examples/network.larp) and the [TCP module documen
 
 ## Self-Hosting
 
-The C17 compiler builds a second frontend written entirely in LarProg. This frontend can read, analyze and lower its own source graph. The native compiler still uses its own MIR and LLVM backend.
+The C17 compiler builds a compiler written in LarProg. It emits LLVM IR for its own source graph. After linking that IR, the resulting executable can compile the same sources again. The [bootstrap test](tests/integration/llvm.py) requires identical IR on the second pass.
 
 ```mermaid
 flowchart LR
@@ -736,8 +736,12 @@ flowchart LR
     D --> E[Check types and ownership]
     E --> F[Lower checked AST]
     F --> G[Typed MIR]
-    G --> H[Dump and regression tests]
-    G -.-> I[Future native backend]
+    G --> H[LLVM IR]
+    H --> I[Zig or Clang plus C runtime]
+    I --> J[Stage 2 compiler]
+    J --> K[Compile the same source graph]
+    K --> L[Compare LLVM IR]
+    H --> L
 ```
 
 | Pass | Source | Inspect |
@@ -747,6 +751,9 @@ flowchart LR
 | Module loading | [modules](bootstrap/modules.larp) | Imported declarations and file boundaries |
 | Name resolution | [symbols](bootstrap/symbols.larp), [semantic](bootstrap/semantic.larp) | Scope, declaration IDs and reachable exits |
 | Validation | [types](bootstrap/types.larp), [ownership](bootstrap/ownership.larp) | Interned types, borrows and owner states |
+| Constants | [evaluator](bootstrap/constants.larp) | UTF-8 bytes, scalar counts, integer arithmetic and comparisons |
+| Generics | [specialization](bootstrap/specialize.larp) | Concrete types and deduplicated task instances |
+| LLVM | [backend](bootstrap/llvm.larp) | Function signatures, ABI wrappers, typed operations and runtime calls |
 | MIR | [instructions](bootstrap/mir.larp), [lowering](bootstrap/lower.larp) | Temporaries, control flow and cleanup |
 
 ### Running the bootstrap frontend
@@ -806,7 +813,29 @@ In [`valid`](examples/result.larp), the expression `divide(84, d)?` changes the 
 
 If validation fails, the checker emits a path, numeric error code and byte offset. It exits with status 1 before writing any MIR. An invalid command line returns 2.
 
-The bootstrap representation retains symbolic type parameters and constant initializers. Specializing generic bodies, completing constant folding and connecting a native backend remain open work. Use `larc build examples/main.larp --emit-ir` for the native compiler's LLVM output.
+### Generating LLVM IR in LarProg
+
+The `--llvm` flag belongs to the bootstrap executable. Its output is a textual LLVM module. The commands below use the `check` executable built above. They link the hosted runtime and run the [generics example](examples/generics.larp).
+
+**PowerShell 7**
+
+```powershell
+.\check.exe examples/generics.larp --llvm > build/generics.ll
+zig cc build/generics.ll std/string.c std/io.c std/mem.c std/platform.c runtime/fault.c -o build/generics.exe
+.\build\generics.exe
+```
+
+**Bash**
+
+```bash
+./check examples/generics.larp --llvm > build/generics.ll
+zig cc build/generics.ll std/string.c std/io.c std/mem.c std/platform.c runtime/fault.c -o build/generics
+./build/generics
+```
+
+The program prints `score`, `42`, `LP` and `1` on separate lines. Each distinct call to `wrap[T]` selects a concrete function. A repeated call with the same type reuses that function. The [backend guide](bootstrap/LLVM.md) explains how to rebuild the compiler, compare both stages and link programs using additional runtime modules.
+
+The checkout still needs an initial compiler, a C runtime and an external LLVM toolchain. The C17 driver provides the integrated `build`, `run` and freestanding workflows.
 
 ## Examples
 
@@ -894,7 +923,7 @@ The [analysis tests](tests/integration/analysis.py) compare error codes with the
 Run just the frontend checks after rebuilding the compiler. Substitute `build/local` for `build/native` when using the Windows build script.
 
 ```bash
-ctest --test-dir build/native -R 'bootstrap/(analysis|mir)' --output-on-failure
+ctest --test-dir build/native -R 'bootstrap/(analysis|mir|llvm)' --output-on-failure
 ```
 
 ### Troubleshooting
@@ -927,7 +956,7 @@ Passing tests provide evidence of correctness for covered behavior but do not co
 ```text
 LarProg/
 ├── compiler/          # Primary compiler implementation
-├── bootstrap/         # Frontend implemented in LarProg
+├── bootstrap/         # Compiler and LLVM emitter in LarProg
 ├── std/               # Standard library
 ├── examples/          # Language and system programming examples
 ├── tests/             # Automated and regression tests
@@ -962,7 +991,7 @@ These limits apply to the current toolchain.
 | Thread management | Explicit `join` required |
 | Resource management | Explicit closure of sockets and mutexes |
 | Freestanding mode | Restricted functionality on supported operating systems |
-| Self-hosting | Native code generation still depends on the C17 compiler |
+| Self-hosting | Initial build with C17, hosted C runtime and external LLVM toolchain |
 | API stability | No stable compatibility guarantees |
 
 The language specification and implementation may evolve substantially before the first stable release.
@@ -994,12 +1023,14 @@ The compiler currently supports the following features.
 - [x] Bootstrap semantic analyzer.
 - [x] Analysis of the bootstrap frontend's own source code.
 - [x] Typed MIR generation in LarProg, including the frontend's own module graph.
+- [x] Concrete generic instances and scalar constant evaluation in LarProg.
+- [x] LLVM IR generation in LarProg and a repeatable compiler rebuild.
 
 ### Proposed next development stages
 
 - [ ] Expand ownership and lifetime analysis.
-- [ ] Specialize generic bodies and fully evaluate bootstrap constants.
-- [ ] Implement backend code generation in LarProg.
+- [ ] Integrate the bootstrap compiler into the command-line driver.
+- [ ] Extend the bootstrap backend to freestanding targets.
 - [ ] Expand standard library coverage.
 - [ ] Improve compiler diagnostics.
 - [ ] Extend compiler optimization capabilities.
@@ -1025,6 +1056,7 @@ The authoritative development plan is maintained in [`ROADMAP.md`](ROADMAP.md).
 | [Formal Grammar](docs/grammar/0.5.ebnf) | EBNF grammar for LarProg 0.5 |
 | [Compiler Architecture](docs/architecture/README.md) | Internal compiler design |
 | [Standard Library](std/README.md) | Standard library modules and APIs |
+| [LLVM backend](bootstrap/LLVM.md) | Building the second stage and linking generated modules |
 | [MIR format](bootstrap/MIR.md) | Bootstrap instruction and operand reference |
 | [Bootstrap Documentation](bootstrap/README.md) | Self-hosting infrastructure |
 | [Examples](examples/) | Practical language examples |

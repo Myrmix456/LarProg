@@ -1,0 +1,519 @@
+use symbols as sy;
+use semantic;
+use types as ty;
+use mir;
+
+// Work in the negative half so the magnitude of MinI64 is representable.
+task digits(n: i64) -> text {
+    bind d = 0 - n % 10;
+    bind last = "0123456789"[d:d + 1];
+    when n > -10 { give last; }
+    give digits(n / 10) + last;
+}
+
+task num(n: i64) -> text {
+    when n < 0 { give "-" + digits(n); }
+    give digits(0 - n);
+}
+
+task val(i: i64) -> text { give "%v" + num(i); }
+task slot(i: i64) -> text { give "%a" + num(i); }
+
+task kind(t: []ty::Type, id: i64) -> text {
+    bind tag = t[id].tag;
+    when tag == ty::Void { give "void"; }
+    when tag == ty::Text { give "ptr"; }
+    when tag == ty::Pointer { give "ptr"; }
+    when tag == ty::Arena { give "ptr"; }
+    when tag == ty::Lease { give "{ptr,i64,ptr}"; }
+    when tag >= ty::Slice { give "{ptr,i64}"; }
+    when tag >= ty::Record { give "%t" + num(id); }
+    give "i64";
+}
+
+task operand(t: []ty::Type, c: []mir::Inst, i: i64) -> text {
+    give kind(t, c[i].id) + " " + val(i);
+}
+
+task types(s: []sy::Info, t: mut []ty::Type) -> i64 {
+    vary i = 1;
+    cycle i <= t[0].a {
+        bind item = t[i];
+        bind name = "%t" + num(i) + " = type ";
+        when item.tag == ty::Array {
+            show name + "[" + num(item.b) + " x " + kind(t[:], item.a) + "]";
+        }
+        when item.tag == ty::Record {
+            vary p = semantic::skip(s, s[item.a].child, "generic");
+            show name + "{";
+            cycle p != 0 {
+                bind id = ty::substitute(t, s[p].ty, item.b);
+                show kind(t[:], id);
+                p <- s[p].next;
+                when p != 0 { show ","; }
+            }
+            show "}";
+        }
+        when item.tag == ty::Choice { show name + "[" + num(item.width / 8) + " x i64]"; }
+        when item.tag == ty::Outcome { show name + "[" + num(item.width / 8) + " x i64]"; }
+        i <- i + 1;
+    }
+    give 0;
+}
+
+task declarations() -> i64 {
+    show "declare ptr @lp_pool_typed(i64,i64)";
+    show "declare ptr @lp_map(ptr)";
+    show "declare i64 @lp_capacity(ptr)";
+    show "declare ptr @lp_claim_typed(ptr,i64,i64,ptr)";
+    show "declare void @lp_return(ptr,ptr,i64)";
+    show "declare ptr @lp_buffer(i64,i64,ptr)";
+    show "declare ptr @lp_arena_typed(i64,i64)";
+    show "declare ptr @lp_alloc_typed(ptr,i64,ptr)";
+    show "declare void @lp_free(ptr)";
+    show "declare ptr @lp_mark()";
+    show "declare void @lp_reset(ptr)";
+    show "declare ptr @lp_input()";
+    show "declare i64 @lp_chars(ptr)";
+    show "declare i64 @lp_bytes(ptr)";
+    show "declare ptr @lp_concat(ptr,ptr)";
+    show "declare i64 @lp_equal(ptr,ptr)";
+    show "declare i64 @lp_code(ptr,i64)";
+    show "declare ptr @lp_sub(ptr,i64,i64)";
+    show "declare void @lp_range(i64,i64,i64)";
+    show "declare void @lp_bounds(i64,i64)";
+    show "declare i64 @lp_read()";
+    show "declare void @lp_show(i64)";
+    show "declare void @lp_line(ptr)";
+    show "declare void @lp_fault() noreturn";
+    show "declare void @lp_set_args(i32,ptr)";
+    give 0;
+}
+
+task literal(buf: []i64, off: i64, i: i64) -> i64 {
+    vary n = 0;
+    cycle buf[off + n] != 0 { n <- n + 1; }
+    show "@s" + num(i) + " = private constant [" + num(n + 1) + " x i8] [";
+    vary p = 0;
+    cycle p < n {
+        show "i8 " + num(buf[off + p]) + ",";
+        p <- p + 1;
+    }
+    show "i8 0]";
+    give 0;
+}
+
+task abi(t: []ty::Type, r: mir::Inst, native: bool) -> text {
+    when native { when r.y == 291 { give "i32"; } }
+    give kind(t, r.id);
+}
+
+task signature(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, native: bool, prefix: text) -> i64 {
+    bind f = c[i];
+    vary name = ".f" + num(f.x);
+    when native { name <- s[f.node].word; }
+    show prefix + abi(t, f, native) + " @" + name + "(";
+    vary p = i + 1;
+    cycle c[p].op == "param" {
+        when p > i + 1 { show ","; }
+        show abi(t, c[p], native) + " %p" + num(c[p].x);
+        p <- p + 1;
+    }
+    show ")";
+    give p;
+}
+
+// Imported and exported functions use a wrapper to adapt c_int.
+task bridge(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind f = c[i];
+    bind importing = f.op == "extern";
+    vary name = ".f" + num(f.x);
+    vary prefix = "define ";
+    when importing {
+        bind declared = signature(s, t, c, i, true, "declare ");
+        name <- s[f.node].word;
+        prefix <- "define internal ";
+    }
+    bind end = signature(s, t, c, i, !importing, prefix);
+    show "{";
+    vary p = i + 1;
+    cycle p < end {
+        when c[p].y == 291 {
+            bind n = num(c[p].x);
+            when importing { show "%n" + n + " = trunc i64 %p" + n + " to i32"; }
+            else { show "%n" + n + " = sext i32 %p" + n + " to i64"; }
+        }
+        p <- p + 1;
+    }
+    when f.id != ty::Void { show "%result ="; }
+    show "call " + abi(t, f, importing) + " @" + name + "(";
+    p <- i + 1;
+    cycle p < end {
+        when p > i + 1 { show ","; }
+        vary reg = "%p";
+        when c[p].y == 291 { reg <- "%n"; }
+        show abi(t, c[p], importing) + " " + reg + num(c[p].x);
+        p <- p + 1;
+    }
+    show ")";
+    when f.id == ty::Void { show "ret void"; }
+    else {
+        when f.y == 291 {
+            when importing { show "%wide = sext i32 %result to i64\nret i64 %wide"; }
+            else { show "%small = trunc i64 %result to i32\nret i32 %small"; }
+        } else { show "ret " + kind(t, f.id) + " %result"; }
+    }
+    show "}";
+    give end;
+}
+
+// A caller may retain text returned directly, nested in an aggregate,
+// or written through a mutable view. Keep the region alive in those cases.
+task local_text(t: []ty::Type, c: []mir::Inst, i: i64) -> bool {
+    when t[c[i].id].strings { give false; }
+    vary p = i + 1;
+    cycle c[p].op == "param" {
+        bind item = t[c[p].id];
+        when item.tag == ty::Mutable { when t[item.a].strings { give false; } }
+        p <- p + 1;
+    }
+    give true;
+}
+
+task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    when c[i].op != "task" {
+        bind end = bridge(s, t, c, i);
+        when c[i].op == "extern" { give end + 1; }
+    }
+    bind body = signature(s, t, c, i, false, "define internal ");
+    show "{";
+    when local_text(t, c, i) { show "%mark = call ptr @lp_mark()"; }
+    // Reserve all slots in the entry block, including loop-local storage.
+    vary p = i + 1;
+    cycle c[p].op != "end" {
+        bind r = c[p];
+        bind k = r.op;
+        bind name = kind(t, r.id);
+        when sy::either(k, "param", "init") { show slot(r.x) + " = alloca " + name; }
+        when k == "materialize" { show val(p) + " = alloca " + name; }
+        when k == "pack" { show "%u" + num(p) + " = alloca " + name; }
+        when k == "unpack" { show "%u" + num(p) + " = alloca " + kind(t, c[r.x].id); }
+        when sy::either(k, "heap", "alloc") {
+            bind initial = initializer(c, p);
+            when initial != 0 { show "%init" + num(p) + " = alloca " + kind(t, c[initial].id); }
+        }
+        p <- p + 1;
+    }
+    p <- i + 1;
+    cycle p < body {
+        bind r = c[p];
+        show "store " + kind(t, r.id) + " %p" + num(r.x) + ", ptr " + slot(r.x);
+        p <- p + 1;
+    }
+    give body;
+}
+
+task invoke(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind r = c[i];
+    when r.id != ty::Void { show val(i) + " ="; }
+    show "call " + kind(t, r.id) + " @.f" + num(r.x) + "(";
+    vary arg = r.y;
+    cycle arg != 0 {
+        show operand(t, c, arg);
+        arg <- c[arg].next;
+        when arg != 0 { show ","; }
+    }
+    show ")";
+    give 0;
+}
+
+task binary(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind r = c[i];
+    bind op = r.z;
+    bind n = num(i);
+    bind dest = val(i) + " = ";
+    bind a = val(r.x);
+    bind b = val(r.y);
+    when c[r.x].id == ty::Text {
+        bind args = "(ptr " + a + ", ptr " + b + ")";
+        when op == 43 { show dest + "call ptr @lp_concat" + args; }
+        else {
+            show "%eq" + n + " = call i64 @lp_equal" + args;
+            when op == 262 { show dest + "add i64 %eq" + n + ", 0"; }
+            else { show dest + "xor i64 %eq" + n + ", 1"; }
+        }
+        give 0;
+    }
+    vary name = "add";
+    when op == 45 { name <- "sub"; }
+    when op == 42 { name <- "mul"; }
+    when op == 47 { name <- "sdiv"; }
+    when op == 37 { name <- "srem"; }
+    when sy::either(name, "sdiv", "srem") {
+        show "%zero" + n + " = icmp eq i64 " + b + ", 0";
+        show "%min" + n + " = icmp eq i64 " + a + ", -9223372036854775808";
+        show "%neg" + n + " = icmp eq i64 " + b + ", -1";
+        show "%over" + n + " = and i1 %min" + n + ", %neg" + n;
+        show "%bad" + n + " = or i1 %zero" + n + ", %over" + n;
+        show "br i1 %bad" + n + ", label %fail" + n + ", label %ok" + n;
+        show "fail" + n + ":\ncall void @lp_fault()\nunreachable\nok" + n + ":";
+    }
+    bind args = " i64 " + a + ", " + b;
+    when op >= 60 {
+        when op == 60 { name <- "slt"; }
+        when op == 62 { name <- "sgt"; }
+        when op == 262 { name <- "eq"; }
+        when op == 263 { name <- "ne"; }
+        when op == 264 { name <- "sle"; }
+        when op == 265 { name <- "sge"; }
+        show "%cmp" + n + " = icmp " + name + args;
+        show dest + "zext i1 %cmp" + n + " to i64";
+    } else { show dest + name + args; }
+    give 0;
+}
+
+task product(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind r = c[i];
+    vary arg = r.y;
+    vary j = 0;
+    vary prev = "zeroinitializer";
+    cycle arg != 0 {
+        vary target = val(i);
+        when c[arg].next != 0 { target <- "%part" + num(i) + "_" + num(j); }
+        show target + " = insertvalue " + kind(t, r.id) + " " + prev + ", " + operand(t, c, arg) + ", " + num(j);
+        prev <- target;
+        j <- j + 1;
+        arg <- c[arg].next;
+    }
+    give 0;
+}
+
+task variant(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind r = c[i];
+    bind n = num(i);
+    bind tmp = "%u" + n;
+    bind name = kind(t, r.id);
+    bind payload = "%payload" + n;
+    when r.op == "pack" {
+        show "store " + name + " zeroinitializer, ptr " + tmp;
+        show "store i64 " + num(r.y) + ", ptr " + tmp;
+        when r.x != 0 {
+            show payload + " = getelementptr i64, ptr " + tmp + ", i64 1";
+            show "store " + operand(t, c, r.x) + ", ptr " + payload;
+        }
+        show val(i) + " = load " + name + ", ptr " + tmp;
+    } else {
+        show "store " + operand(t, c, r.x) + ", ptr " + tmp;
+        show payload + " = getelementptr i64, ptr " + tmp + ", i64 1";
+        show val(i) + " = load " + name + ", ptr " + payload;
+    }
+    give 0;
+}
+
+task sequence(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind r = c[i];
+    bind n = num(i);
+    bind dst = val(i) + " = ";
+    vary a = r.x;
+    when a == 0 { a <- r.y; }
+    bind item = t[c[a].id];
+    bind src = val(a);
+    vary size = "%len" + n;
+    vary data = "%data" + n;
+    when item.tag == ty::Text {
+        when r.op == "scalar" { show dst + "call i64 @lp_code(ptr " + src + ", i64 " + val(r.y) + ")"; give 0; }
+        when r.op == "bytes" { show dst + "call i64 @lp_bytes(ptr " + src + ")"; give 0; }
+        show size + " = call i64 @lp_chars(ptr " + src + ")";
+    } else {
+        when item.tag == ty::Array {
+            size <- num(item.b);
+            data <- src;
+        } else {
+            show size + " = extractvalue " + operand(t, c, a) + ", 1";
+            show data + " = extractvalue " + operand(t, c, a) + ", 0";
+        }
+    }
+    when r.op == "len" { show dst + "add i64 0, " + size; give 0; }
+    when r.op == "index.ptr" {
+        show "call void @lp_bounds(i64 " + val(r.y) + ", i64 " + size + ")";
+        show dst + "getelementptr " + kind(t, r.id) + ", ptr " + data + ", i64 " + val(r.y);
+        give 0;
+    }
+    vary lo = "0";
+    vary hi = size;
+    when r.op == "slice" {
+        when r.y != 0 { lo <- val(r.y); }
+        when r.z != 0 { hi <- val(r.z); }
+    }
+    bind range = "i64 " + lo + ", i64 " + hi;
+    when item.tag == ty::Text {
+        show dst + "call ptr @lp_sub(ptr " + src + ", " + range + ")";
+        give 0;
+    }
+    show "call void @lp_range(" + range + ", i64 " + size + ")";
+    show "%start" + n + " = getelementptr " + kind(t, item.a) + ", ptr " + data + ", i64 " + lo;
+    show "%size" + n + " = sub i64 " + hi + ", " + lo;
+    show "%view" + n + " = insertvalue {ptr,i64} poison, ptr %start" + n + ", 0";
+    show dst + "insertvalue {ptr,i64} %view" + n + ", i64 %size" + n + ", 1";
+    give 0;
+}
+
+task initializer(c: []mir::Inst, i: i64) -> i64 {
+    bind second = c[c[i].y].next;
+    when c[i].op == "heap" { give second; }
+    give c[second].next;
+}
+
+task allocate(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind r = c[i];
+    bind n = num(i);
+    bind dst = val(i) + " = ";
+    bind item = t[r.id];
+    bind name = kind(t, r.id);
+    bind a = val(r.y);
+    bind b = val(c[r.y].next);
+    bind args = "(i64 " + a + ", i64 " + num(t[item.a].width);
+    when r.op == "arena" { show dst + "call ptr @lp_arena_typed" + args + ")"; give 0; }
+    when r.op == "allocator" {
+        show "%pool" + n + " = call ptr @lp_pool_typed" + args + ")";
+        show "%pair" + n + " = insertvalue {ptr,i64} poison, ptr %pool" + n + ", 0";
+        show dst + "insertvalue {ptr,i64} %pair" + n + ", i64 " + b + ", 1";
+        give 0;
+    }
+    bind initial = initializer(c, i);
+    vary init = "null";
+    when initial != 0 {
+        init <- "%init" + n;
+        show "store " + operand(t, c, initial) + ", ptr " + init;
+    }
+    bind tail = ", ptr " + init + ")";
+    vary count = a;
+    bind buf = "%buf" + n + " = call ptr @lp_";
+    when r.op == "heap" { show buf + "buffer" + args + tail; }
+    else {
+        count <- b;
+        when item.tag == ty::Lease {
+            show "%pool" + n + " = extractvalue {ptr,i64} " + a + ", 0";
+            show "%fn" + n + " = extractvalue {ptr,i64} " + a + ", 1";
+            show "%policy" + n + " = inttoptr i64 %fn" + n + " to ptr";
+            show "%map" + n + " = call ptr @lp_map(ptr %pool" + n + ")";
+            show "%cap" + n + " = call i64 @lp_capacity(ptr %pool" + n + ")";
+            show "%bits" + n + " = insertvalue {ptr,i64} poison, ptr %map" + n + ", 0";
+            show "%used" + n + " = insertvalue {ptr,i64} %bits" + n + ", i64 %cap" + n + ", 1";
+            show "%pos" + n + " = call i64 %policy" + n + "({ptr,i64} %used" + n + ", i64 " + b + ")";
+            show buf + "claim_typed(ptr %pool" + n + ", i64 %pos" + n + ", i64 " + b + tail;
+        } else { show buf + "alloc_typed(ptr " + a + ", i64 " + b + tail; }
+    }
+    show "%pair" + n + " = insertvalue " + name + " poison, ptr %buf" + n + ", 0";
+    bind pair = "insertvalue " + name + " %pair" + n + ", i64 " + count + ", 1";
+    when item.tag == ty::Lease {
+        show "%lease" + n + " = " + pair;
+        show dst + "insertvalue " + name + " %lease" + n + ", ptr %pool" + n + ", 2";
+    } else { show dst + pair; }
+    give 0;
+}
+
+task release(t: []ty::Type, r: mir::Inst, n: text) -> i64 {
+    bind addr = slot(r.x);
+    show "%raw" + n + " = load ptr, ptr " + addr;
+    when t[r.id].tag == ty::Lease {
+        show "%lease" + n + " = load {ptr,i64,ptr}, ptr " + addr;
+        show "%pool" + n + " = extractvalue {ptr,i64,ptr} %lease" + n + ", 2";
+        show "%count" + n + " = extractvalue {ptr,i64,ptr} %lease" + n + ", 1";
+        show "call void @lp_return(ptr %pool" + n + ", ptr %raw" + n + ", i64 %count" + n + ")";
+    } else { show "call void @lp_free(ptr %raw" + n + ")"; }
+    give 0;
+}
+
+task instruction(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind r = c[i];
+    bind op = r.op;
+    bind n = num(i);
+    bind dst = val(i) + " = ";
+    bind x = num(r.x);
+    bind a = val(r.x);
+    bind b = val(r.y);
+    bind name = kind(t, r.id);
+    when op == "end" { show "}"; give 0; }
+    when op == "imm" { show dst + "add i64 0, " + x; give 0; }
+    when op == "string" { show dst + "getelementptr i8, ptr @s" + n + ", i64 0"; give 0; }
+    when op == "function" { show dst + "ptrtoint ptr @.f" + x + " to i64"; give 0; }
+    when op == "call" { give invoke(t, c, i); }
+    when op == "load" { show dst + "load " + name + ", ptr " + slot(r.x); give 0; }
+    when sy::either(op, "slot", "address") { show dst + "getelementptr i8, ptr " + slot(r.x) + ", i64 0"; give 0; }
+    when op == "init" { show "store " + name + " " + b + ", ptr " + slot(r.x); give 0; }
+    when op == "store" { show "store " + name + " " + b + ", ptr " + a; give 0; }
+    when op == "materialize" { show "store " + name + " " + a + ", ptr " + val(i); give 0; }
+    when op == "deref" { show dst + "load " + name + ", ptr " + a; give 0; }
+    when op == "binary" { give binary(t, c, i); }
+    when op == "unary" {
+        when r.z == 33 { show dst + "xor i64 " + a + ", 1"; }
+        when r.z == 42 { show dst + "load i64, ptr " + a; }
+        when r.z == 45 { show dst + "sub i64 0, " + a; }
+        give 0;
+    }
+    when op == "return" { show "ret " + name + " " + a; give 0; }
+    when op == "label" { show "b" + x + ":"; give 0; }
+    when op == "jump" { show "br label %b" + x; give 0; }
+    when op == "branch" {
+        show "%c" + n + " = trunc i64 " + a + " to i1";
+        show "br i1 %c" + n + ", label %b" + num(r.y) + ", label %b" + num(r.z);
+        give 0;
+    }
+    when op == "show" {
+        when r.id == ty::Text { show "call void @lp_line(ptr " + a + ")"; }
+        else { show "call void @lp_show(i64 " + a + ")"; }
+        give 0;
+    }
+    when op == "read" { show dst + "call i64 @lp_read()"; give 0; }
+    when op == "input" { show dst + "call ptr @lp_input()"; give 0; }
+    when sy::either(op, "record", "array") { give product(t, c, i); }
+    when sy::either(op, "pack", "unpack") { give variant(t, c, i); }
+    when op == "case.tag" { show dst + "extractvalue " + operand(t, c, r.x) + ", 0"; give 0; }
+    when op == "tag" { show dst + "extractvalue " + operand(t, c, r.y) + ", 0"; give 0; }
+    when op == "field" { show dst + "extractvalue " + operand(t, c, r.x) + ", " + num(r.y); give 0; }
+    when op == "field.ptr" {
+        show dst + "getelementptr " + kind(t, c[r.x].id) + ", ptr " + a + ", i64 0, i32 " + num(r.y);
+        give 0;
+    }
+    when sy::either(op, "len", "bytes") { give sequence(t, c, i); }
+    when sy::either(op, "slice", "scalar") { give sequence(t, c, i); }
+    when sy::either(op, "edit", "borrow") { give sequence(t, c, i); }
+    when op == "index.ptr" { give sequence(t, c, i); }
+    when sy::either(op, "arena", "heap") { give allocate(t, c, i); }
+    when sy::either(op, "alloc", "allocator") { give allocate(t, c, i); }
+    when op == "release" { give release(t, r, n); }
+    when op == "clear" { show "store " + name + " zeroinitializer, ptr " + slot(r.x); give 0; }
+    give 1;
+}
+
+pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64) -> i64 {
+    bind runtime = declarations();
+    bind layouts = types(s, t);
+    vary i = 1;
+    cycle i < len(c) {
+        when c[i].op == "string" { bind done = literal(buf, c[i].x, i); }
+        i <- i + 1;
+    }
+    when entry != 0 {
+        show "define i32 @main(i32 %argc, ptr %argv) {";
+        show "call void @lp_set_args(i32 %argc, ptr %argv)";
+        show "%status = call i64 @.f" + num(entry) + "()";
+        show "%exit = trunc i64 %status to i32\nret i32 %exit\n}";
+    }
+    i <- 1;
+    vary reset = false;
+    cycle i < len(c) {
+        when sy::function(c[i].op) {
+            reset <- local_text(t[:], c, i);
+            i <- begin(s, t[:], c, i);
+        }
+        else {
+            when reset { when c[i].op == "return" { show "call void @lp_reset(ptr %mark)"; } }
+            bind failed = instruction(t[:], c, i);
+            when failed != 0 { give 1; }
+            i <- i + 1;
+        }
+    }
+    give 0;
+}

@@ -26,6 +26,8 @@ add_test(NAME bootstrap/lexer COMMAND "${Python3_EXECUTABLE}"
          "${PROJECT_SOURCE_DIR}/tests/integration/lexer.py"
          $<TARGET_FILE:larc> $<TARGET_FILE:lexer_reference>)
 find_program(LP_CC NAMES zig clang REQUIRED)
+add_test(NAME bootstrap/llvm COMMAND "${Python3_EXECUTABLE}"
+         "${PROJECT_SOURCE_DIR}/tests/integration/llvm.py" $<TARGET_FILE:larc> "${LP_CC}")
 get_filename_component(cc_name "${LP_CC}" NAME_WE)
 if(cc_name STREQUAL "zig")
  target_compile_definitions(larc PRIVATE USE_ZIG)
