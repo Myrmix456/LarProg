@@ -33,7 +33,7 @@ def link(ir, name, extra=()):
 
 with tempfile.TemporaryDirectory(dir=".") as d:
     work = Path(d).resolve()
-    run(larc, "build", entry, "-O2")
+    run(larc, "build", entry, "--compiler=c", "-O2")
     first = work / ("check" + ext)
     objects = []
     libs = ["-pthread"]
@@ -48,6 +48,21 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     ir = emit(first, entry)
     second = link(ir, "stage2")
     assert emit(second, entry) == ir, "bootstrap LLVM IR did not reach a fixed point"
+    # The default driver must use the installed stage 2, even outside the checkout.
+    src = root/"examples/modules/main.larp"
+    expected_ir = emit(second, src)
+    assert expected_ir.startswith("; LarProg hosted")
+    run(larc, "build", src, "--emit-ir", "-O2")
+    assert (work/"main.ll").read_text(encoding="utf8") == expected_ir
+    assert run(work/("main" + ext), stdin="2\n") == "score\n43\n"
+    assert run(larc, "run", src, "--emit-ir", stdin="0\n") == "zero denominator\n"
+    assert (work/"main.ll").read_text(encoding="utf8") == expected_ir
+    assert run(larc, "run", src, "--compiler=c", stdin="2\n") == "score\n43\n"
+    bad = root/"tests/memory/E411.larp"
+    for cmd in ("run", "build"):
+        p = sp.run([larc, cmd, bad, "--emit-ir"], cwd=work, capture_output=True, timeout=60)
+        assert p.returncode == 1 and b"E411" in p.stderr and not p.stdout, p
+    assert not (work/"E411.ll").exists() and not list(work.glob(".larc-*"))
     assert "@main(" not in emit(second, root/"examples/modules/ratio.larp", "--lib")
     assert run(second, root/"tests/memory/E411.larp", "--llvm", status=1).splitlines()[1] == "411"
 

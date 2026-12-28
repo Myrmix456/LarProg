@@ -177,7 +177,17 @@ task local_text(t: []ty::Type, c: []mir::Inst, i: i64) -> bool {
         when item.tag == ty::Mutable { when t[item.a].strings { give false; } }
         p <- p + 1;
     }
-    give true;
+    // Scalar-only exports must remain linkable without the text runtime.
+    cycle c[p].op != "end" {
+        bind row = c[p];
+        when row.op == "input" { give true; }
+        when sy::either(row.op, "call", "binary") {
+            when t[row.id].strings { give true; }
+        }
+        when row.op == "slice" { when row.id == ty::Text { give true; } }
+        p <- p + 1;
+    }
+    give false;
 }
 
 task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {

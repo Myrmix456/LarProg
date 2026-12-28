@@ -229,7 +229,9 @@ task main() -> i64 {
         tmp.write_text("use numbers; task main() -> i64 { bind a: [i64; numbers::Size] = [1,2,3]; show numbers::Size; give 0; }")
         assert run("run", tmp).stdout == "3\n"
         Path("library.larp").write_text("export task plus(n: i64) -> i64 { give n + 1; }")
-        run("build", "library.larp", "--emit-obj", "-O3")
+        run("build", "library.larp", "--emit-obj", "--emit-ir", "-O3")
+        assert "call ptr @lp_mark" not in Path("library.ll").read_text()
+        assert "E386" in run("build", f, "--emit-obj", status=1).stderr
         Path("caller.c").write_text("#include <stdint.h>\nextern int64_t plus(int64_t);\nint64_t roundtrip(int64_t n){return plus(n);}\n")
         tmp.write_text("extern task roundtrip(n: i64) -> i64; task main() -> i64 { unsafe { show roundtrip(41); } give 0; }")
         obj = "library.obj" if os.name == "nt" else "library.o"

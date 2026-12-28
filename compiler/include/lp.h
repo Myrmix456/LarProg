@@ -60,6 +60,7 @@ void scan_unit(int unit, size_t end);
 void modules(const char *file, size_t len);
 bool same_global(Token a, Token b);
 void scan(const char *file, size_t len);
+void print_diagnostic(Token t, int code, const char *why, const char *hint);
 void diagnostic(Token t, int code, const char *why, const char *hint);
 bool same(Token a, Token b);
 #define FAIL(t, c, w, h) diagnostic(t, c, w, h)

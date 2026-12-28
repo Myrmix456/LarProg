@@ -81,6 +81,87 @@ static int execute(const char **args) {
   return WEXITSTATUS(status);
 #endif
 }
+// The compiler writes LLVM to stdout. Only redirect it during the compiler
+// invocation so a program launched by run inherits the original streams.
+#ifdef _WIN32
+#include <io.h>
+#define DUP _dup
+#define DUP2 _dup2
+#define CLOSE _close
+#define FD _fileno
+#else
+#define DUP dup
+#define DUP2 dup2
+#define CLOSE close
+#define FD fileno
+#endif
+
+static int compile_to(FILE *out, const char **args) {
+  if (fflush(stdout))
+    return 1;
+  int saved = DUP(FD(stdout));
+  if (saved < 0)
+    return 1;
+  if (DUP2(FD(out), FD(stdout)) < 0) {
+    CLOSE(saved);
+    return 1;
+  }
+  int result = execute(args);
+  if (DUP2(saved, FD(stdout)) < 0)
+    result = 1;
+  CLOSE(saved);
+  return result;
+}
+
+static void report_error(FILE *stream) {
+  char path[4096];
+  int code, pos;
+  if (fgets(path, sizeof path, stream) &&
+      fscanf(stream, "%d%d", &code, &pos) == 2 && pos >= 0) {
+    path[strcspn(path, "\r\n")] = 0;
+    FILE *input = fopen(path, "rb");
+    if (input) {
+      size_t size = fread(source, 1, sizeof source - 1, input);
+      fclose(input);
+      source[size] = 0;
+      if ((size_t)pos <= size) {
+        files[0] = path;
+        file_count = 1;
+        print_diagnostic((Token){.pos = pos}, code, "LarProg compilation failed",
+                         "check the indicated expression and its enclosing declaration");
+        return;
+      }
+    }
+    fprintf(stderr, "%s: byte %d: E%03d LarProg compilation failed\n", path, pos, code);
+  } else
+    fputs("LarProg compiler failed to produce LLVM IR\n", stderr);
+}
+
+typedef struct {
+  bool threads, sync, net;
+} Imports;
+
+static int compile_larprog(FILE *out, const char *file, bool object, Imports *libs) {
+  const char *args[] = {LP_COMPILER, file, "--std", ROOT_PATH "/std", "--llvm",
+                        object ? "--object" : NULL, NULL};
+  int result = compile_to(out, args);
+  if (fseek(out, 0, SEEK_SET))
+    return 1;
+  if (result) {
+    report_error(out);
+    return 1;
+  }
+  char header[128];
+  if (!fgets(header, sizeof header, out) || strncmp(header, "; LarProg ", 10)) {
+    fputs("invalid bootstrap compiler output\n", stderr);
+    return 1;
+  }
+  libs->threads = strstr(header, " thread") != NULL;
+  libs->sync = strstr(header, " sync") != NULL;
+  libs->net = strstr(header, " net") != NULL;
+  return 0;
+}
+
 static void format(size_t len) {
   int indent = 0;
   size_t i = 0;
@@ -133,7 +214,7 @@ static void check_freestanding(void) {
 
 static int usage(int rc) {
   puts("larc build|run|check|fmt FILE.larp [-O0|-O1|-O2|-O3|-Os]\n"
-       "  [--freestanding] [--emit-obj] [--link FILE] [--emit-ir] [--emit-asm] [--target "
+       "  [--compiler=larprog|c] [--freestanding] [--emit-obj] [--link FILE] [--emit-ir] [--emit-asm] [--target "
        "x86_64-linux|x86_64-windows]\n"
        "larc run FILE.larp [options] -- [arguments...]\n"
        "larc check FILE.larp --lib (no main required)\nlarc test | --version | "
@@ -160,6 +241,7 @@ int main(int argc, char **argv) {
   const char *file = argv[2], *opt = "-O0", *target = HOST;
   const char *links[8];
   int linked = 0, first_arg = argc;
+  bool native = !check && !fmt;
   bool object = false, freestanding = false;
   bool keep = false, assembly = false, library = false;
   for (int i = 3; i < argc; i++) {
@@ -168,7 +250,11 @@ int main(int argc, char **argv) {
       first_arg = i + 1;
       break;
     }
-    if (IS(a, "--freestanding") && !fmt)
+    if (!fmt && !check && IS(a, "--compiler=c"))
+      native = false;
+    else if (!fmt && !check && IS(a, "--compiler=larprog"))
+      native = true;
+    else if (IS(a, "--freestanding") && !fmt)
       freestanding = true;
     else if (IS(a, "--emit-obj") && IS(argv[1], "build"))
       object = true;
@@ -205,43 +291,48 @@ int main(int argc, char **argv) {
   if (!dot || dot == base || dot - base > 200 ||
       (!IS(dot, ".lar") && !IS(dot, ".larp")))
     return usage(1);
-  FILE *in = fopen(file, "rb");
-  if (!in) {
-    perror(file);
-    return 1;
-  }
-  size_t len = fread(source, 1, sizeof source, in);
-  if (ferror(in)) {
-    perror(file);
-    fclose(in);
-    return 1;
-  }
-  fclose(in);
-  modules(file, len);
-  Node *tree = parse();
-  if (fmt) {
-    scan(file, len);
-    format(len);
-    return ferror(stdout) != 0;
-  }
-  Node *entry = analyze_unit(tree, library || object);
-  if (object) {
-    Node *pub = tree;
-    while (pub && pub->abi != LP_EXPORT)
-      pub = pub->next;
-    if (!pub)
-      FAIL(tokens[0], 386, "no C exports",
-           "add export task to the object module");
-  }
-  if (check && !freestanding)
-    return 0;
-  lower(tree);
   if (freestanding)
-    check_freestanding();
-  if (check)
-    return 0;
-  if (opt[2] != '0')
-    fold();
+    native = false;
+  Node *entry = NULL;
+  if (!native) {
+    FILE *in = fopen(file, "rb");
+    if (!in) {
+      perror(file);
+      return 1;
+    }
+    size_t len = fread(source, 1, sizeof source, in);
+    if (ferror(in)) {
+      perror(file);
+      fclose(in);
+      return 1;
+    }
+    fclose(in);
+    modules(file, len);
+    Node *tree = parse();
+    if (fmt) {
+      scan(file, len);
+      format(len);
+      return ferror(stdout) != 0;
+    }
+    entry = analyze_unit(tree, library || object);
+    if (object) {
+      Node *pub = tree;
+      while (pub && pub->abi != LP_EXPORT)
+        pub = pub->next;
+      if (!pub)
+        FAIL(tokens[0], 386, "no C exports",
+             "add export task to the object module");
+    }
+    if (check && !freestanding)
+      return 0;
+    lower(tree);
+    if (freestanding)
+      check_freestanding();
+    if (check)
+      return 0;
+    if (opt[2] != '0')
+      fold();
+  }
   char dir[64], ll[128], bin[128], output[256], asmpath[256], irpath[256];
   snprintf(dir, sizeof dir, ".larc-%ld", (long)PID());
   if (MKDIR(dir)) {
@@ -255,18 +346,25 @@ int main(int argc, char **argv) {
   snprintf(asmpath, sizeof asmpath, "./%.*s.s", (int)(dot - base), base);
   snprintf(irpath, sizeof irpath, "./%.*s.ll", (int)(dot - base), base);
   int rc = 1;
-  FILE *out = fopen(ll, "wb");
+  Imports libs = {0};
+  FILE *out = fopen(ll, "w+b");
   if (!out) {
     perror(ll);
     goto cleanup;
   }
-  llvm(out, object ? -1 : entry->id, freestanding);
+  if (native) {
+    if (compile_larprog(out, file, object, &libs)) {
+      fclose(out);
+      goto cleanup;
+    }
+  } else
+    llvm(out, object ? -1 : entry->id, freestanding);
   int failed = ferror(out);
   if (fclose(out) || failed) {
     perror(ll);
     goto cleanup;
   }
-  const char *args[32];
+  const char *args[40];
   int n = 0;
   args[n++] = CC_PATH;
 #ifdef USE_ZIG
@@ -290,9 +388,9 @@ int main(int argc, char **argv) {
     if (execute(args))
       goto cleanup;
   }
-  bool threads = false, sync = false, net = false;
-  bool platform = false, memory = false, text = false, io = false,
-       fault = false;
+  bool threads = libs.threads, sync = libs.sync, net = libs.net;
+  bool platform = native, memory = native, text = native, io = native,
+       fault = native;
   for (int i = 1; i < length; i++) {
     int k = ir[i].op;
     Token name = ir[i].symbol;
