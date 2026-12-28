@@ -1,5 +1,6 @@
 use std.thread;
 use std.collections as seq;
+use std.simd;
 
 task fib(n: i64) -> i64 {
     when n < 2 { give n; }
@@ -19,10 +20,7 @@ task math(n: i64) -> i64 {
 task array_work(n: i64, mode: i64) -> i64 {
     vary a = heap(n);
     vary i = 0;
-    cycle i < n {
-        a[i] <- (i * 7919 + 31) % 65521;
-        i <- i + 1;
-    }
+    bind filled = simd::fill_cycle(edit(a), 31, 7919, 65521);
     when mode == 2 {
         bind count = seq::insertion_sort(edit(a));
     }

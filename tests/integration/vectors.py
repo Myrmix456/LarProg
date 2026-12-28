@@ -1,0 +1,66 @@
+"""Compare scalar seed and SIMD backend on unaligned slices and tails."""
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import tempfile
+
+larc = Path(sys.argv[1]).resolve()
+source = """use std.simd;
+task sum4(xs: []i64) -> i64 { give 123; }
+task main() -> i64 {
+    vary a = heap(36);
+    vary cases = read();
+    cycle cases > 0 {
+        bind n = read();
+        bind start = read();
+        bind step = read();
+        bind m = read();
+        bind delta = read();
+        a[0] <- 99;
+        a[n + 1] <- 77;
+        bind size = simd::fill_cycle(edit(a[1:n + 1]), start, step, m);
+        show size;
+        when size >= 0 {
+            show simd::add_scalar(edit(a[1:n + 1]), delta);
+            show simd::sum(a[1:n + 1]);
+            vary j = 0;
+            cycle j < n + 2 { show a[j]; j <- j + 1; }
+        }
+        cases <- cases - 1;
+    }
+    show sum4(a[:]);
+    give 0;
+}
+"""
+
+def signed(n):
+    return (n + 2**63) % 2**64 - 2**63
+
+cases = [(n, a, b, m, d) for n in range(34) for a, b, m, d in (
+    (31, 7919, 65521, -100), (1, 0, 1, 5), (2**63 - 1, 2**62, 2147483647, 2**63 - 1),
+    (2147483646, 2147483646, 2147483647, -17))]
+cases += [(7, -1, 1, 2, 0), (4, 1, -3, 5, 0), (9, 1, 1, 0, 0), (8, 1, 1, 2**31, 0)]
+payload = str(len(cases)) + "\n"
+expected = []
+for n, a, b, m, d in cases:
+    payload += f"{n}\n{a}\n{b}\n{m}\n{d}\n"
+    if not 0 < m < 2**31 or min(a, b) < 0:
+        expected.append(-1)
+        continue
+    data = [signed((a + i * b) % m + d) for i in range(n)]
+    expected.extend([n, n, signed(sum(data)), 99, *data, 77])
+expected.append(123)
+
+with tempfile.TemporaryDirectory(dir=".") as scratch:
+    work = Path(scratch).resolve()
+    (work / "lanes.larp").write_text(source)
+    for opts in (["--compiler=c", "-O3"], ["-O0"], ["-O3", "--emit-ir", "--emit-asm"]):
+        sp.run([larc, "build", "lanes.larp", *opts], cwd=work, check=True, timeout=120)
+        exe = work / ("lanes.exe" if sys.platform == "win32" else "lanes")
+        out = sp.check_output([exe], cwd=work, text=True, input=payload, timeout=20)
+        assert list(map(int, out.split())) == expected, opts
+    ir = (work / "lanes.ll").read_text()
+    assert "add <4 x i64>" in ir and "add <4 x i32>" in ir
+    asm = (work / "lanes.s").read_text()
+    assert re.search(r"\bv?paddq\b", asm) and re.search(r"\bv?paddd\b", asm)

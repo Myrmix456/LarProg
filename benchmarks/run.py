@@ -127,8 +127,21 @@ def versions(langs, larc, clang=False):
             for k, v in cmds.items() if k in needed}
 
 
-def checked(path, payload, answer):
-    out, err, metrics = measure([path], payload, path.parent)
+def checked(path, payload, answer, meter=None):
+    if meter:
+        p = sp.run([meter, path], cwd=path.parent, input=payload, capture_output=True,
+                   timeout=65, check=True)
+        out, err = p.stdout, p.stderr
+        fields = err.split()
+        if len(fields) != 4 or fields[0] != b"wait4" or not all(v.isdigit() for v in fields[1:]):
+            raise ValueError(f"{path}: invalid measurement {err[:200]!r}")
+        ns, us, kib = map(int, fields[1:])
+        if not ns or not kib:
+            raise ValueError(f"{path}: missing process time or RSS")
+        metrics = {"wall_ms": ns / 1e6, "cpu_ms": us / 1e3, "peak_bytes": kib * 1024}
+        err = b""
+    else:
+        out, err, metrics = measure([path], payload, path.parent)
     if out.strip() != str(answer).encode() or err:
         raise ValueError(f"{path}: expected {answer}, got {out[:200]!r}, stderr {err[:200]!r}")
     return metrics
@@ -167,6 +180,11 @@ def run(args, work):
               "created": dt.datetime.now(dt.timezone.utc).isoformat(),
               "quick": args.quick, "warmups": args.warmups, "runs": args.runs,
               "builds": {}, "cases": {}}
+    meter = None
+    if args.clang:
+        meter = work / "linux_measure"
+        sp.run(["clang", "-O2", SRC / "linux_measure.c", "-o", meter], check=True)
+        result["machine"]["meter"] = "native-wait4"
     for lang in langs:
         print(f"Building {lang}", flush=True)
         result["builds"][lang] = build(lang, larc, work / lang, args.clang)
@@ -182,7 +200,7 @@ def run(args, work):
         for i in range(args.runs + args.warmups):
             offset = i % len(langs)
             for lang in langs[offset:] + langs[:offset]:
-                sample = checked(work / lang / EXE, payload, answer)
+                sample = checked(work / lang / EXE, payload, answer, meter)
                 if i >= args.warmups:
                     samples[lang].append(sample)
         result["cases"][name] = {"input": payload.decode(), "answer": answer, "samples": samples}

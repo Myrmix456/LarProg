@@ -1,0 +1,100 @@
+use symbols as sy;
+use types as ty;
+use mir;
+use decimal;
+
+// Only the private kernels in the configured standard module have this ABI.
+// Check every argument before replacing a body. Other tasks use normal MIR.
+pub task kernel(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, root: i64) -> text {
+    when root == 0 { give ""; }
+    when c[i].op != "task" { give ""; }
+    when c[i].id != ty::Int { give ""; }
+    bind node = s[c[i].node];
+    when node.scope != root { give ""; }
+    bind k = node.word;
+    vary args = 0;
+    vary tag = ty::Mutable;
+    when k == "sum4" { args <- 1; tag <- ty::Slice; }
+    when k == "add4" { args <- 2; }
+    when k == "cycle4" { args <- 7; }
+    when args == 0 { give ""; }
+    when c[i + 1].op != "param" { give ""; }
+    bind slice = t[c[i + 1].id];
+    when slice.tag != tag { give ""; }
+    when slice.a != ty::Int { give ""; }
+    vary p = i + 2;
+    cycle c[p].op == "param" {
+        when c[p].id != ty::Int { give ""; }
+        p <- p + 1;
+    }
+    when p != i + args + 1 { give ""; }
+    give k;
+}
+
+task param(c: []mir::Inst, p: i64) -> text { give "%p" + decimal::num(c[p].x); }
+
+task splat32(name: text, value: text) -> i64 {
+    show name + ".scalar = trunc i64 " + value + " to i32";
+    show name + ".first = insertelement <4 x i32> poison, i32 " + name + ".scalar, i32 0";
+    show name + " = shufflevector <4 x i32> " + name + ".first, <4 x i32> poison, <4 x i32> zeroinitializer";
+    give 0;
+}
+
+pub task emit(c: []mir::Inst, start: i64, k: text) -> i64 {
+    bind xs = param(c, start + 1);
+    show "{\nentry:";
+    show "%ptr = extractvalue {ptr,i64} " + xs + ", 0";
+    show "%len = extractvalue {ptr,i64} " + xs + ", 1";
+    show "%end = and i64 %len, -4";
+    show "%empty = icmp eq i64 %end, 0";
+    when k == "cycle4" {
+        vary j = 0;
+        vary prev = "poison";
+        cycle j < 4 {
+            bind n = decimal::num(j);
+            show "%x" + n + " = trunc i64 " + param(c, start + 2 + j) + " to i32";
+            show "%v" + n + " = insertelement <4 x i32> " + prev + ", i32 %x" + n + ", i32 " + n;
+            prev <- "%v" + n;
+            j <- j + 1;
+        }
+        bind step = splat32("%step", param(c, start + 6));
+        bind mod = splat32("%mod", param(c, start + 7));
+    }
+    when k == "add4" {
+        show "%one = insertelement <4 x i64> poison, i64 " + param(c, start + 2) + ", i32 0";
+        show "%delta = shufflevector <4 x i64> %one, <4 x i64> poison, <4 x i32> zeroinitializer";
+    }
+    show "br i1 %empty, label %exit, label %body\nbody:";
+    show "%i = phi i64 [0, %entry], [%next, %body]";
+    when k == "sum4" { show "%acc = phi <4 x i64> [zeroinitializer, %entry], [%sum, %body]"; }
+    when k == "cycle4" { show "%lanes = phi <4 x i32> [%v3, %entry], [%advance, %body]"; }
+    show "%at = getelementptr i64, ptr %ptr, i64 %i";
+    when k == "cycle4" {
+        show "%data = zext <4 x i32> %lanes to <4 x i64>";
+        show "store <4 x i64> %data, ptr %at, align 8";
+        // After subtraction each signed lane is in [-m, m-2].
+        show "%inc = add <4 x i32> %lanes, %step";
+        show "%diff = sub <4 x i32> %inc, %mod";
+        show "%low = icmp slt <4 x i32> %diff, zeroinitializer";
+        show "%advance = select <4 x i1> %low, <4 x i32> %inc, <4 x i32> %diff";
+    } else {
+        show "%data = load <4 x i64>, ptr %at, align 8";
+        when k == "sum4" { show "%sum = add <4 x i64> %acc, %data"; }
+        else {
+            show "%added = add <4 x i64> %delta, %data";
+            show "store <4 x i64> %added, ptr %at, align 8";
+        }
+    }
+    show "%next = add i64 %i, 4";
+    show "%done = icmp eq i64 %next, %end";
+    show "br i1 %done, label %exit, label %body\nexit:";
+    when k == "sum4" {
+        show "%final = phi <4 x i64> [zeroinitializer, %entry], [%sum, %body]";
+        show "%total = call i64 @llvm.vector.reduce.add.v4i64(<4 x i64> %final)";
+        show "ret i64 %total";
+    } else { show "ret i64 %end"; }
+    show "}";
+    vary p = start + 1;
+    cycle c[p].op != "end" { p <- p + 1; }
+    give p + 1;
+}

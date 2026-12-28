@@ -4,6 +4,7 @@ use types as ty;
 use mir;
 
 use decimal;
+use vectors;
 
 task num(n: i64) -> text { give decimal::num(n); }
 
@@ -623,8 +624,9 @@ task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bo
     give 1;
 }
 
-pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64, standalone: bool) -> i64 {
+pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64, standalone: bool, simd_root: i64) -> i64 {
     bind runtime = declarations(standalone);
+    when simd_root != 0 { show "declare i64 @llvm.vector.reduce.add.v4i64(<4 x i64>)"; }
     bind layouts = types(s, t);
     vary i = 1;
     cycle i < len(c) {
@@ -649,7 +651,12 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
         when sy::function(c[i].op) {
             when !standalone { reset <- local_text(t[:], c, i); }
             reuse <- loop_heap(s, c, i);
-            i <- begin(s, t[:], c, i, reset, reuse);
+            bind kernel = vectors::kernel(s, t[:], c, i, simd_root);
+            when kernel == "" { i <- begin(s, t[:], c, i, reset, reuse); }
+            else {
+                bind args = signature(s, t[:], c, i, false, "define internal ");
+                i <- vectors::emit(c, i, kernel);
+            }
         }
         else {
             when reset { when c[i].op == "return" { show "call void @lp_reset(ptr %mark)"; } }

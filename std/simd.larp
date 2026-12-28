@@ -1,0 +1,71 @@
+// The reference compiler runs these three scalar kernels. The self-hosted
+// backend lowers their full-block prefixes to four-lane LLVM operations.
+task sum4(xs: []i64) -> i64 {
+    vary total = 0;
+    vary i = 0;
+    cycle i < len(xs) - len(xs) % 4 {
+        total <- total + xs[i];
+        i <- i + 1;
+    }
+    give total;
+}
+
+pub task sum(xs: []i64) -> i64 {
+    vary total = sum4(xs);
+    vary i = len(xs) - len(xs) % 4;
+    cycle i < len(xs) {
+        total <- total + xs[i];
+        i <- i + 1;
+    }
+    give total;
+}
+
+task add4(xs: mut []i64, delta: i64) -> i64 {
+    vary i = 0;
+    cycle i < len(xs) - len(xs) % 4 {
+        xs[i] <- xs[i] + delta;
+        i <- i + 1;
+    }
+    give i;
+}
+
+pub task add_scalar(xs: mut []i64, delta: i64) -> i64 {
+    vary i = add4(xs, delta);
+    cycle i < len(xs) {
+        xs[i] <- xs[i] + delta;
+        i <- i + 1;
+    }
+    give i;
+}
+
+task cycle4(xs: mut []i64, a: i64, b: i64, c: i64, d: i64, delta: i64, m: i64) -> i64 {
+    vary lanes = [a, b, c, d];
+    vary i = 0;
+    cycle i < len(xs) - len(xs) % 4 {
+        bind lane = i % 4;
+        xs[i] <- lanes[lane];
+        lanes[lane] <- (lanes[lane] + delta) % m;
+        i <- i + 1;
+    }
+    give i;
+}
+
+// Generate (first + i * step) mod m without overflowing the 32-bit lanes.
+// Invalid arguments leave the destination untouched.
+pub task fill_cycle(xs: mut []i64, first: i64, step: i64, m: i64) -> i64 {
+    when m <= 0 { give -1; }
+    when m > 2147483647 { give -1; }
+    when first < 0 { give -1; }
+    when step < 0 { give -1; }
+    bind a = first % m;
+    bind stride = step % m;
+    bind b = (a + stride) % m;
+    bind c = (b + stride) % m;
+    bind d = (c + stride) % m;
+    vary i = cycle4(xs, a, b, c, d, (stride * 4) % m, m);
+    cycle i < len(xs) {
+        xs[i] <- (a + (i % m) * stride) % m;
+        i <- i + 1;
+    }
+    give i;
+}

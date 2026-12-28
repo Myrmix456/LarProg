@@ -92,7 +92,13 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
         else { bind info = header(units, dir); }
         vary main_id = 0;
         when !library { main_id <- symbols::find(table[:], units[1].root, "main"); }
-        bind emitted = llvm::generate(table[:], edit(pool), code[:rows + 1], strings[:], main_id, standalone);
+        vary simd_root = 0;
+        vary unit = 1;
+        cycle unit < len(units) {
+            when units[unit].path == dir + "/simd.larp" { simd_root <- units[unit].root; }
+            unit <- unit + 1;
+        }
+        bind emitted = llvm::generate(table[:], edit(pool), code[:rows + 1], strings[:], main_id, standalone, simd_root);
         stamp <- profiler::step(stamp, "llvm_ir");
         give Ok(emitted);
     }
