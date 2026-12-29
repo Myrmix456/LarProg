@@ -397,6 +397,7 @@ Import a module with `use std.string;` and call a public task with `string::pars
 | [std.collections](std/collections.larp) | Reverse, sum, sort in place and traverse circular buffers with a positive or negative stride |
 | [std.simd](std/simd.larp) | Sum i64 slices, compute a checked dot product, add a scalar in place or generate a modular sequence |
 | [std.mem](std/mem.larp) | Fill and copy typed slices |
+| [std.sparse](std/sparse.larp) | Store nonzero i64 values in a bounded table with a separate logical length |
 | [std.math](std/math.larp) | Integer bounds, min, max and checked clamp |
 | [std.string](std/string.larp) | Prefix and suffix checks, decimal integer parsing |
 | [std.io](std/io.larp) | Read an integer or print a line |
@@ -747,6 +748,19 @@ python benchmarks/sizes.py build/native/compiler/larc --sizes 11 12 63 64 65 409
 ```
 
 `simd::dot(xs, ys)` returns `Result[i64, text]`. Equal-length slices may overlap. Two empty slices yield zero. Different lengths return an error before any multiplication. Arithmetic wraps modulo 2⁶⁴.
+
+For two indexed inputs, the compiler groups additions and subtractions into 16-element blocks on long ranges. Direct i64 products use four independent scalar operations so the target can select multiply-add instructions. Run `python benchmarks/sizes.py build/native/compiler/larc --dot` to compare a plain loop, a control build and the library implementation. See [measurements across three platforms](benchmarks/results/paired-sparse.md).
+
+#### Sparse buffers
+
+When only a small fraction of a logical array holds nonzero values, use [std.sparse](std/sparse.larp). The [example](examples/sparse.larp) addresses one billion positions with a budget of 128 nonzero entries. Its backing array holds 129 slots, including the header, for 2,064 bytes of payload.
+
+```bash
+larc run examples/sparse.larp -O3
+python benchmarks/sparse.py build/native/compiler/larc
+```
+
+Allocate `heap[sparse::Slot](capacity + 1)`, then call `sparse::init(edit(cells), length)`. Keep the entire initialized slice together. `get` returns zero for missing entries. `set` returns the previous value, and storing zero frees a slot for reuse. An out-of-range index or an insertion beyond capacity returns an error. For contiguous access or a high fraction of nonzero values, use a regular array or heap buffer.
 
 #### Large buffers on ARM64
 

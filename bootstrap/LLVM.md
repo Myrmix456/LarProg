@@ -83,6 +83,10 @@ For these modules use `-pthread` on Linux. For sockets on Windows link Winsock w
 
 ## Automatic loop vectorization
 
+For a binary expression with two direct indexed loads, the same range and disjointness checks dominate both the bulk loop and the four-element epilogue. Read-only views may overlap. A store can reuse its own input slot. Distinct overlapping output and input views take the scalar path. The emitter handles addition and subtraction in operand order, with four independent vector loads per input in a 16-element iteration.
+
+The direct i64 product path processes four pairs at a time using independent scalar operations. This lets LLVM select native multiply-add instructions on AArch64 without synthesizing packed 64-bit multiplication. Reductions merge four partial sums before applying any hoisted uniform terms. All operations wrap. Remaining elements and faulting ranges follow the original loop.
+
 The selection heuristic requires eight iterations for a simple update, twelve for a reduction, and four additional iterations for each disjointness check on an update. A combined sweep needs just four iterations. A small literal bound or fixed-size operand can rule out a vector prefix at compile time. Dynamic loops compare the remaining trip count against the same threshold before entering the prefix. These are conservative estimates of setup overhead. LLVM still optimizes the scalar loop.
 
 Tasks with at least 96 MIR instructions and a loop entry request 64-byte function alignment. This keeps changes in the size of earlier functions from shifting a separately emitted loop within a cache line. Both LP and LP-base use this layout. Assembly tests inspect SSE2 or AVX on x86-64 and NEON on ARM64.
