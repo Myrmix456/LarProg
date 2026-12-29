@@ -751,9 +751,29 @@ python benchmarks/sizes.py build/native/compiler/larc --sizes 11 12 63 64 65 409
 
 For two indexed inputs, the compiler groups additions and subtractions into 16-element blocks on long ranges. Direct i64 products use four independent scalar operations so the target can select multiply-add instructions. Run `python benchmarks/sizes.py build/native/compiler/larc --dot` to compare a plain loop, a control build and the library implementation. See [measurements across three platforms](benchmarks/results/paired-sparse.md).
 
-#### Sparse buffers
+#### Automatic array storage
 
-When only a small fraction of a logical array holds nonzero values, use [std.sparse](std/sparse.larp). The [example](examples/sparse.larp) addresses one billion positions with a budget of 128 nonzero entries. Its backing array holds 129 slots, including the header, for 2,064 bytes of payload.
+The self-hosted compiler can change storage for a zero-initialized local i64 heap without changing the source. Use ordinary indexing and `len`.
+
+```larp
+task main() -> i64 {
+    vary samples = heap(16777216);
+    samples[12] <- 7;
+    samples[16777215] <- 42;
+    show samples[13];
+    show samples[16777215];
+    samples[12] <- 0;
+    give 0;
+}
+```
+
+Untouched regions read as zero. Each 256-element block starts empty, stores just the nonzero values, switches to dense storage at 128 entries and packs again at 48. Clearing its last value releases the block. The two thresholds prevent repeated conversions near one boundary.
+
+The compiler keeps contiguous storage for fixed arrays, slices, moves, explicit initializers, other element types and recognized linear fills. Small heaps below 4,096 elements stay dense. For a recognized full-range fill with a stride parameter, the runtime also starts dense at stride one or two. The C seed keeps contiguous storage. See the [selection rules](bootstrap/LLVM.md#adaptive-heap-storage) and [time and memory measurements](benchmarks/results/adaptive-storage.md).
+
+#### Sparse buffers with a fixed budget
+
+Use [std.sparse](std/sparse.larp) when the application needs a hard limit on the number of nonzero entries. The [example](examples/sparse.larp) addresses one billion positions with a budget of 128 nonzero entries. Its backing array holds 129 slots, including the header, for 2,064 bytes of payload.
 
 ```bash
 larc run examples/sparse.larp -O3

@@ -20,6 +20,14 @@ The cycle generator keeps four residues in 32-bit lanes. With a modulus of at mo
 
 For dynamic remainder, the backend checks division faults first. A nonnegative dividend and a power-of-two divisor permit masking. All other cases use signed remainder. The sign-bit-only divisor represents the minimum i64, for which masking a nonnegative dividend also gives the correct result.
 
+## Adaptive heap storage
+
+[Storage selection](storage.larp) runs per specialized function. Only a direct binding of a zero-initialized i64 heap is eligible. The pass checks every use before emitting the allocation. A move, a borrowed view, a slice or any unrecognized use disqualifies the entire binding. A direct write indexed by a variable with a recognized unit increment or decrement keeps a contiguous buffer for SIMD. For a zero-based fill immediately after allocation, the emitter can forward an integer stride parameter to the runtime. Strides one and two select contiguous storage up front. This prediction is conservative and does not change the original loop.
+
+An eligible owner keeps the internal pair of pointer and length. The pointer refers to a private descriptor. Bounds checks still run before evaluating the right-hand side of a store. Reads and writes use runtime accessors, so a change of representation cannot invalidate a pending store. The vector pass rejects raw accesses to these descriptors. Release follows the same ownership edges as the ordinary heap and uses a dedicated destructor.
+
+[The runtime](../std/mem.c) keeps one directory pointer per 65,536 positions plus lazily allocated groups of 256 tiles. A sparse tile maps a 256-bit occupancy mask to ordered packed values by counting the set bits preceding the index. Sparse capacity grows geometrically. At 128 nonzeros the tile becomes dense and at 48 it is packed again. A zero write to a missing tile allocates nothing. Empty tiles and groups are freed. Directory size still scales with logical length. For extremely large logical lengths with a known entry budget, consider `std.sparse`.
+
 ## Loop buffers and arithmetic
 
 When a function allocates a heap buffer inside a loop, its entry block initializes a two-pointer cache. The [runtime](../std/mem.c) reserves up to 4096 bytes on demand for the entire call. Each request initializes the visible elements. A second live buffer, an empty request or a larger request uses the regular allocator. Each recursive invocation and worker has its own cache. Releasing a cached owner makes the block reusable, and each normal return frees the backing allocation. Arenas and user-defined pool policies keep their own lifetimes.
