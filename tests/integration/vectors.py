@@ -25,10 +25,18 @@ task main() -> i64 {
         when size >= 0 {
             show simd::add_scalar(edit(a[1:n + 1]), delta);
             show simd::sum(a[1:n + 1]);
+            match simd::dot(a[1:n + 1], a[:n]) {
+                Ok(product) { show product; }
+                Err(msg) { give 1; }
+            }
             vary j = 0;
             cycle j < n + 2 { show a[j]; j <- j + 1; }
         }
         cases <- cases - 1;
+    }
+    match simd::dot(a[:2], a[:1]) {
+        Ok(product) { give 1; }
+        Err(msg) { show len(msg); }
     }
     show sum4(a[:]);
     give 0;
@@ -51,7 +59,9 @@ for n, a, b, m, d in cases:
         expected.append(-1)
         continue
     data = [signed((a + i * b) % m + d) for i in range(n)]
-    expected.extend([n, n, signed(sum(data)), 99, *data, 77])
+    dot = signed(sum(x * y for x, y in zip(data, [99, *data])))
+    expected.extend([n, n, signed(sum(data)), dot, 99, *data, 77])
+expected.append(len("dot: length mismatch"))
 expected.append(123)
 
 with tempfile.TemporaryDirectory(dir=".") as scratch:
@@ -65,6 +75,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     ir = (work / "lanes.ll").read_text()
     assert "add <4 x i64>" in ir and "add <4 x i32>" in ir
     assert ir.count("bulk:") >= 2 and "%part3.next" in ir
+    assert "mul <4 x i64>" in ir
     asm = (work / "lanes.s").read_text()
     if platform.machine().lower() in ("aarch64", "arm64"):
         assert re.search(r"\badd\s+v\d+\.2d\b", asm) and re.search(r"\badd\s+v\d+\.4s\b", asm)

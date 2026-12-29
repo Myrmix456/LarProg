@@ -20,6 +20,19 @@ pub task sum(xs: []i64) -> i64 {
     give total;
 }
 
+// The ordinary reduction also works in the scalar frontend. The checked
+// loop pass can vectorize the two read-only views even if they overlap.
+pub task dot(xs: []i64, ys: []i64) -> Result[i64, text] {
+    when len(xs) != len(ys) { give Err("dot: length mismatch"); }
+    vary total = 0;
+    vary i = 0;
+    cycle i < len(xs) {
+        total <- total + xs[i] * ys[i];
+        i <- i + 1;
+    }
+    give Ok(total);
+}
+
 task add4(xs: mut []i64, delta: i64) -> i64 {
     vary i = 0;
     cycle i < len(xs) - len(xs) % 4 {

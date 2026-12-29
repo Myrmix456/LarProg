@@ -22,6 +22,15 @@ for count in range(1, 8):
 
 with tempfile.TemporaryDirectory(dir=".") as scratch:
     work = Path(scratch).resolve()
+    sizes = work / "sizes.json"
+    sp.run([sys.executable, runner.with_name("sizes.py"), larc, "--runs", "1",
+            "--sizes", "7", "64", "129", "--output", sizes], cwd=work,
+           check=True, stdout=sp.DEVNULL, timeout=120)
+    sweep = json.loads(sizes.read_text(encoding="utf8"))["cases"]
+    assert list(sweep) == ["7", "64", "129"]
+    for row in sweep.values():
+        assert set(row["us"]) == {"base", "auto", "library"}
+        assert all(len(v) == 1 and v[0] > 0 for v in row["us"].values())
     results = work / "quick.json"
     job = sp.run([sys.executable, runner, larc, "LP", "--profile", "--quick", "--runs", "2",
                   "--output", results], cwd=work, capture_output=True, timeout=180)

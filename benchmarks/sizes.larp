@@ -1,0 +1,39 @@
+use std.simd;
+use std.time;
+
+task clock() -> i64 {
+    match time::monotonic_us() {
+        Ok(t) { give t; }
+        Err(msg) { give -1; }
+    }
+}
+
+task main() -> i64 {
+    bind library = read() == 1;
+    bind n = read();
+    bind rounds = read();
+    vary a = heap(n);
+    vary i = 0;
+    cycle i < n { a[i] <- i; i <- i + 1; }
+    vary pass = 0;
+    vary total = 0;
+    bind start = clock();
+    cycle pass < rounds {
+        // Force a new reduction on each pass. The independent Python
+        // oracle can compute the expected checksum without traversing a.
+        bind at = pass % n;
+        a[at] <- a[at] + 1;
+        when library { total <- total + simd::sum(a[:]); }
+        else {
+            i <- 0;
+            cycle i < n { total <- total + a[i]; i <- i + 1; }
+        }
+        pass <- pass + 1;
+    }
+    bind stop = clock();
+    when start < 0 { give 1; }
+    when stop <= start { give 2; }
+    show total;
+    show stop - start;
+    give 0;
+}
