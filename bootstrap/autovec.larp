@@ -5,6 +5,7 @@ use types as ty;
 use decimal;
 use symbols as sy;
 use sweeps;
+use vectors;
 
 task num(x: i64) -> text { give decimal::num(x); }
 task slot(x: i64) -> text { give "%a" + num(x); }
@@ -236,7 +237,20 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
     bind initial = broadcast(v + "seed", v + "begin");
     show v + "start = add <4 x i64> " + v + "seed, <i64 0, i64 1, i64 2, i64 3>";
     vary pred = v + "check";
-    when plan.outer == 0 { show "br i1 " + guard + ", label " + v + "body, label " + v + "scalar"; }
+    vary offset = v + "begin";
+    vary partial = "zeroinitializer";
+    when plan.outer == 0 {
+        vary direct = false;
+        when acc != 0 { when c[last].op == "deref" { direct <- true; } }
+        when direct {
+            show "br i1 " + guard + ", label " + v + "dispatch, label " + v + "scalar";
+            bind ptr = v + num(c[c[last].x].x) + ".ptr";
+            bind generated = vectors::bulk(key, ptr, offset, v + "end", "");
+            pred <- v + "rest";
+            offset <- v + "offset";
+            partial <- v + "partial";
+        } else { show "br i1 " + guard + ", label " + v + "body, label " + v + "scalar"; }
+    }
     else {
         show "br i1 " + guard + ", label " + v + "repeat, label " + v + "scalar";
         show key + "repeat:";
@@ -245,10 +259,10 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
         show "br label " + v + "body";
     }
     show key + "body:";
-    show v + "i = phi i64 [" + v + "begin, " + pred + "], [" + v + "next, " + v + "body]";
+    show v + "i = phi i64 [" + offset + ", " + pred + "], [" + v + "next, " + v + "body]";
     show v + "indices = phi <4 x i64> [" + v + "start, " + pred + "], [" + v + "step, " + v + "body]";
     when acc != 0 {
-        show reg(first + 1) + " = phi <4 x i64> [zeroinitializer, " + pred + "], [" + reg(store.y) + ", " + v + "body]";
+        show reg(first + 1) + " = phi <4 x i64> [" + partial + ", " + pred + "], [" + reg(store.y) + ", " + v + "body]";
     }
     p <- first;
     when acc != 0 { p <- first + 2; }

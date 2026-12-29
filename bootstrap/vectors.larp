@@ -40,6 +40,58 @@ task splat32(name: text, value: text) -> i64 {
     give 0;
 }
 
+// Called only for a nonempty four-lane prefix. Keep at least one full
+// vector for the common epilogue so its loop always has a positive trip
+// count. Four independent sums break the dependency chain on long inputs.
+pub task bulk(key: text, ptr: text, begin: text, end: text, delta: text) -> i64 {
+    bind v = "%" + key;
+    bind sum = delta == "";
+    show key + "dispatch:";
+    show v + "size = sub i64 " + end + ", " + begin;
+    show v + "long = icmp uge i64 " + v + "size, 64";
+    show v + "less = sub i64 " + v + "size, 4";
+    show v + "blocks = and i64 " + v + "less, -16";
+    show v + "bulkEnd = add i64 " + begin + ", " + v + "blocks";
+    show "br i1 " + v + "long, label " + v + "bulk, label " + v + "rest";
+    show key + "bulk:";
+    show v + "cursor = phi i64 [" + begin + ", " + v + "dispatch], [" + v + "bump, " + v + "bulk]";
+    vary j = 0;
+    when sum {
+        cycle j < 4 {
+            bind a = v + "part" + decimal::num(j);
+            show a + " = phi <4 x i64> [zeroinitializer, " + v + "dispatch], [" + a + ".next, " + v + "bulk]";
+            j <- j + 1;
+        }
+    }
+    show v + "base = getelementptr i64, ptr " + ptr + ", i64 " + v + "cursor";
+    j <- 0;
+    cycle j < 4 {
+        bind a = v + "part" + decimal::num(j);
+        show a + ".ptr = getelementptr i64, ptr " + v + "base, i64 " + decimal::num(4 * j);
+        show a + ".data = load <4 x i64>, ptr " + a + ".ptr, align 8";
+        vary term = delta;
+        when sum { term <- a; }
+        show a + ".next = add <4 x i64> " + term + ", " + a + ".data";
+        when !sum { show "store <4 x i64> " + a + ".next, ptr " + a + ".ptr, align 8"; }
+        j <- j + 1;
+    }
+    show v + "bump = add i64 " + v + "cursor, 16";
+    show v + "complete = icmp eq i64 " + v + "bump, " + v + "bulkEnd";
+    show "br i1 " + v + "complete, label " + v + "join, label " + v + "bulk";
+    show key + "join:";
+    when sum {
+        show v + "pair0 = add <4 x i64> " + v + "part0.next, " + v + "part1.next";
+        show v + "pair1 = add <4 x i64> " + v + "part2.next, " + v + "part3.next";
+        show v + "merged = add <4 x i64> " + v + "pair0, " + v + "pair1";
+    }
+    show "br label " + v + "rest";
+    show key + "rest:";
+    show v + "offset = phi i64 [" + begin + ", " + v + "dispatch], [" + v + "bulkEnd, " + v + "join]";
+    when sum { show v + "partial = phi <4 x i64> [zeroinitializer, " + v + "dispatch], [" + v + "merged, " + v + "join]"; }
+    show "br label " + v + "body";
+    give 0;
+}
+
 pub task emit(c: []mir::Inst, start: i64, k: text) -> i64 {
     bind xs = param(c, start + 1);
     show "{\nentry:";
@@ -64,9 +116,18 @@ pub task emit(c: []mir::Inst, start: i64, k: text) -> i64 {
         show "%one = insertelement <4 x i64> poison, i64 " + param(c, start + 2) + ", i32 0";
         show "%delta = shufflevector <4 x i64> %one, <4 x i64> poison, <4 x i32> zeroinitializer";
     }
-    show "br i1 %empty, label %exit, label %body\nbody:";
-    show "%i = phi i64 [0, %entry], [%next, %body]";
-    when k == "sum4" { show "%acc = phi <4 x i64> [zeroinitializer, %entry], [%sum, %body]"; }
+    when k == "cycle4" {
+        show "br i1 %empty, label %exit, label %body\nbody:";
+        show "%i = phi i64 [0, %entry], [%next, %body]";
+    } else {
+        show "br i1 %empty, label %exit, label %dispatch";
+        vary term = "";
+        when k == "add4" { term <- "%delta"; }
+        bind generated = bulk("", "%ptr", "0", "%end", term);
+        show "body:";
+        show "%i = phi i64 [%offset, %rest], [%next, %body]";
+        when k == "sum4" { show "%acc = phi <4 x i64> [%partial, %rest], [%sum, %body]"; }
+    }
     when k == "cycle4" { show "%lanes = phi <4 x i32> [%v3, %entry], [%advance, %body]"; }
     show "%at = getelementptr i64, ptr %ptr, i64 %i";
     when k == "cycle4" {

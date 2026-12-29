@@ -10,7 +10,7 @@ larc = Path(sys.argv[1]).resolve()
 source = """use std.simd;
 task sum4(xs: []i64) -> i64 { give 123; }
 task main() -> i64 {
-    vary a = heap(36);
+    vary a = heap(4104);
     vary cases = read();
     cycle cases > 0 {
         bind n = read();
@@ -38,7 +38,8 @@ task main() -> i64 {
 def signed(n):
     return (n + 2**63) % 2**64 - 2**63
 
-cases = [(n, a, b, m, d) for n in range(34) for a, b, m, d in (
+lengths = [*range(34), *range(60, 85), 127, 128, 129, 4099]
+cases = [(n, a, b, m, d) for n in lengths for a, b, m, d in (
     (31, 7919, 65521, -100), (1, 0, 1, 5), (2**63 - 1, 2**62, 2147483647, 2**63 - 1),
     (2147483646, 2147483646, 2147483647, -17))]
 cases += [(7, -1, 1, 2, 0), (4, 1, -3, 5, 0), (9, 1, 1, 0, 0), (8, 1, 1, 2**31, 0)]
@@ -63,6 +64,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         assert list(map(int, out.split())) == expected, opts
     ir = (work / "lanes.ll").read_text()
     assert "add <4 x i64>" in ir and "add <4 x i32>" in ir
+    assert ir.count("bulk:") >= 2 and "%part3.next" in ir
     asm = (work / "lanes.s").read_text()
     if platform.machine().lower() in ("aarch64", "arm64"):
         assert re.search(r"\badd\s+v\d+\.2d\b", asm) and re.search(r"\badd\s+v\d+\.4s\b", asm)

@@ -107,6 +107,38 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
                       text=True, capture_output=True, timeout=10)
         assert proc.returncode == 2 and "index out of bounds" in proc.stderr
 
+    # Nonzero starts, overflow, the bulk cutoff and every possible tail.
+    long_sum = """
+task main() -> i64 {
+    vary a = heap(4110);
+    vary i = 0;
+    cycle i < len(a) { a[i] <- i * 19; i <- i + 1; }
+    vary n = read();
+    cycle n > 0 {
+        vary sum = 17;
+        i <- 3;
+        cycle i < n {
+            sum <- sum + (a[i] + 9223372036854775807) * 5;
+            i <- i + 1;
+        }
+        show sum;
+        show i;
+        n <- read();
+    }
+    give 0;
+}
+"""
+    lengths = [*range(1, 100), 129, 255, 4099]
+    stream = "".join(f"{n}\n" for n in lengths) + "0\n"
+    totals = []
+    for n in lengths:
+        totals.extend([signed(17 + sum((j * 19 + 2**63 - 1) * 5 for j in range(3, n))), max(3, n)])
+    for flags in (["--compiler=c", "-O3"], ["-O3"]):
+        ir = build(long_sum, *flags)
+        assert (".bulk:" in ir) == (len(flags) == 1)
+        out = sp.check_output([exe], cwd=work, text=True, input=stream, timeout=10)
+        assert list(map(int, out.split())) == totals
+
     # Literal bounds, fixed storage, two potentially overlapping sources.
     limits = """
 task add(out: mut []i64, a: []i64, b: []i64) -> i64 {
