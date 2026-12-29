@@ -1,0 +1,253 @@
+// Recognize single-store counted loops in checked MIR. Emit a guarded
+// vector prefix before the entry jump, leaving the original loop intact.
+use mir;
+use types as ty;
+use decimal;
+use symbols as sy;
+
+task num(x: i64) -> text { give decimal::num(x); }
+task slot(x: i64) -> text { give "%a" + num(x); }
+task reg(x: i64) -> text { give "%lane" + num(x); }
+
+task buffer(t: []ty::Type, r: mir::Inst) -> bool {
+    bind item = t[r.id];
+    when item.a != ty::Int { give false; }
+    when item.tag == ty::Array { give sy::either(r.op, "slot", "load"); }
+    when r.op != "load" { give false; }
+    when item.tag == ty::Heap { give true; }
+    give ty::view(item.tag);
+}
+
+task scalar(r: mir::Inst, id: i64) -> bool {
+    when r.op != "load" { give false; }
+    when r.id != ty::Int { give false; }
+    give r.x == id;
+}
+
+// Require the final statement to be exactly i <- i + 1.
+task bump(c: []mir::Inst, p: i64, id: i64) -> bool {
+    when c[p].op != "slot" { give false; }
+    when c[p].x != id { give false; }
+    when !scalar(c[p + 1], id) { give false; }
+    when c[p + 2].op != "imm" { give false; }
+    when c[p + 2].x != 1 { give false; }
+    bind plus = c[p + 3];
+    when plus.op != "binary" { give false; }
+    when plus.z != 43 { give false; }
+    when plus.x != p + 1 { give false; }
+    when plus.y != p + 2 { give false; }
+    bind write = c[p + 4];
+    when write.op != "store" { give false; }
+    when write.x != p { give false; }
+    give write.y == p + 3;
+}
+
+// No calls, early exits, indirect pointers, other writes or trapping
+// arithmetic. Every memory operand must use the same induction variable.
+task legal(t: []ty::Type, c: []mir::Inst, p: i64, id: i64) -> bool {
+    bind r = c[p];
+    when buffer(t, r) { give true; }
+    when r.id != ty::Int { give false; }
+    when sy::either(r.op, "imm", "load") { give true; }
+    when r.op == "binary" {
+        when r.z == 43 { give true; }
+        when r.z == 45 { give true; }
+        give r.z == 42;
+    }
+    when r.op == "deref" { give c[r.x].op == "index.ptr"; }
+    when r.op == "index.ptr" {
+        when !buffer(t, c[r.x]) { give false; }
+        give scalar(c[r.y], id);
+    }
+    give false;
+}
+
+task length(t: []ty::Type, r: mir::Inst, prefix: text) -> text {
+    when t[r.id].tag == ty::Array { give num(t[r.id].b); }
+    show prefix + ".pair = load {ptr,i64}, ptr " + slot(r.x);
+    show prefix + ".len = extractvalue {ptr,i64} " + prefix + ".pair, 1";
+    give prefix + ".len";
+}
+
+task broadcast(dst: text, x: text) -> i64 {
+    show dst + ".first = insertelement <4 x i64> poison, i64 " + x + ", i32 0";
+    show dst + " = shufflevector <4 x i64> " + dst + ".first, <4 x i64> poison, <4 x i32> zeroinitializer";
+    give 0;
+}
+
+task emit_op(c: []mir::Inst, p: i64, id: i64, base: text) -> i64 {
+    bind r = c[p];
+    bind dst = reg(p);
+    when r.op == "index.ptr" {
+        show dst + " = getelementptr i64, ptr " + base + num(r.x) + ".ptr, i64 " + base + ".i";
+    }
+    when r.op == "deref" { show dst + " = load <4 x i64>, ptr " + reg(r.x) + ", align 8"; }
+    when r.op == "imm" { give broadcast(dst, num(r.x)); }
+    when r.op == "load" {
+        when r.id == ty::Int {
+            when r.x == id {
+                bind done = broadcast(dst + ".base", base + ".i");
+                show dst + " = add <4 x i64> " + dst + ".base, <i64 0, i64 1, i64 2, i64 3>";
+            } else {
+                show dst + ".value = load i64, ptr " + slot(r.x);
+                give broadcast(dst, dst + ".value");
+            }
+        }
+    }
+    when r.op == "binary" {
+        vary op = "add";
+        when r.z == 45 { op <- "sub"; }
+        when r.z == 42 { op <- "mul"; }
+        show dst + " = " + op + " <4 x i64> " + reg(r.x) + ", " + reg(r.y);
+    }
+    give 0;
+}
+
+task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, acc: i64) -> i64 {
+    bind id = c[start + 2].x;
+    bind key = "av" + num(start) + ".";
+    bind v = "%" + key;
+    bind bound = c[first - 4];
+    bind store = c[write];
+    bind dst = c[store.x];
+    show "br label " + v + "check\n" + key + "check:";
+    show v + "begin = load i64, ptr " + slot(id);
+    vary limit = num(bound.x);
+    when bound.op == "len" { limit <- length(t, c[bound.y], v + "limit"); }
+    when bound.op == "load" {
+        limit <- v + "limit";
+        show limit + " = load i64, ptr " + slot(bound.x);
+    }
+    show v + "nonneg = icmp sge i64 " + v + "begin, 0";
+    show v + "ordered = icmp sgt i64 " + limit + ", " + v + "begin";
+    show v + "count = sub i64 " + limit + ", " + v + "begin";
+    show v + "full = and i64 " + v + "count, -4";
+    show v + "end = add i64 " + v + "begin, " + v + "full";
+    show v + "enough = icmp ne i64 " + v + "full, 0";
+    show v + "range = and i1 " + v + "nonneg, " + v + "ordered";
+    show v + "ready = and i1 " + v + "range, " + v + "enough";
+    vary guard = v + "ready";
+    vary p = first;
+    cycle p < write {
+        bind row = c[p];
+        when buffer(t, row) {
+            bind name = v + num(p);
+            bind size = length(t, row, name);
+            when t[row.id].tag == ty::Array {
+                show name + ".ptr = getelementptr i64, ptr " + slot(row.x) + ", i64 0";
+            } else { show name + ".ptr = extractvalue {ptr,i64} " + name + ".pair, 0"; }
+            show name + ".fits = icmp ule i64 " + limit + ", " + size;
+            show name + ".safe = and i1 " + guard + ", " + name + ".fits";
+            guard <- name + ".safe";
+            // Conservatively reject intersecting distinct views. The
+            // destination is evaluated before every expression operand.
+            when acc == 0 {
+                when row.x != c[dst.x].x {
+                    bind target = v + num(dst.x) + ".ptr";
+                    show name + ".srcEnd = getelementptr i64, ptr " + name + ".ptr, i64 " + limit;
+                    show name + ".dstEnd = getelementptr i64, ptr " + target + ", i64 " + limit;
+                    show name + ".before = icmp ule ptr " + name + ".srcEnd, " + target;
+                    show name + ".after = icmp ule ptr " + name + ".dstEnd, " + name + ".ptr";
+                    show name + ".apart = or i1 " + name + ".before, " + name + ".after";
+                    show name + ".clear = and i1 " + guard + ", " + name + ".apart";
+                    guard <- name + ".clear";
+                }
+            }
+        }
+        p <- p + 1;
+    }
+    show "br i1 " + guard + ", label " + v + "body, label " + v + "scalar";
+    show key + "body:";
+    show v + ".i = phi i64 [" + v + "begin, " + v + "check], [" + v + "next, " + v + "body]";
+    when acc != 0 {
+        show reg(first + 1) + " = phi <4 x i64> [zeroinitializer, " + v + "check], [" + reg(store.y) + ", " + v + "body]";
+    }
+    p <- first;
+    when acc != 0 { p <- first + 2; }
+    cycle p < write {
+        bind done = emit_op(c, p, id, v);
+        p <- p + 1;
+    }
+    when acc == 0 { show "store <4 x i64> " + reg(store.y) + ", ptr " + reg(store.x) + ", align 8"; }
+    show v + "next = add i64 " + v + ".i, 4";
+    show v + "done = icmp eq i64 " + v + "next, " + v + "end";
+    show "br i1 " + v + "done, label " + v + "finish, label " + v + "body";
+    show key + "finish:";
+    when acc != 0 {
+        show v + "sum = call i64 @llvm.vector.reduce.add.v4i64(<4 x i64> " + reg(store.y) + ")";
+        show v + "old = load i64, ptr " + slot(acc);
+        show v + "total = add i64 " + v + "old, " + v + "sum";
+        show "store i64 " + v + "total, ptr " + slot(acc);
+    }
+    show "store i64 " + v + "end, ptr " + slot(id);
+    show "br label " + v + "scalar\n" + key + "scalar:";
+    when acc != 0 { give 2; }
+    give 1;
+}
+
+pub task attempt(t: []ty::Type, c: []mir::Inst, start: i64) -> i64 {
+    when start + 14 >= len(c) { give 0; }
+    when c[start + 1].op != "label" { give 0; }
+    when c[start + 1].x != c[start].x { give 0; }
+    bind id = c[start + 2].x;
+    when !scalar(c[start + 2], id) { give 0; }
+    vary bound = start + 3;
+    when buffer(t, c[bound]) {
+        when c[bound + 1].op != "len" { give 0; }
+        when c[bound + 1].y != bound { give 0; }
+        bound <- bound + 1;
+    } else {
+        when !sy::either(c[bound].op, "imm", "load") { give 0; }
+        when c[bound].id != ty::Int { give 0; }
+        when scalar(c[bound], id) { give 0; }
+    }
+    bind cmp = c[bound + 1];
+    when cmp.op != "binary" { give 0; }
+    when cmp.z != 60 { give 0; }
+    when cmp.x != start + 2 { give 0; }
+    when cmp.y != bound { give 0; }
+    bind branch = c[bound + 2];
+    when branch.op != "branch" { give 0; }
+    when branch.x != bound + 1 { give 0; }
+    when c[bound + 3].op != "label" { give 0; }
+    when c[bound + 3].x != branch.y { give 0; }
+    bind first = bound + 4;
+    vary p = first;
+    vary acc = 0;
+    when c[first].op == "slot" {
+        when c[first].id == ty::Int {
+            acc <- c[first].x;
+            when acc == id { give 0; }
+            when scalar(c[bound], acc) { give 0; }
+            when !scalar(c[first + 1], acc) { give 0; }
+            p <- first + 2;
+        }
+    }
+    vary indexed = false;
+    cycle c[p].op != "store" {
+        when !legal(t, c, p, id) { give 0; }
+        when c[p].op == "index.ptr" { indexed <- true; }
+        when scalar(c[p], acc) { give 0; }
+        p <- p + 1;
+    }
+    when !indexed { give 0; }
+    when p + 7 >= len(c) { give 0; }
+    when c[p].id != ty::Int { give 0; }
+    bind dest = c[p].x;
+    when acc == 0 {
+        when c[dest].op != "index.ptr" { give 0; }
+        when c[dest].x != first { give 0; }
+    } else {
+        when dest != first { give 0; }
+        bind add = c[c[p].y];
+        when add.op != "binary" { give 0; }
+        when add.z != 43 { give 0; }
+        when add.x != first + 1 { give 0; }
+    }
+    when !bump(c, p + 1, id) { give 0; }
+    when c[p + 6].op != "jump" { give 0; }
+    when c[p + 6].x != c[start].x { give 0; }
+    when c[p + 7].op != "label" { give 0; }
+    when c[p + 7].x != branch.z { give 0; }
+    give prefix(t, c, start, first, p, acc);
+}

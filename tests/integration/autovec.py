@@ -1,0 +1,117 @@
+"""Ordinary loops must vectorize by shape, independently of names and std.simd."""
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import tempfile
+
+larc = Path(sys.argv[1]).resolve()
+source = """
+task adjust(dst: mut []i64, src: []i64, k: i64, from: i64, end: i64) -> i64 {
+    vary j = from;
+    cycle j < end {
+        dst[j] <- src[j] * 5 + k - j;
+        j <- j + 1;
+    }
+    give j;
+}
+task combine(data: []i64, initial: i64) -> i64 {
+    vary result = initial;
+    vary p = 0;
+    cycle p < len(data) {
+        result <- result + data[p] * 3;
+        p <- p + 1;
+    }
+    give result;
+}
+task main() -> i64 {
+    vary a = heap(36);
+    vary b = heap(36);
+    vary fixed = [1,2,3,4,5,6,7];
+    vary i = 0;
+    cycle i < len(fixed) {
+        fixed[i] <- fixed[i] + 11;
+        i <- i + 1;
+    }
+    show combine(fixed[:], 4);
+    vary cases = read();
+    cycle cases > 0 {
+        bind begin = read();
+        bind end = read();
+        bind k = read();
+        i <- 0;
+        cycle i < len(a) { a[i] <- i * 7; i <- i + 1; }
+        i <- 0;
+        cycle i < 36 { b[i] <- 42; i <- i + 1; }
+        show adjust(edit(b[1:35]), a[1:35], k, begin, end);
+        show combine(b[:], k);
+        i <- 0;
+        cycle i < 36 { show b[i]; i <- i + 1; }
+        cases <- cases - 1;
+    }
+    give 0;
+}
+"""
+
+def signed(n):
+    return (n + 2**63) % 2**64 - 2**63
+
+cases = [(i, n, k) for n in range(35) for i in (0, 1, 4)
+         for k in (-19, 2**63 - 1, -2**63)]
+payload = f"{len(cases)}\n"
+expected = [4 + 3 * sum(range(12, 19))]
+for start, stop, k in cases:
+    payload += f"{start}\n{stop}\n{k}\n"
+    values = [42] * 36
+    for j in range(start, stop):
+        values[1 + j] = signed((1 + j) * 35 + k - j)
+    expected.extend([max(start, stop), signed(k + 3 * sum(values)), *values])
+
+with tempfile.TemporaryDirectory(dir=".") as scratch:
+    work = Path(scratch).resolve()
+    exe = work / ("plain.exe" if sys.platform == "win32" else "plain")
+
+    def build(program, *flags):
+        (work / "plain.larp").write_text(program, encoding="utf8")
+        sp.run([larc, "build", "plain.larp", "--emit-ir", *flags],
+               cwd=work, check=True, timeout=120)
+        return (work / "plain.ll").read_text(encoding="utf8")
+
+    for flags in (["--compiler=c", "-O3"], ["-O0"], ["-O2"], ["-O3", "--emit-asm"]):
+        ir = build(source, *flags)
+        out = sp.check_output([exe], cwd=work, input=payload, text=True, timeout=20)
+        assert list(map(int, out.split())) == expected, flags
+        if flags[0] in ("-O2", "-O3"):
+            assert len(re.findall(r"^av\d+\.body:", ir, re.M)) == 5
+            assert "call i64 @llvm.vector.reduce.add" in ir and ".apart =" in ir
+        else:
+            assert not re.search(r"^av\d+\.body:", ir, re.M)
+    assert re.search(r"\bv?paddq\b", (work / "plain.s").read_text())
+
+    for start, stop in ((-1, 8), (0, 35)):
+        proc = sp.run([exe], cwd=work, input=f"1\n{start}\n{stop}\n1\n",
+                      text=True, capture_output=True, timeout=10)
+        assert proc.returncode == 2 and "index out of bounds" in proc.stderr
+
+    # Dependence, a loop-carried scalar, trapping arithmetic and a nonunit step.
+    unsafe_loops = """
+task main() -> i64 {
+    vary a = [1,2,3,4,5,6,7,8,9];
+    vary i = 1;
+    cycle i < 9 { a[i] <- a[i - 1] + 2; i <- i + 1; }
+    vary x = 1;
+    i <- 0;
+    cycle i < 9 { x <- x * 2 + a[i]; i <- i + 1; }
+    i <- 0;
+    cycle i < 9 { a[i] <- a[i] / 2; i <- i + 1; }
+    i <- 0;
+    cycle i < 9 { a[i] <- i; i <- i + 2; }
+    show x;
+    give 0;
+}
+"""
+    assert not re.search(r"^av\d+\.body:", build(unsafe_loops, "-O3"), re.M)
+    x = 1
+    for j in range(9):
+        x = x * 2 + 1 + j * 2
+    assert int(sp.check_output([exe], cwd=work, timeout=10)) == x

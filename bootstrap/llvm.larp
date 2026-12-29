@@ -5,6 +5,7 @@ use mir;
 
 use decimal;
 use vectors;
+use autovec;
 
 task num(n: i64) -> text { give decimal::num(n); }
 
@@ -624,9 +625,9 @@ task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bo
     give 1;
 }
 
-pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64, standalone: bool, simd_root: i64) -> i64 {
+pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64, standalone: bool, simd_root: i64, vectorize: bool) -> i64 {
     bind runtime = declarations(standalone);
-    when simd_root != 0 { show "declare i64 @llvm.vector.reduce.add.v4i64(<4 x i64>)"; }
+    vary reduction = simd_root != 0;
     bind layouts = types(s, t);
     vary i = 1;
     cycle i < len(c) {
@@ -682,10 +683,17 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
                     show "call void @lp_free(ptr %page" + num(i) + ")";
                 }
             }
+            when vectorize {
+                when c[i].op == "jump" {
+                    bind vector = autovec::attempt(t[:], c, i);
+                    when vector == 2 { reduction <- true; }
+                }
+            }
             bind failed = instruction(t[:], c, i, inputs[:], reuse);
             when failed != 0 { give 1; }
             i <- i + 1;
         }
     }
+    when reduction { show "declare i64 @llvm.vector.reduce.add.v4i64(<4 x i64>)"; }
     give 0;
 }
