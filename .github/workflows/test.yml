@@ -28,10 +28,17 @@ jobs:
           python3 benchmarks/run.py build/compiler/larc LP LP-base Rust Goose --clang --case array --case large --case map --case reduce --runs 40 --output build/linux.json
           python3 benchmarks/report.py build/linux.json --output build/linux.md
           cat build/linux.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Compare all workloads and repeated builds
+        run: |
+          python3 benchmarks/run.py build/compiler/larc LP Rust Go Goose --clang --all-cases --runs 12 --build-runs 4 --profile --output build/languages.json
+          python3 benchmarks/report.py build/languages.json --output build/languages.md
+          cat build/languages.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arrays
-          path: build/linux.*
+          path: |
+            build/linux.*
+            build/languages.*
 
   test:
     name: Stage 4 (${{ matrix.os }})

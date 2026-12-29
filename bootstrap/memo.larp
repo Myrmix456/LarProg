@@ -1,0 +1,83 @@
+// Bounded memoization for pure, branching integer recurrences.
+use mir;
+use types as ty;
+use symbols as sy;
+use decimal;
+
+// Require every recursive edge to subtract a small positive constant
+// from the original argument. No indirect reads, mutation, I/O or FFI.
+task descending(c: []mir::Inst, arg: i64, param: i64) -> bool {
+    bind expr = c[arg];
+    when expr.op != "binary" { give false; }
+    when expr.z != 45 { give false; }
+    when c[expr.x].op != "load" { give false; }
+    when c[expr.x].x != param { give false; }
+    bind step = c[expr.y];
+    when step.op != "imm" { give false; }
+    when step.x < 1 { give false; }
+    give step.x < 32;
+}
+
+pub task eligible(c: []mir::Inst, fn: i64) -> bool {
+    when c[fn].op != "task" { give false; }
+    when c[fn].id != ty::Int { give false; }
+    bind param = c[fn + 1];
+    when param.op != "param" { give false; }
+    when param.id != ty::Int { give false; }
+    vary calls = 0;
+    vary overlaps = false;
+    vary p = fn + 2;
+    cycle c[p].op != "end" {
+        bind row = c[p];
+        bind op = row.op;
+        when op == "call" {
+            when row.x != c[fn].x { give false; }
+            when !descending(c, row.y, param.x) { give false; }
+            calls <- calls + 1;
+            when calls >= 2 { overlaps <- true; }
+        } else {
+            when op == "label" { calls <- 0; }
+            else {
+                when !sy::either(op, "load", "imm") {
+                    when !sy::either(op, "binary", "return") {
+                        when !sy::either(op, "branch", "jump") { give false; }
+                    }
+                }
+            }
+        }
+        p <- p + 1;
+    }
+    give overlaps;
+}
+
+// Each root invocation owns its table. Only the validity bytes need
+// initialization. A collision replaces an entry after the call completes.
+pub task begin(c: []mir::Inst, fn: i64) -> i64 {
+    bind id = decimal::num(c[fn].x);
+    bind param = decimal::num(c[fn + 1].x);
+    show "define internal i64 @.f" + id + "(i64 %arg) {";
+    show "%table = alloca { [32 x i8], [32 x i64], [32 x i64] }, align 8";
+    show "store [32 x i8] zeroinitializer, ptr %table";
+    show "%answer = call i64 @memo.lookup" + id + "(i64 %arg, ptr %table)";
+    show "ret i64 %answer\n}";
+    show "define internal i64 @memo.lookup" + id + "(i64 %arg, ptr %table) {";
+    show "%index = and i64 %arg, 31";
+    show "%flag = getelementptr i8, ptr %table, i64 %index";
+    bind address = "getelementptr { [32 x i8], [32 x i64], [32 x i64] }, ptr %table, i32 0, i32 ";
+    show "%key = " + address + "1, i64 %index";
+    show "%value = " + address + "2, i64 %index";
+    show "%present = load i8, ptr %flag";
+    show "%empty = icmp eq i8 %present, 0";
+    show "br i1 %empty, label %miss, label %check\ncheck:";
+    show "%tag = load i64, ptr %key";
+    show "%same = icmp eq i64 %tag, %arg";
+    show "br i1 %same, label %hit, label %miss\nhit:";
+    show "%saved = load i64, ptr %value\nret i64 %saved\nmiss:";
+    show "%result = call i64 @memo.body" + id + "(i64 %arg, ptr %table)";
+    show "store i64 %arg, ptr %key\nstore i64 %result, ptr %value";
+    show "store i8 1, ptr %flag\nret i64 %result\n}";
+    show "define internal i64 @memo.body" + id + "(i64 %p" + param + ", ptr %table) {";
+    show "%a" + param + " = alloca i64";
+    show "store i64 %p" + param + ", ptr %a" + param;
+    give fn + 2;
+}

@@ -19,8 +19,13 @@ def stats(samples):
 def validate(data):
     if data["schema"] != 1 or not data["cases"] or not data["builds"] or data["runs"] < 1:
         raise ValueError("invalid benchmark schema")
+    counts = {len(build.get("repeat_ms", [])) for build in data["builds"].values()}
+    if len(counts) != 1:
+        raise ValueError("inconsistent rebuild counts")
     for build in data["builds"].values():
         stats([build["build_ms"], build["binary_bytes"]])
+        if "repeat_ms" in build:
+            stats(build["repeat_ms"])
         if not build["binary_bytes"]:
             raise ValueError("empty executable")
     for case in data["cases"].values():
@@ -52,6 +57,8 @@ def compatible(before, after):
         if before[key].keys() != after[key].keys():
             raise ValueError(f"different {key}")
     for lang, build in after["builds"].items():
+        if len(build.get("repeat_ms", [])) != len(before["builds"][lang].get("repeat_ms", [])):
+            raise ValueError("different rebuild counts")
         for key in ("source_sha256", "steps"):
             if before["builds"][lang][key] != build[key]:
                 raise ValueError(f"different {lang} {key}")
@@ -65,6 +72,8 @@ def series(data):
     for lang, build in data["builds"].items():
         yield (lang, "build", "binary_bytes"), [build["binary_bytes"]]
         yield (lang, "build", "build_ms"), [build["build_ms"]]
+        if "repeat_ms" in build:
+            yield (lang, "build", "repeat_ms"), build["repeat_ms"]
     for name, case in data["cases"].items():
         for lang, rows in case["samples"].items():
             for key in UNITS:
@@ -130,12 +139,19 @@ def markdown(data, changes, threshold):
               "| Language | Build (ms) | Binary (bytes) |", "| --- | ---: | ---: |"]
     for lang, row in data["builds"].items():
         lines.append(f"| {lang} | {row['build_ms']:.2f} | {row['binary_bytes']} |")
+    repeats = len(data["builds"][langs[0]].get("repeat_ms", []))
+    if repeats:
+        lines += ["", f"Rebuilds after initial build · {repeats} fresh output directories per language",
+                  "", "| Language | Median (ms) | MAD (ms) |", "| --- | ---: | ---: |"]
+        for lang, row in data["builds"].items():
+            center, mad = stats(row["repeat_ms"])
+            lines.append(f"| {lang} | {center:.2f} | {mad:.2f} |")
     for field, title in [("wall_ms", "Wall time including startup (ms)"),
                          ("cpu_ms", "Process CPU time (ms)"), ("peak_bytes", "Peak memory (MiB)")]:
         divisor = 1048576 if field == "peak_bytes" else 1
         lines += ["", f"## {title}", "", "Median ± MAD", "",
                   "| Case | " + " | ".join(langs) + " |", "| --- |" + " ---: |" * len(langs)]
-        ratios = []
+        ratios = {lang: [] for lang in langs if lang != "LP"}
         for name, case in data["cases"].items():
             cells = {}
             centers = {}
@@ -144,11 +160,15 @@ def markdown(data, changes, threshold):
                 cells[lang] = f"{center:.3f} ± {mad:.3f}"
                 centers[lang] = center
             lines.append(f"| {name} | " + " | ".join(cells.values()) + " |")
-            if name != "startup" and centers.get("LP") and centers.get("Goose"):
-                ratios.append(centers["LP"] / centers["Goose"])
-        if field != "cpu_ms" and ratios and not data["quick"]:
-            lines += ["", f"Geometric mean LP / Goose excluding startup · {geometric_mean(ratios):.3f}×. "
-                      "Lower values favor LP."]
+            if name != "startup" and centers.get("LP"):
+                for lang, values in ratios.items():
+                    if centers[lang]:
+                        values.append(centers["LP"] / centers[lang])
+        if field != "cpu_ms" and not data["quick"]:
+            for lang, values in ratios.items():
+                if values:
+                    lines += ["", f"Geometric mean LP / {lang} excluding startup · {geometric_mean(values):.3f}×. "
+                              "Lower values favor LP."]
     for name, phases in data.get("profile_us", {}).items():
         lines += ["", f"## Compiler profile · {name}", "", "| Phase | Median (µs) | MAD (µs) |",
                   "| --- | ---: | ---: |"]

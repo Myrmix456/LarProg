@@ -238,6 +238,40 @@ task main() -> i64 {
         x = x * 2 + 1 + j * 2
     assert int(sp.check_output([exe], cwd=work, timeout=10)) == x
 
+    ramps = """
+task main() -> i64 {
+    vary a = heap(40);
+    vary count = read();
+    cycle count > 0 {
+        bind seed = read();
+        vary i = read();
+        bind n = read();
+        bind start = i;
+        cycle i < n { a[i] <- (seed + i) % 37; i <- i + 1; }
+        show i;
+        i <- start;
+        cycle i < n { show a[i]; i <- i + 1; }
+        count <- count - 1;
+    }
+    give 0;
+}
+"""
+    cases = [(seed, start, n) for seed in (-2**63, -7, 0, 37, 39, 61, 2**63-5)
+             for start in (0, 3) for n in (0, 7, 8, 15, 16, 33, 37, 40)]
+    payload = f"{len(cases)}\n"
+    expected = []
+    for seed, start, n in cases:
+        payload += f"{seed}\n{start}\n{n}\n"
+        expected.append(max(start, n))
+        for i in range(start, n):
+            x = signed(seed + i)
+            expected.append(x % 37 if x >= 0 else -(-x % 37))
+    for flags in (["-O3"], ["--no-vectorize", "-O3"]):
+        ir = build(ramps, *flags)
+        assert (".ramp = and i1" in ir) == (len(flags) == 1)
+        out = sp.check_output([exe], cwd=work, input=payload, text=True, timeout=20)
+        assert list(map(int, out.split())) == expected
+
     sweeps = """
 task main() -> i64 {
     vary a = heap(40);

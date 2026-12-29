@@ -33,11 +33,14 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         assert all(len(v) == 1 and v[0] > 0 for v in row["us"].values())
     results = work / "quick.json"
     job = sp.run([sys.executable, runner, larc, "LP", "--profile", "--quick", "--runs", "2",
+                  "--all-cases", "--build-runs", "1",
                   "--output", results], cwd=work, capture_output=True, timeout=180)
     assert job.returncode == 0, (job.stdout, job.stderr)
     data = json.loads(results.read_text(encoding="utf8"))
     assert set(data["cases"]) == {"startup", "fib", "math", "sort", "array",
-                                  "large", "text", "alloc", "threads"}
+                                  "large", "text", "alloc", "threads", "text-long", "map", "reduce"}
+    assert len(data["builds"]["LP"]["repeat_ms"]) == 1
+    assert data["builds"]["LP"]["repeat_ms"][0] > 0
     profile = data["profile_us"]
     assert {"symbols", "types_constants", "ownership", "load_parse"} <= set(profile["compiler"])
     assert {"llvm_ir", "native_backend", "mir", "read_ir"} <= set(profile["suite"])
@@ -79,6 +82,90 @@ task main() -> i64 {
         for row in rows:
             assert row["peak_bytes"] > 0 and row["wall_ms"] > 0 and row["cpu_ms"] >= 0
 
+    # Use different constants and offsets from the timed workloads. Compare
+    # both compilers against independent references, including observable calls.
+    program = """
+task steps(n: i64) -> i64 {
+    when n < 3 { give n; }
+    give steps(n - 1) + steps(n - 3);
+}
+task trace(n: i64) -> i64 {
+    show n;
+    when n < 3 { give n; }
+    give trace(n - 1) + trace(n - 3);
+}
+"""
+    for function, seed in (("fold", 0), ("negative", -91)):
+        program += """
+task %s(n: i64) -> i64 {
+    bind s = input();
+    vary x = %d;
+    vary i = 0;
+    cycle i < n {
+        x <- (x * 17 + s[i %% len(s)]) %% 65521;
+        i <- i + 1;
+    }
+    give x;
+}
+""" % (function, seed)
+    program += """
+task main() -> i64 {
+    show trace(7);
+    vary count = read();
+    cycle count > 0 {
+        show steps(read());
+        count <- count - 1;
+    }
+    count <- read();
+    cycle count > 0 {
+        bind n = read();
+        show fold(n);
+        show negative(n);
+        count <- count - 1;
+    }
+    give 0;
+}
+"""
+    calls = []
+
+    def trace(n):
+        calls.append(n)
+        return n if n < 3 else trace(n - 1) + trace(n - 3)
+
+    calls.append(trace(7))
+    values = [0, 1, 2]
+    for i in range(3, 141):
+        values.append((values[-1] + values[-3] + 2**63) % 2**64 - 2**63)
+    texts = [(-5, ""), (0, ""), (1, "z"), (73, "π💡Ж")]
+    texts.extend((n, s) for n in (3, 4, 7, 8, 9, 15, 16, 17, 256, 511)
+                 for s in ("abcdefgh", "abcde"))
+    for mode in ("c", "larprog"):
+        src = work / f"loops_{mode}.larp"
+        src.write_text(program, encoding="utf8")
+        sp.run([larc, "build", src, "-O3", "--emit-ir", f"--compiler={mode}"],
+               cwd=work, check=True, timeout=120)
+        if mode == "larprog":
+            ir = src.with_suffix(".ll").read_text(encoding="utf8")
+            assert "memo.body" in ir and "chunk.start" in ir
+        # Only the optimized build should traverse more keys than the cache
+        # holds. The seed would take exponential time on these inputs.
+        keys = [-2**63, -1, *range(19)]
+        if mode == "larprog":
+            keys.extend(range(19, len(values)))
+        lines = [str(len(keys)), *map(str, keys), str(len(texts))]
+        expected = calls + [k if k < 0 else values[k] for k in keys]
+        for n, s in texts:
+            lines.extend([str(n), s, s])
+            for x in (0, -91):
+                for i in range(n):
+                    x = x * 17 + ord(s[i % len(s)])
+                    x = x % 65521 if x >= 0 else -(-x % 65521)
+                expected.append(x)
+        exe = src.with_suffix(".exe" if sys.platform == "win32" else "")
+        out = sp.check_output([exe], cwd=work, input=("\n".join(lines) + "\n").encode(), timeout=20)
+        assert list(map(int, out.split())) == expected, mode
+        empty = sp.run([exe], cwd=work, input=b"0\n1\n80\n\n", capture_output=True, timeout=10)
+        assert empty.returncode == 2 and b"division" in empty.stderr, mode
 
     # Deterministic fixtures exercise the exit policy without imposing timing
     # thresholds on shared CI runners.
@@ -105,6 +192,10 @@ task main() -> i64 {
             return json.loads(summary.read_text(encoding="utf8"))
 
     assert compare(0)["regressions"] == 0
+    assert "Rebuilds after initial build" in md.read_text(encoding="utf8")
+    data["builds"]["LP"]["repeat_ms"].append(100)
+    compare(2)
+    data["builds"]["LP"]["repeat_ms"].pop()
     data["builds"]["LP"]["build_ms"] *= 10
     for row, noisy in zip(data["cases"]["sort"]["samples"]["LP"], [70, 90, 120, 150, 180]):
         row["wall_ms"] = noisy

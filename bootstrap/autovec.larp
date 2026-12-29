@@ -282,6 +282,25 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
         p <- p + 1;
     }
     vary last = write - 1;
+    vary ramp = false;
+    when acc == 0 {
+        when c[last].op == "binary" { ramp <- c[last].z == 37; }
+    }
+    when ramp {
+        // All lanes stay within one period. The two unsigned guards also
+        // exclude negative bases and signed overflow of base + index.
+        bind d = num(c[last - 1].x);
+        show v + "base = load i64, ptr " + slot(c[first + 3].x);
+        show v + "room = sub i64 9223372036854775807, " + v + "end";
+        show v + "fits = icmp ule i64 " + v + "base, " + v + "room";
+        show v + "residue = urem i64 " + v + "base, " + d;
+        show v + "period = sub i64 " + d + ", " + v + "residue";
+        show v + "nowrap = icmp ule i64 " + v + "end, " + v + "period";
+        show v + "safe = and i1 " + v + "fits, " + v + "nowrap";
+        show v + "ramp = and i1 " + guard + ", " + v + "safe";
+        guard <- v + "ramp";
+        bind spread = broadcast(v + "bias", v + "residue");
+    }
     when acc != 0 {
         last <- c[store.y].y;
         when plan.outer == 0 { last <- core(c, last, id); }
@@ -343,9 +362,14 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
     }
     p <- first;
     when acc != 0 { p <- first + 2; }
-    cycle p <= last {
-        bind done = emit_op(c, p, id, v);
-        p <- p + 1;
+    when ramp {
+        bind address = emit_op(c, store.x, id, v);
+        show reg(last) + " = add <4 x i64> " + v + "indices, " + v + "bias";
+    } else {
+        cycle p <= last {
+            bind done = emit_op(c, p, id, v);
+            p <- p + 1;
+        }
     }
     vary value = reg(last);
     when plan.outer != 0 { value <- sweeps::aggregate(c, last, plan, v); }
@@ -367,7 +391,134 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
     give 1;
 }
 
-pub task attempt(s: []sy::Info, t: []ty::Type, c: []mir::Inst, start: i64, slots: []i64) -> i64 {
+task expression(r: mir::Inst, op: i64, left: i64, right: i64) -> bool {
+    when r.op != "binary" { give false; }
+    when r.z != op { give false; }
+    when r.x != left { give false; }
+    give r.y == right;
+}
+
+// Four steps of (acc * k + byte) % d. With acc < d <= 2^31-1,
+// k <= 255 and bytes < 128, even the unreduced value fits signed i64.
+// The scalar loop handles any remaining bytes and every failed guard.
+task chunks(c: []mir::Inst, start: i64, id: i64, acc: i64, init: i64) -> i64 {
+    bind key = "chunk." + num(start) + ".";
+    bind v = "%" + key;
+    bind input_id = num(init);
+    bind length = "%chars" + input_id;
+    bind src = "%v" + num(c[init].y);
+    bind k = num(c[start + 9].x);
+    bind d = num(c[start + 18].x);
+    show v + "limit = load i64, ptr " + slot(c[start + 3].x);
+    show v + "initial = load i64, ptr " + slot(acc);
+    show v + "index = load i64, ptr " + slot(id);
+    show v + "zero = icmp eq i64 " + v + "index, 0";
+    show v + "fits = icmp ult i64 " + v + "initial, " + d;
+    show v + "enough = icmp sge i64 " + v + "limit, 4";
+    show v + "tail = and i64 " + length + ", 3";
+    show v + "whole = icmp eq i64 " + v + "tail, 0";
+    show v + "nonempty = icmp ne i64 " + length + ", 0";
+    show v + "valid = and i1 " + v + "whole, " + v + "nonempty";
+    show v + "ascii = and i1 " + v + "valid, %ascii" + input_id;
+    show v + "range = and i1 " + v + "zero, " + v + "enough";
+    show v + "safe = and i1 " + v + "ascii, " + v + "fits";
+    show v + "ready = and i1 " + v + "range, " + v + "safe";
+    bind entry = "chunk.start" + num(start);
+    show "br i1 " + v + "ready, label %" + entry + ", label " + v + "scalar";
+    show entry + ":";
+    show v + "end = and i64 " + v + "limit, -4";
+    show "br label " + v + "loop\n" + key + "loop:";
+    bind back = ", " + v + "loop ]";
+    bind zero = "phi i64 [ 0, %" + entry + " ], [ ";
+    show v + "i = " + zero + v + "next" + back;
+    show v + "offset = " + zero + v + "position" + back;
+    show v + "acc = phi i64 [ " + v + "initial, %" + entry + " ], [ " + v + "rem" + back;
+    show v + "addr = getelementptr i8, ptr " + src + ", i64 " + v + "offset";
+    show v + "bytes = load <4 x i8>, ptr " + v + "addr, align 1";
+    vary lane = 0;
+    vary sum = v + "acc";
+    cycle lane < 4 {
+        bind name = v + "lane" + num(lane);
+        show name + "b = extractelement <4 x i8> " + v + "bytes, i32 " + num(lane);
+        show name + "x = zext i8 " + name + "b to i64";
+        show name + "p = mul i64 " + sum + ", " + k;
+        show name + "s = add i64 " + name + "p, " + name + "x";
+        sum <- name + "s";
+        lane <- lane + 1;
+    }
+    show v + "rem = urem i64 " + sum + ", " + d;
+    show v + "advance = add i64 " + v + "offset, 4";
+    show v + "wrap = icmp eq i64 " + v + "advance, " + length;
+    show v + "position = select i1 " + v + "wrap, i64 0, i64 " + v + "advance";
+    show v + "next = add i64 " + v + "i, 4";
+    show v + "more = icmp ult i64 " + v + "next, " + v + "end";
+    show "br i1 " + v + "more, label " + v + "loop, label " + v + "done";
+    show key + "done:";
+    show "store i64 " + v + "rem, ptr " + slot(acc);
+    show "store i64 " + v + "end, ptr " + slot(id);
+    show "br label " + v + "scalar\n" + key + "scalar:";
+    give 1;
+}
+
+// The loop header and accumulator load have already been checked.
+// Accept only a direct immutable input(), indexed by i % len(s).
+task rolling(c: []mir::Inst, start: i64, id: i64, acc: i64, inputs: []i64) -> i64 {
+    when start + 27 >= len(c) { give 0; }
+    when c[start + 3].op != "load" { give 0; }
+    bind p = start + 9;
+    when c[p].op != "imm" { give 0; }
+    when c[p].x < 1 { give 0; }
+    when c[p].x > 255 { give 0; }
+    when !expression(c[p + 1], 42, p - 1, p) { give 0; }
+    bind source = c[p + 2];
+    when source.op != "load" { give 0; }
+    when source.id != ty::Text { give 0; }
+    bind init = inputs[source.x];
+    when init == 0 { give 0; }
+    when !scalar(c[p + 3], id) { give 0; }
+    when c[p + 4].op != "load" { give 0; }
+    when c[p + 4].x != source.x { give 0; }
+    when c[p + 5].op != "len" { give 0; }
+    when c[p + 5].y != p + 4 { give 0; }
+    when !expression(c[p + 6], 37, p + 3, p + 5) { give 0; }
+    when c[p + 7].op != "scalar" { give 0; }
+    when c[p + 7].x != p + 2 { give 0; }
+    when c[p + 7].y != p + 6 { give 0; }
+    when !expression(c[p + 8], 43, p + 1, p + 7) { give 0; }
+    when c[p + 9].op != "imm" { give 0; }
+    when c[p + 9].x < 2 { give 0; }
+    when c[p + 9].x > 2147483647 { give 0; }
+    when !expression(c[p + 10], 37, p + 8, p + 9) { give 0; }
+    when c[p + 11].op != "store" { give 0; }
+    when c[p + 11].x != p - 2 { give 0; }
+    when c[p + 11].y != p + 10 { give 0; }
+    when !bump(c, p + 12, id) { give 0; }
+    when c[p + 17].op != "jump" { give 0; }
+    when c[p + 17].x != c[start].x { give 0; }
+    when c[p + 18].op != "label" { give 0; }
+    when c[p + 18].x != c[start + 5].z { give 0; }
+    give chunks(c, start, id, acc, init);
+}
+
+// Only a final store of (base + index) % constant, with no other
+// operands or side effects. Keep general signed remainder scalar.
+task modular_fill(c: []mir::Inst, first: i64, p: i64, id: i64) -> bool {
+    when p != first + 7 { give false; }
+    when c[first + 2].op != "index.ptr" { give false; }
+    when c[p - 4].op != "load" { give false; }
+    when c[p - 4].id != ty::Int { give false; }
+    when c[p - 4].x == id { give false; }
+    when !scalar(c[p - 3], id) { give false; }
+    when !expression(c[p - 2], 43, p - 4, p - 3) { give false; }
+    when c[p - 1].op != "imm" { give false; }
+    when c[p - 1].x < 2 { give false; }
+    when !expression(c[p], 37, p - 2, p - 1) { give false; }
+    when c[p + 1].op != "store" { give false; }
+    when c[p + 1].x != first + 2 { give false; }
+    give c[p + 1].y == p;
+}
+
+pub task attempt(s: []sy::Info, t: []ty::Type, c: []mir::Inst, start: i64, slots: []i64, inputs: []i64) -> i64 {
     when start + 14 >= len(c) { give 0; }
     when c[start + 1].op != "label" { give 0; }
     when c[start + 1].x != c[start].x { give 0; }
@@ -403,12 +554,19 @@ pub task attempt(s: []sy::Info, t: []ty::Type, c: []mir::Inst, start: i64, slots
             when acc == id { give 0; }
             when scalar(c[bound], acc) { give 0; }
             when !scalar(c[first + 1], acc) { give 0; }
+            when bound == start + 3 {
+                bind done = rolling(c, start, id, acc, inputs);
+                when done != 0 { give done; }
+            }
             p <- first + 2;
         }
     }
     vary indexed = false;
     cycle c[p].op != "store" {
-        when !legal(t, c, p, id) { give 0; }
+        when !legal(t, c, p, id) {
+            when acc != 0 { give 0; }
+            when !modular_fill(c, first, p, id) { give 0; }
+        }
         when c[p].op == "index.ptr" {
             when storage::indexed(c, p, slots) { give 0; }
             indexed <- true;

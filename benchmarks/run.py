@@ -207,8 +207,19 @@ def run(args, work):
     for lang in langs:
         print(f"Building {lang}", flush=True)
         result["builds"][lang] = build(lang, larc, work / lang, args.clang)
+    if args.build_runs:
+        # The initial builds prime caches. Each additional invocation gets
+        # fresh source/output paths, so an existing executable cannot be reused.
+        for i in range(args.build_runs):
+            folder = work / f"repeat-{i}"
+            folder.mkdir()
+            for lang in balanced_order(langs, i):
+                row = build(lang, larc, folder / lang, args.clang)
+                result["builds"][lang].setdefault("repeat_ms", []).append(row["build_ms"])
+        print("rebuild", " ".join(f"{lang}={statistics.median(row['repeat_ms']):.3f}ms"
+                                  for lang, row in result["builds"].items()), flush=True)
     available = CASES | EXTRA_CASES
-    for name in args.case or CASES:
+    for name in (available if args.all_cases else args.case or CASES):
         mode, normal, small = available[name]
         n = small if args.quick else normal
         if args.scalar_sort and mode == 2:
@@ -236,7 +247,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("larc", type=Path)
     parser.add_argument("languages", nargs="*", help="LP C Rust Go Zig Goose (default all), LP-base disables the LP loop pass, LP-nohint disables the ARM64 huge page hint")
-    parser.add_argument("--case", action="append", choices=CASES | EXTRA_CASES)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--case", action="append", choices=CASES | EXTRA_CASES)
+    selection.add_argument("--all-cases", action="store_true", help="include long text, map and reduce")
+    parser.add_argument("--build-runs", type=int, default=0, help="timed rebuilds after initial build")
     parser.add_argument("--runs", type=int, default=9)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--profile", action="store_true", help="record separate LP compiler phase samples")
@@ -251,8 +265,8 @@ def main():
         parser.error("--scalar-sort requires LP alone")
     if args.profile and args.languages and "LP" not in args.languages:
         parser.error("--profile requires LP")
-    if args.runs < 1 or args.warmups < 0:
-        parser.error("runs must be positive and warmups nonnegative")
+    if args.runs < 1 or args.warmups < 0 or args.build_runs < 0:
+        parser.error("runs must be positive and warmups and build-runs nonnegative")
     if set(args.languages) - SOURCES.keys() or len(set(args.languages)) != len(args.languages):
         parser.error("choose each language at most once from LP LP-base LP-nohint C Rust Go Zig Goose")
     if "LP-nohint" in args.languages and (not args.clang or platform.machine() != "aarch64" or sys.platform != "linux"):

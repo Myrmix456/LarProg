@@ -7,6 +7,7 @@ use decimal;
 use vectors;
 use autovec;
 use storage;
+use memo;
 
 task num(n: i64) -> text { give decimal::num(n); }
 
@@ -700,6 +701,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
     i <- 1;
     vary reset = false;
     vary reuse = false;
+    vary cached = false;
     vary inputs = heap(len(s));
     vary slots = heap(len(s));
     vary steps = heap(len(s));
@@ -709,10 +711,14 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             when !standalone { reset <- local_text(t[:], c, i); }
             reuse <- loop_heap(s, c, i);
             bind kernel = vectors::kernel(s, t[:], c, i, simd_root);
-            when kernel == "" { i <- begin(s, t[:], c, i, reset, reuse); }
-            else {
+            cached <- false;
+            when kernel != "" {
                 bind args = signature(s, t[:], c, i, false, "define internal ");
                 i <- vectors::emit(c, i, kernel);
+            } else {
+                when vectorize { when !standalone { cached <- memo::eligible(c, i); } }
+                when cached { i <- memo::begin(c, i); }
+                else { i <- begin(s, t[:], c, i, reset, reuse); }
             }
         }
         else {
@@ -741,12 +747,19 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             }
             when vectorize {
                 when c[i].op == "jump" {
-                    bind vector = autovec::attempt(s, t[:], c, i, slots[:]);
+                    bind vector = autovec::attempt(s, t[:], c, i, slots[:], inputs[:]);
                     when vector == 2 { reduction <- true; }
                 }
             }
-            bind failed = instruction(s, t[:], c, i, inputs[:], reuse, slots[:]);
-            when failed != 0 { give 1; }
+            vary recursive = false;
+            when cached { recursive <- c[i].op == "call"; }
+            when recursive {
+                bind call = " = call i64 @memo.lookup" + num(c[i].x);
+                show val(i) + call + "(i64 " + val(c[i].y) + ", ptr %table)";
+            } else {
+                bind failed = instruction(s, t[:], c, i, inputs[:], reuse, slots[:]);
+                when failed != 0 { give 1; }
+            }
             i <- i + 1;
         }
     }
