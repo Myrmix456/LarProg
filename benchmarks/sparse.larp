@@ -1,0 +1,56 @@
+use std.sparse;
+
+task compact(n: i64, step: i64) -> i64 {
+    vary cells = heap[sparse::Slot](1 + 2 * (n / step));
+    match sparse::init(edit(cells), n) {
+        Ok(capacity) {}
+        Err(msg) { give -1; }
+    }
+    vary i = 0;
+    cycle i < n {
+        match sparse::set(edit(cells), i, i + 1) {
+            Ok(old) {}
+            Err(msg) { give -2; }
+        }
+        i <- i + step;
+    }
+    vary total = 0;
+    i <- 0;
+    cycle i < n {
+        match sparse::get(cells[:], i) {
+            Ok(value) { total <- total + value; }
+            Err(msg) { give -3; }
+        }
+        match sparse::get(cells[:], i + 1) {
+            Ok(value) { total <- total + value; }
+            Err(msg) { give -4; }
+        }
+        i <- i + step;
+    }
+    give total;
+}
+
+task dense(n: i64, step: i64) -> i64 {
+    vary data = heap(n);
+    vary i = 0;
+    cycle i < n { data[i] <- i + 1; i <- i + step; }
+    vary total = 0;
+    i <- 0;
+    cycle i < n {
+        total <- total + data[i] + data[i + 1];
+        i <- i + step;
+    }
+    give total;
+}
+
+task main() -> i64 {
+    bind mode = read();
+    bind n = read();
+    bind step = read();
+    when n <= 0 { give 1; }
+    when step < 2 { give 1; }
+    when n % step != 0 { give 1; }
+    when mode == 1 { show compact(n, step); }
+    else { show dense(n, step); }
+    give 0;
+}

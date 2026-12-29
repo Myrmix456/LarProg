@@ -1,0 +1,102 @@
+// Slot zero stores the logical length and the number of nonzero entries.
+// The caller owns the backing array. No allocation depends on the length.
+pub record Slot { index: i64; value: i64; }
+
+pub task init(cells: mut []Slot, length: i64) -> Result[i64, text] {
+    when len(cells) < 2 { give Err("sparse: missing storage"); }
+    when length < 0 { give Err("sparse: negative length"); }
+    cells[0] <- Slot(length, 0);
+    vary i = 1;
+    cycle i < len(cells) {
+        cells[i] <- Slot(0, 0);
+        i <- i + 1;
+    }
+    give Ok(len(cells) - 1);
+}
+
+pub task count(cells: []Slot) -> i64 {
+    when len(cells) == 0 { give 0; }
+    give cells[0].value;
+}
+
+// Fold high digits into the bucket so page-aligned indices also spread
+// across a power-of-two table. Each term is less than the slot count.
+task home(index: i64, capacity: i64) -> i64 {
+    bind high = index / capacity;
+    give 1 + (index % capacity + high % capacity + (high / capacity) % capacity) % capacity;
+}
+
+task next_slot(i: i64, capacity: i64) -> i64 {
+    when i == capacity { give 1; }
+    give i + 1;
+}
+
+pub task get(cells: []Slot, index: i64) -> Result[i64, text] {
+    when len(cells) < 2 { give Err("sparse: missing storage"); }
+    when index < 0 { give Err("sparse: index out of bounds"); }
+    when index >= cells[0].index { give Err("sparse: index out of bounds"); }
+    bind capacity = len(cells) - 1;
+    vary pos = home(index, capacity);
+    vary probes = 0;
+    cycle probes < capacity {
+        bind entry = cells[pos];
+        when entry.value == 0 { give Ok(0); }
+        when entry.index == index { give Ok(entry.value); }
+        pos <- next_slot(pos, capacity);
+        probes <- probes + 1;
+    }
+    give Ok(0);
+}
+
+// Backshift deletion preserves probe chains across the wrap point.
+// Bound the scan even when every slot was occupied before the deletion.
+task erase(cells: mut []Slot, start: i64) -> i64 {
+    bind capacity = len(cells) - 1;
+    vary hole = start;
+    vary pos = next_slot(start, capacity);
+    cycle pos != start {
+        bind entry = cells[pos];
+        when entry.value == 0 { cells[hole] <- Slot(0, 0); give 0; }
+        bind origin = home(entry.index, capacity);
+        bind gap = (hole + capacity - origin) % capacity;
+        bind distance = (pos + capacity - origin) % capacity;
+        when gap < distance {
+            cells[hole] <- entry;
+            hole <- pos;
+        }
+        pos <- next_slot(pos, capacity);
+    }
+    cells[hole] <- Slot(0, 0);
+    give 0;
+}
+
+pub task set(cells: mut []Slot, index: i64, value: i64) -> Result[i64, text] {
+    when len(cells) < 2 { give Err("sparse: missing storage"); }
+    bind header = cells[0];
+    when index < 0 { give Err("sparse: index out of bounds"); }
+    when index >= header.index { give Err("sparse: index out of bounds"); }
+    bind capacity = len(cells) - 1;
+    vary pos = home(index, capacity);
+    vary probes = 0;
+    cycle probes < capacity {
+        bind entry = cells[pos];
+        when entry.value == 0 {
+            when value != 0 {
+                cells[pos] <- Slot(index, value);
+                cells[0] <- Slot(header.index, header.value + 1);
+            }
+            give Ok(0);
+        }
+        when entry.index == index {
+            when value == 0 {
+                bind done = erase(edit(cells), pos);
+                cells[0] <- Slot(header.index, header.value - 1);
+            } else { cells[pos] <- Slot(index, value); }
+            give Ok(entry.value);
+        }
+        pos <- next_slot(pos, capacity);
+        probes <- probes + 1;
+    }
+    when value == 0 { give Ok(0); }
+    give Err("sparse: capacity exhausted");
+}

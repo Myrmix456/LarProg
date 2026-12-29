@@ -1,0 +1,19 @@
+use std.sparse;
+
+task main() -> i64 {
+    vary cells = heap[sparse::Slot](129);
+    match sparse::init(edit(cells), 1000000000) {
+        Ok(capacity) { show capacity; }
+        Err(msg) { show msg; give 1; }
+    }
+    match sparse::set(edit(cells), 999999999, 42) {
+        Ok(previous) { show previous; }
+        Err(msg) { show msg; give 1; }
+    }
+    match sparse::get(cells[:], 999999999) {
+        Ok(value) { show value; }
+        Err(msg) { show msg; give 1; }
+    }
+    show sparse::count(cells[:]);
+    give 0;
+}
