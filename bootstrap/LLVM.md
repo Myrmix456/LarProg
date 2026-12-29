@@ -79,6 +79,16 @@ The commands above include the runtime for ordinary hosted programs. Add the sou
 
 For these modules use `-pthread` on Linux. For sockets on Windows link Winsock with `-lws2_32` in Zig or `ws2_32.lib` in MSVC-compatible Clang. Add application-specific C files for imported symbols. Use `--lib --llvm` for an object without a generated main wrapper, then compile it with `zig cc -c`.
 
+## Automatic loop vectorization
+
+At `-O2` and `-O3`, [autovec.larp](autovec.larp) inspects checked MIR before emitting the entry jump of a counted loop. It accepts a strict upper bound, a unit increment and one indexed store or additive reduction over i64 values. Each access must use the counter itself. Arithmetic is limited to wrapping addition, subtraction and multiplication. Calls, division, shifted indices and early exits leave the original loop in place.
+
+The generated guard checks the starting index, trip count and bounds of every buffer. For distinct source and destination views it also checks disjointness. A failed guard enters the original loop with its original index, preserving bounds errors. Otherwise the vector prefix processes four elements per iteration with 8-byte alignment. The original loop finishes the remaining zero to three elements. A reduction accumulates four partial sums and combines them with `llvm.vector.reduce.add`. Uniform terms can be applied after that sum.
+
+[sweeps.larp](sweeps.larp) also recognizes a restricted outer loop that resets the index to zero, runs the inner loop and increments a second counter. An immutable flag may select the inner loop. The upper bound must be a literal from 2 through 2,147,483,647. For a nonnegative start, the emitter can sum affine updates over the outer counter using an arithmetic series. For example, repeating `a[i] <- a[i] + i + r` for `r` from zero through `k - 1` adds `k * i + k * (k - 1) / 2` per element. A map must read the same element once with coefficient one. Intermediate results must be unobservable. The vector prefix then runs once and each pass retains its scalar tail. Negative starts keep separate passes.
+
+Use `--emit-ir` to inspect the `av*.body` and optional `av*.repeat` blocks. `--no-vectorize` turns off both LarProg transformations while preserving the selected LLVM optimization level. LLVM can still vectorize the original code. See the [differential tests](../tests/integration/autovec.py).
+
 ## Current scope
 
 Pass `--freestanding --llvm` to the bootstrap executable to emit a module with `lp_start` and only the runtime declarations available in [freestanding.c](../runtime/freestanding.c). The same mode checks specialized MIR for unsupported operations before emitting a module. Use `larc build FILE --freestanding` to supply the required entry point, linker flags and runtime automatically. Names and annotations are resolved before specialization. Each queued task undergoes type inference and ownership analysis after substitution. The IR dump and type IDs are internal formats.

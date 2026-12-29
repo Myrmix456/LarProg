@@ -713,6 +713,38 @@ The project tracks the following performance goals.
 
 Actual performance depends on the workload, optimization level, compiler implementation, target platform, and generated machine code.
 
+### Automatic loop vectorization
+
+The self-hosted compiler recognizes common i64 loops at `-O2` and `-O3`. Ordinary array, heap and slice code can use SIMD without importing a library.
+
+```larp
+task scale(values: mut []i64, factor: i64) -> i64 {
+    vary i = 0;
+    cycle i < len(values) {
+        values[i] <- values[i] * factor + i;
+        i <- i + 1;
+    }
+    give i;
+}
+```
+
+For eligible updates and sums, the compiler checks bounds and potential overlap before processing four elements at a time. The original loop handles the tail. It also handles inputs that fail the runtime checks. For repeated passes, the compiler can combine independent affine updates when no intermediate value is observable.
+
+Use `larc build file.larp -O3 --emit-ir --emit-asm` to inspect the output. Add `--no-vectorize` for a control build with the same LLVM optimization level. See [eligibility and safety checks](bootstrap/LLVM.md#automatic-loop-vectorization).
+
+#### Repeated array passes
+
+The [Windows](benchmarks/results/auto-paired.md) and [Linux](benchmarks/results/auto-linux.md) runs below measured 64 passes over 524,291 elements. Times are medians of 21 process launches, in milliseconds. LP-base uses the same source with `-O3 --no-vectorize`.
+
+| Platform | Workload | LarProg | LP-base | Rust | Goose |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Linux x64 | Update | 3.442 | 8.691 | 8.582 | 9.321 |
+| Linux x64 | Sum | 2.658 | 8.397 | 7.929 | 9.883 |
+| Windows x64 | Update | 16.773 | 27.037 | 26.325 | 24.485 |
+| Windows x64 | Sum | 17.010 | 30.073 | 29.919 | 25.619 |
+
+Both programs allow the compiler to combine 64 passes over the vector prefix into one. This substantially reduces memory traffic. The [earlier SIMD-only run](benchmarks/results/auto-unfused.md) showed mixed results. The separate Linux strided array case also took 4.031 ms with the pass enabled versus 3.478 ms with it disabled. Performance depends on the loop and the machine.
+
 ### Benchmarks
 
 Compare LarProg with Goose, C, Rust, Zig and Go across nine checked workloads. The [runner](benchmarks/run.py) records per-process elapsed time, CPU time and peak resident memory alongside build time and executable size.
