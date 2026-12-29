@@ -815,10 +815,13 @@ The native ARM64 series included LarProg, its control build and Rust. Rust led o
 
 ### Benchmarks
 
-Compare LarProg with Goose, C, Rust, Zig and Go across nine checked workloads. The [runner](benchmarks/run.py) records per-process elapsed time, CPU time and peak resident memory alongside build time and executable size.
+Compare LarProg with Goose, C, Rust, Zig and Go across nine default workloads or all twelve with `--all-cases`. The [runner](benchmarks/run.py) records elapsed time, CPU time, peak resident memory, build time and executable size.
+
+The [Linux x64](benchmarks/results/suite-linux.md) and [Windows x64](benchmarks/results/suite-windows.md) runs at `4042b29` compared LarProg, Rust, Go and Goose. LarProg recorded the lowest median for all 11 computation cases on both hosts. Goose had a slightly lower Windows startup median, within the observed variation. Go rebuilt the suite faster on Linux. Compiler optimizations change the work performed, particularly for [recursive calls](bootstrap/LLVM.md#branching-recursion). These measurements apply to the programs and hosts shown.
 
 ```bash
 larc build benchmarks/suite.larp -O3 --profile
+python benchmarks/run.py build/native/compiler/larc LP Rust Go Goose --all-cases --runs 12 --build-runs 4 --output build/languages.json
 python benchmarks/run.py build/native/compiler/larc --profile --output build/current.json
 ```
 

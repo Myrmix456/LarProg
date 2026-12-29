@@ -10,6 +10,24 @@ The driver uses its sibling for `fmt`, `check`, `build` and `run`. It passes the
 
 Use `--compiler=c` to compare against the C implementation or `--compiler=larprog` to explicitly request the default. For `check` the driver forwards `--diagnostics` and the selected validation mode directly to stage 2, without creating an IR file. For `fmt` it passes `--fmt --diagnostics` to stage 2. The [formatter](formatter.larp) writes the entry file to stdout after parsing the module graph. Parse errors go to stderr.
 
+The host adapter reads up to 64 bytes from the still-open capture file, including the first line terminator. It exposes the ASCII header length and substring offsets to the driver. This avoids opening the file again, creating an in-memory copy of the entire IR and decoding it as UTF-8. The `read_ir` profile phase now measures the driver's header checks. Capture includes the actual header read.
+
+## Optimized scalar computations
+
+The self-hosted optimizer runs these passes at `-O2` and `-O3`. Use `--no-vectorize` to disable the optimization group, including bounded memoization, for comparisons.
+
+### Branching recursion
+
+[Memoization](memo.larp) applies to hosted internal tasks with a single i64 argument and i64 result. The pass requires at least two calls to the same task within one basic block. Each argument must be the original parameter minus a constant from 1 to 31. The accepted body contains only scalar reads, constants, binary operations, branches, returns and direct self calls. Other calls, input, output, mutation and pointer access disqualify the task.
+
+Each root call owns 32 entries on its stack (544 bytes). The low five bits select an entry. The full signed argument must match before a result can be reused. Results become visible only after a successful return. Collisions evict entries, so the pass cannot guarantee linear time for arbitrary recurrences. Independent calls and threads share no cache.
+
+### Cyclic text and modular fills
+
+The [loop optimizer](autovec.larp) handles the recurrence `x <- (x * k + s[i % len(s)]) % d` over immutable ASCII input. A zero-based unit-stride loop can read four bytes at once when the nonempty string length is divisible by four. For constant `1 <= k <= 255`, `2 <= d <= 2147483647` and an initial value in `[0, d)`, all four unreduced steps fit signed i64. One remainder then gives the same answer. The scalar loop handles the tail, Unicode, empty strings, negative seeds and other failed guards.
+
+For `a[i] <- (base + i) % d` with a positive constant divisor greater than one, a guarded SIMD prefix computes the base remainder once. The entire prefix must stay within one period without signed overflow. Bounds checks and the scalar fallback remain in place.
+
 ## CPU vectors and circular indexing
 
 For `sum4`, `add4` and ordinary reductions whose vectorized core is a single indexed load, the emitter dispatches full prefixes of at least 64 elements to a 16-element loop. Each iteration issues four independent four-lane loads. Sums merge four wrapping accumulators in a tree. Updates write each block once. The bulk count is `(full - 4) & -16`, leaving one to four whole vectors for the shared epilogue. Its start is relative to the original lower bound. Scalar cleanup still sees the original vector end. Affine sweep folding and expressions that depend on the index keep their original four-lane path.
