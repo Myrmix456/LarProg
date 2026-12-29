@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     ir = (work / "lanes.ll").read_text()
     assert "add <4 x i64>" in ir and "add <4 x i32>" in ir
     assert ir.count("bulk:") >= 2 and "%part3.next" in ir
-    assert "mul <4 x i64>" in ir
+    assert ".prod3.mul = mul i64" in ir
     asm = (work / "lanes.s").read_text()
     if platform.machine().lower() in ("aarch64", "arm64"):
         assert re.search(r"\badd\s+v\d+\.2d\b", asm) and re.search(r"\badd\s+v\d+\.4s\b", asm)

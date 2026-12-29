@@ -161,8 +161,10 @@ task main() -> i64 {
         vary total = 31;
         cycle i < n { total <- total + (dst[i] * a[i] - 5) * 7; i <- i + 1; }
         show total;
+        i <- 3;
+        cycle i < n { b[i] <- dst[i] * a[i]; i <- i + 1; }
         i <- 0;
-        cycle i <= n { show dst[i]; show a[i]; i <- i + 1; }
+        cycle i <= n { show dst[i]; show a[i]; show b[i]; i <- i + 1; }
         n <- read();
     }
     give 0;
@@ -179,11 +181,13 @@ task main() -> i64 {
             if 3 <= i < n:
                 z, x = signed(x - y), signed(x + y)
                 total += (z * x - 5) * 7
-            data.extend([z, x])
+                y = signed(z * x)
+            data.extend([z, x, y])
         expected_pairs.extend([signed(total), *data])
     for flags in (["--compiler=c", "-O3"], ["--no-vectorize", "-O3"], ["-O2"], ["-O3"]):
         ir = build(pairs, *flags)
-        assert ir.count(".part3.pair =") == (3 if len(flags) == 1 else 0)
+        assert ir.count(".part3.pair =") == (2 if len(flags) == 1 else 0)
+        assert ir.count(".prod3.mul =") == (2 if len(flags) == 1 else 0)
         out = sp.check_output([exe], cwd=work, text=True, input=stream, timeout=10)
         assert list(map(int, out.split())) == expected_pairs, flags
 

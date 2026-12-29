@@ -174,6 +174,57 @@ task threshold(t: []ty::Type, c: []mir::Inst, first: i64, write: i64, acc: i64, 
     give minimum;
 }
 
+task add_total(c: []mir::Inst, expr: i64, last: i64, acc: i64, v: text) -> i64 {
+    show v + "old = load i64, ptr " + slot(acc);
+    bind result = finish(c, expr, last, v);
+    show v + "total = add i64 " + v + "old, " + result;
+    show "store i64 " + v + "total, ptr " + slot(acc);
+    give 0;
+}
+
+// NEON has no packed i64 multiply. Expose independent scalar products
+// so the backend can select MADD or pack them if the target supports it.
+task products(key: text, guard: text, lhs: text, rhs: text, dst: text) -> i64 {
+    bind v = "%" + key;
+    show "br i1 " + guard + ", label " + v + "products, label " + v + "scalar";
+    show key + "products:";
+    show v + "i = phi i64 [" + v + "begin, " + v + "check], [" + v + "next, " + v + "products]";
+    vary j = 0;
+    when dst == "" {
+        cycle j < 4 {
+            bind a = v + "prod" + num(j);
+            show a + ".acc = phi i64 [0, " + v + "check], [" + a + ".sum, " + v + "products]";
+            j <- j + 1;
+        }
+    }
+    j <- 0;
+    cycle j < 4 {
+        bind a = v + "prod" + num(j);
+        show a + ".at = add i64 " + v + "i, " + num(j);
+        show a + ".x = getelementptr i64, ptr " + lhs + ", i64 " + a + ".at";
+        show a + ".y = getelementptr i64, ptr " + rhs + ", i64 " + a + ".at";
+        show a + ".l = load i64, ptr " + a + ".x, align 8";
+        show a + ".r = load i64, ptr " + a + ".y, align 8";
+        show a + ".mul = mul i64 " + a + ".l, " + a + ".r";
+        when dst == "" { show a + ".sum = add i64 " + a + ".acc, " + a + ".mul"; }
+        else {
+            show a + ".out = getelementptr i64, ptr " + dst + ", i64 " + a + ".at";
+            show "store i64 " + a + ".mul, ptr " + a + ".out, align 8";
+        }
+        j <- j + 1;
+    }
+    show v + "next = add i64 " + v + "i, 4";
+    show v + "done = icmp eq i64 " + v + "next, " + v + "end";
+    show "br i1 " + v + "done, label " + v + "finish, label " + v + "products";
+    show key + "finish:";
+    when dst == "" {
+        show v + "lo = add i64 " + v + "prod0.sum, " + v + "prod1.sum";
+        show v + "hi = add i64 " + v + "prod2.sum, " + v + "prod3.sum";
+        show v + "sum = add i64 " + v + "lo, " + v + "hi";
+    }
+    give 0;
+}
+
 task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, acc: i64, plan: sweeps::Plan) -> i64 {
     bind minimum = threshold(t, c, first, write, acc, plan);
     when minimum == 0 { give 0; }
@@ -261,8 +312,15 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
             }
         }
         when left != 0 {
-            show "br i1 " + guard + ", label " + v + "dispatch, label " + v + "scalar";
             bind ptr = v + num(c[c[left].x].x) + ".ptr";
+            when op == "mul" {
+                bind emitted = products(key, guard, ptr, other, output);
+                when acc != 0 { bind saved = add_total(c, c[store.y].y, last, acc, v); }
+                show "store i64 " + v + "end, ptr " + slot(id);
+                show "br label " + v + "scalar\n" + key + "scalar:";
+                give 1;
+            }
+            show "br i1 " + guard + ", label " + v + "dispatch, label " + v + "scalar";
             bind generated = vectors::bulk(key, ptr, offset, v + "end", "", other, op, output);
             pred <- v + "rest";
             offset <- v + "offset";
@@ -299,10 +357,7 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
     show key + "finish:";
     when acc != 0 {
         show v + "sum = call i64 @llvm.vector.reduce.add.v4i64(<4 x i64> " + reg(store.y) + ")";
-        show v + "old = load i64, ptr " + slot(acc);
-        bind result = finish(c, c[store.y].y, last, v);
-        show v + "total = add i64 " + v + "old, " + result;
-        show "store i64 " + v + "total, ptr " + slot(acc);
+        bind saved = add_total(c, c[store.y].y, last, acc, v);
     }
     when plan.outer != 0 { show "br label " + v + "resume\n" + key + "resume:"; }
     show "store i64 " + v + "end, ptr " + slot(id);
