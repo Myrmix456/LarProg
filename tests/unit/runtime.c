@@ -69,6 +69,19 @@ static int adaptive_storage(void) {
   }
   lp_flex_set(a, 65536, 0);
   if (lp_flex_get(a, 65536)) return 38;
+  // Keep values in all four words through demotion. Mutate a neighboring
+  // sparse tile as the first tile changes its representation.
+  int64_t expected[512] = {0};
+  for (int i = 0; i < 512; ++i) {
+    int k = (i * 173) % 256;
+    int neighbor = 256 + ((i * 61) % 97) * 2;
+    expected[k] = i < 256 ? k + 1 : 0;
+    expected[neighbor] = i % 3 ? -i : 0;
+    lp_flex_set(a, k, expected[k]);
+    lp_flex_set(a, neighbor, expected[neighbor]);
+    for (int j = 0; j < 512; ++j)
+      if (lp_flex_get(a, j) != expected[j]) return 41;
+  }
   lp_flex_free(a);
   return 0;
 }

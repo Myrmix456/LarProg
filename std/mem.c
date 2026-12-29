@@ -65,7 +65,9 @@ void *lp_heap(int64_t n) { return lp_buffer(n, sizeof(int64_t), NULL); }
 enum { TILE = 256, GROUP = 256, SMALL = 4096, PROMOTE = 128, DEMOTE = 48 };
 typedef struct {
   uint64_t bits[4];
-  unsigned used, capacity;
+  // Byte w counts entries in words [0,w). Dense tiles ignore these counts.
+  uint32_t prefixes;
+  uint16_t used, capacity;
   int64_t items[];
 } Tile;
 typedef struct {
@@ -102,22 +104,26 @@ static unsigned pop64(uint64_t x) {
 
 static uint64_t bit_at(unsigned k) { return UINT64_C(1) << (k % 64); }
 
-// Number of nonzero entries strictly before k in a sparse tile.
+// Change every prefix after k's word in one operation. Each byte stays
+// in [0, PROMOTE] so additions and removals cannot carry or borrow.
+static uint32_t prefix_delta(unsigned k) {
+  return UINT32_C(0x01010100) << (8 * (k / 64));
+}
+
 static unsigned packed_index(const Tile *t, unsigned k) {
-  unsigned rank = pop64(t->bits[k / 64] & (bit_at(k) - 1));
-  for (unsigned w = 0; w < k / 64; ++w)
-    rank += pop64(t->bits[w]);
-  return rank;
+  unsigned before = (t->prefixes >> (8 * (k / 64))) & 255u;
+  return before + pop64(t->bits[k / 64] & (bit_at(k) - 1));
 }
 
 int64_t lp_flex_get(const void *owner, int64_t index) {
   const Flex *f = owner;
   if (f->dense) return f->dense[index];
-  const Group *g = f->directory[index / (TILE * GROUP)];
+  size_t offset = (size_t)index;
+  const Group *g = f->directory[offset / (TILE * GROUP)];
   if (!g) return 0;
-  const Tile *t = g->tiles[index / TILE % GROUP];
+  const Tile *t = g->tiles[offset / TILE % GROUP];
   if (!t) return 0;
-  unsigned k = index % TILE;
+  unsigned k = offset % TILE;
   if (t->capacity == TILE) return t->items[k];
   if (!(t->bits[k / 64] & bit_at(k))) return 0;
   return t->items[packed_index(t, k)];
@@ -146,6 +152,7 @@ static Tile *convert_tile(Tile *old, unsigned capacity) {
     for (unsigned k = 0; k < TILE; ++k)
       if (old->items[k]) {
         t->bits[k / 64] |= bit_at(k);
+        t->prefixes += prefix_delta(k);
         t->items[j++] = old->items[k];
       }
   } else {
@@ -161,30 +168,32 @@ static Tile *convert_tile(Tile *old, unsigned capacity) {
 void lp_flex_set(void *owner, int64_t index, int64_t value) {
   Flex *f = owner;
   if (f->dense) { f->dense[index] = value; return; }
-  Group **entry = &f->directory[index / (TILE * GROUP)];
+  size_t offset = (size_t)index;
+  Group **entry = &f->directory[offset / (TILE * GROUP)];
   if (!*entry) {
     if (!value) return;
     *entry = storage(1, sizeof(Group), 0);
   }
   Group *g = *entry;
-  Tile **slot = &g->tiles[index / TILE % GROUP];
+  Tile **slot = &g->tiles[offset / TILE % GROUP];
   if (!*slot) {
     if (!value) return;
     *slot = new_tile(2);
     ++g->live;
   }
   Tile *t = *slot;
-  unsigned k = index % TILE;
+  unsigned k = offset % TILE;
   if (t->capacity == TILE) {
-    if (!value && t->items[k]) --t->used;
-    if (value && !t->items[k]) ++t->used;
+    t->used += (value != 0) - (t->items[k] != 0);
     t->items[k] = value;
     if (t->used <= DEMOTE) *slot = convert_tile(t, 64);
     return;
   }
   uint64_t mask = bit_at(k);
+  int present = (t->bits[k / 64] & mask) != 0;
+  if (!present && !value) return;
   unsigned pos = packed_index(t, k);
-  if (t->bits[k / 64] & mask) {
+  if (present) {
     if (value) { t->items[pos] = value; return; }
     if (--t->used == 0) {
       free(t);
@@ -193,15 +202,18 @@ void lp_flex_set(void *owner, int64_t index, int64_t value) {
       return;
     }
     t->bits[k / 64] &= ~mask;
-    memmove(t->items + pos, t->items + pos + 1, (t->used - pos) * sizeof(int64_t));
+    t->prefixes -= prefix_delta(k);
+    if (pos < t->used)
+      memmove(t->items + pos, t->items + pos + 1, (t->used - pos) * sizeof(int64_t));
     if (t->capacity > 2 && t->used <= t->capacity / 4)
       *slot = convert_tile(t, t->capacity / 2);
-  } else if (value) {
+  } else {
     if (t->used == t->capacity)
       *slot = t = convert_tile(t, t->capacity * 2);
     if (pos < t->used)
       memmove(t->items + pos + 1, t->items + pos, (t->used - pos) * sizeof(int64_t));
     t->bits[k / 64] |= mask;
+    t->prefixes += prefix_delta(k);
     t->items[pos] = value;
     if (++t->used == PROMOTE) *slot = convert_tile(t, TILE);
   }
