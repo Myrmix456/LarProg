@@ -1,0 +1,93 @@
+// Decide per function specialization. A flex owner has no observable
+// pointer or slice. Every access must go through checked get/set calls.
+use mir;
+use types as ty;
+use symbols as sy;
+
+task eligible(t: []ty::Type, c: []mir::Inst, init: i64) -> bool {
+    bind alloc_row = c[init].y;
+    bind row = c[alloc_row];
+    when row.op != "heap" { give false; }
+    when alloc_row + 1 != init { give false; }
+    when t[row.id].a != ty::Int { give false; }
+    bind size = c[row.y];
+    when size.next != 0 { give false; }
+    when size.op == "imm" { when size.x < 4096 { give false; } }
+    give true;
+}
+
+// Keep simple linear fills contiguous for native loads, SIMD and bulk I/O.
+task linear(s: []sy::Info, steps: []i64, fn: i64, access: i64) -> bool {
+    bind stmt = s[access].parent;
+    when s[stmt].kind != "assign" { give false; }
+    when s[stmt].child != access { give false; }
+    bind index = s[s[access].child].next;
+    when s[index].kind != "name" { give false; }
+    give steps[s[index].ref] == fn;
+}
+
+pub task classify(s: []sy::Info, t: []ty::Type, c: []mir::Inst, fn: i64,
+                  slots: mut []i64, steps: mut []i64) -> i64 {
+    vary p = fn + 1;
+    vary found = false;
+    cycle c[p].op != "end" {
+        bind row = c[p];
+        when row.op == "init" {
+            slots[row.x] <- 0;
+            when eligible(t, c, p) {
+                slots[row.x] <- 1;
+                found <- true;
+            }
+        }
+        when row.op == "store" {
+            bind dest = c[row.x];
+            bind value = c[row.y];
+            when dest.op == "slot" {
+                when value.op == "binary" {
+                    vary unit = value.z == 43;
+                    when value.z == 45 { unit <- true; }
+                    when unit {
+                        bind left = c[value.x];
+                        bind right = c[value.y];
+                        when left.op == "load" {
+                            when left.x == dest.x {
+                                when right.op == "imm" {
+                                    when right.x == 1 { steps[dest.x] <- fn; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        p <- p + 1;
+    }
+    when !found { give 0; }
+    p <- fn + 1;
+    cycle c[p].op != "end" {
+        bind row = c[p];
+        when sy::either(row.op, "slot", "address") { slots[row.x] <- 0; }
+        when row.op == "load" {
+            when slots[row.x] != 0 {
+                bind parent = s[row.node].parent;
+                vary safe = false;
+                when s[parent].kind == "index" {
+                    when s[parent].child == row.node {
+                        safe <- !linear(s, steps[:], fn, parent);
+                    }
+                }
+                when c[p + 1].op == "len" { when c[p + 1].y == p { safe <- true; } }
+                when !safe { slots[row.x] <- 0; }
+            }
+        }
+        p <- p + 1;
+    }
+    give 0;
+}
+
+pub task indexed(c: []mir::Inst, i: i64, slots: []i64) -> bool {
+    when c[i].op != "index.ptr" { give false; }
+    bind base = c[c[i].x];
+    when base.op != "load" { give false; }
+    give slots[base.x] != 0;
+}

@@ -102,6 +102,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
 
         sp.run([larc, "build", root / "benchmarks/sparse.larp", "-O3"],
                cwd=work, check=True, timeout=120)
-        out = sp.check_output([work / "sparse"], input="1\n16777216\n1024\n", text=True,
-                              preexec_fn=restrict_address_space, timeout=30)
-        assert int(out) == sum(range(1, 2**24, 1024))
+        for mode in (1, 2):
+            out = sp.check_output([work / "sparse"], input=f"{mode}\n16777216\n1024\n", text=True,
+                                  preexec_fn=restrict_address_space, timeout=30)
+            assert int(out) == sum(range(1, 2**24, 1024))

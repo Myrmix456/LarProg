@@ -6,6 +6,7 @@ use mir;
 use decimal;
 use vectors;
 use autovec;
+use storage;
 
 task num(n: i64) -> text { give decimal::num(n); }
 
@@ -71,6 +72,10 @@ task declarations(standalone: bool) -> i64 {
     show "declare ptr @lp_claim_typed(ptr,i64,i64,ptr)";
     show "declare void @lp_return(ptr,ptr,i64)";
     show "declare ptr @lp_buffer(i64,i64,ptr)";
+    show "declare ptr @lp_flex_new(i64)";
+    show "declare i64 @lp_flex_get(ptr,i64)";
+    show "declare void @lp_flex_set(ptr,i64,i64)";
+    show "declare void @lp_flex_free(ptr)";
     show "declare ptr @lp_local_buffer(ptr,i64,i64,ptr)";
     show "declare void @lp_local_release(ptr,ptr)";
     show "declare ptr @lp_arena_typed(i64,i64)";
@@ -442,7 +447,7 @@ task input_scalar(n: text, dst: text, src: text, index: text, key: text) -> i64 
     give 0;
 }
 
-task sequence(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64) -> i64 {
+task sequence(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, flexible: bool) -> i64 {
     bind r = c[i];
     bind n = num(i);
     bind dst = val(i) + " = ";
@@ -483,6 +488,7 @@ task sequence(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64) -> i64 {
         show "outside" + n + ":";
         show "call void @lp_bounds(i64 " + val(r.y) + ", i64 " + size + ")";
         show "unreachable\nindexed" + n + ":";
+        when flexible { give 0; }
         show dst + "getelementptr " + kind(t, r.id) + ", ptr " + data + ", i64 " + val(r.y);
         give 0;
     }
@@ -582,7 +588,7 @@ task release(t: []ty::Type, r: mir::Inst, n: text, reuse: bool) -> i64 {
     give 0;
 }
 
-task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bool) -> i64 {
+task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bool, slots: []i64) -> i64 {
     bind r = c[i];
     bind op = r.op;
     bind n = num(i);
@@ -599,6 +605,14 @@ task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bo
     when op == "load" { show dst + "load " + name + ", ptr " + slot(r.x); give 0; }
     when sy::either(op, "slot", "address") { show dst + "getelementptr i8, ptr " + slot(r.x) + ", i64 0"; give 0; }
     when op == "init" { show "store " + name + " " + b + ", ptr " + slot(r.x); give 0; }
+    when sy::either(op, "store", "deref") {
+        when storage::indexed(c, r.x, slots) {
+            bind args = "(ptr %data" + x + ", i64 " + val(c[r.x].y);
+            when op == "store" { show "call void @lp_flex_set" + args + ", i64 " + b + ")"; }
+            else { show dst + "call i64 @lp_flex_get" + args + ")"; }
+            give 0;
+        }
+    }
     when op == "store" { show "store " + name + " " + b + ", ptr " + a; give 0; }
     when op == "materialize" { show "store " + name + " " + a + ", ptr " + val(i); give 0; }
     when op == "deref" { show dst + "load " + name + ", ptr " + a; give 0; }
@@ -633,13 +647,30 @@ task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bo
         show dst + "getelementptr " + kind(t, c[r.x].id) + ", ptr " + a + ", i64 0, i32 " + num(r.y);
         give 0;
     }
-    when sy::either(op, "len", "bytes") { give sequence(t, c, i, inputs); }
-    when sy::either(op, "slice", "scalar") { give sequence(t, c, i, inputs); }
-    when sy::either(op, "edit", "borrow") { give sequence(t, c, i, inputs); }
-    when op == "index.ptr" { give sequence(t, c, i, inputs); }
+    when sy::either(op, "len", "bytes") { give sequence(t, c, i, inputs, false); }
+    when sy::either(op, "slice", "scalar") { give sequence(t, c, i, inputs, false); }
+    when sy::either(op, "edit", "borrow") { give sequence(t, c, i, inputs, false); }
+    when op == "index.ptr" { give sequence(t, c, i, inputs, storage::indexed(c, i, slots)); }
+    when op == "heap" {
+        when c[i + 1].op == "init" {
+            when slots[c[i + 1].x] != 0 {
+                show "%buf" + n + " = call ptr @lp_flex_new(i64 " + b + ")";
+                show "%pair" + n + " = insertvalue {ptr,i64} poison, ptr %buf" + n + ", 0";
+                show dst + "insertvalue {ptr,i64} %pair" + n + ", i64 " + b + ", 1";
+                give 0;
+            }
+        }
+    }
     when sy::either(op, "arena", "heap") { give allocate(t, c, i, reuse); }
     when sy::either(op, "alloc", "allocator") { give allocate(t, c, i, reuse); }
-    when op == "release" { give release(t, r, n, reuse); }
+    when op == "release" {
+        when slots[r.x] != 0 {
+            show "%raw" + n + " = load ptr, ptr " + slot(r.x);
+            show "call void @lp_flex_free(ptr %raw" + n + ")";
+            give 0;
+        }
+        give release(t, r, n, reuse);
+    }
     when op == "clear" { show "store " + name + " zeroinitializer, ptr " + slot(r.x); give 0; }
     give 1;
 }
@@ -667,8 +698,11 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
     vary reset = false;
     vary reuse = false;
     vary inputs = heap(len(s));
+    vary slots = heap(len(s));
+    vary steps = heap(len(s));
     cycle i < len(c) {
         when sy::function(c[i].op) {
+            bind selected = storage::classify(s, t[:], c, i, edit(slots), edit(steps));
             when !standalone { reset <- local_text(t[:], c, i); }
             reuse <- loop_heap(s, c, i);
             bind kernel = vectors::kernel(s, t[:], c, i, simd_root);
@@ -704,11 +738,11 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             }
             when vectorize {
                 when c[i].op == "jump" {
-                    bind vector = autovec::attempt(s, t[:], c, i);
+                    bind vector = autovec::attempt(s, t[:], c, i, slots[:]);
                     when vector == 2 { reduction <- true; }
                 }
             }
-            bind failed = instruction(t[:], c, i, inputs[:], reuse);
+            bind failed = instruction(t[:], c, i, inputs[:], reuse, slots[:]);
             when failed != 0 { give 1; }
             i <- i + 1;
         }

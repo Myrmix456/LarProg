@@ -6,6 +6,7 @@ use decimal;
 use symbols as sy;
 use sweeps;
 use vectors;
+use storage;
 
 task num(x: i64) -> text { give decimal::num(x); }
 task slot(x: i64) -> text { give "%a" + num(x); }
@@ -366,7 +367,7 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
     give 1;
 }
 
-pub task attempt(s: []sy::Info, t: []ty::Type, c: []mir::Inst, start: i64) -> i64 {
+pub task attempt(s: []sy::Info, t: []ty::Type, c: []mir::Inst, start: i64, slots: []i64) -> i64 {
     when start + 14 >= len(c) { give 0; }
     when c[start + 1].op != "label" { give 0; }
     when c[start + 1].x != c[start].x { give 0; }
@@ -408,7 +409,10 @@ pub task attempt(s: []sy::Info, t: []ty::Type, c: []mir::Inst, start: i64) -> i6
     vary indexed = false;
     cycle c[p].op != "store" {
         when !legal(t, c, p, id) { give 0; }
-        when c[p].op == "index.ptr" { indexed <- true; }
+        when c[p].op == "index.ptr" {
+            when storage::indexed(c, p, slots) { give 0; }
+            indexed <- true;
+        }
         when scalar(c[p], acc) { give 0; }
         p <- p + 1;
     }
