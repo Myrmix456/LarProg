@@ -12,6 +12,8 @@ Use `--compiler=c` to compare against the C implementation or `--compiler=larpro
 
 ## CPU vectors and circular indexing
 
+For `sum4`, `add4` and ordinary reductions whose vectorized core is a single indexed load, the emitter dispatches full prefixes of at least 64 elements to a 16-element loop. Each iteration issues four independent four-lane loads. Sums merge four wrapping accumulators in a tree. Updates write each block once. The bulk count is `(full - 4) & -16`, leaving one to four whole vectors for the shared epilogue. Its start is relative to the original lower bound. Scalar cleanup still sees the original vector end. Affine sweep folding and expressions that depend on the index keep their original four-lane path.
+
 The checker identifies [std.simd](../std/simd.larp) by path. The [vector emitter](vectors.larp) checks the module scope and signatures of three internal kernels. It lowers full blocks of four elements to LLVM vector operations. The C seed runs the scalar LarProg bodies. Changes to the kernel contracts must update both implementations. Public wrappers validate arguments and handle the final zero to three elements. A slice only needs the alignment of one i64, including a view starting at an odd offset.
 
 The cycle generator keeps four residues in 32-bit lanes. With a modulus of at most 2³¹ − 1, the difference between the next value and the modulus fits a signed lane even if the addition wrapped across the sign bit. The emitter widens each result to i64 before storing. The x86-64 backend can split wider vectors into SSE2 instructions. This path requires no GPU or additional worker threads.

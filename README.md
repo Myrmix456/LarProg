@@ -395,7 +395,7 @@ Import a module with `use std.string;` and call a public task with `string::pars
 | Module | Operations |
 |---|---|
 | [std.collections](std/collections.larp) | Reverse, sum, sort in place and traverse circular buffers with a positive or negative stride |
-| [std.simd](std/simd.larp) | Sum an i64 slice, add a scalar in place or generate a modular sequence using four CPU lanes |
+| [std.simd](std/simd.larp) | Sum i64 slices, compute a checked dot product, add a scalar in place or generate a modular sequence |
 | [std.mem](std/mem.larp) | Fill and copy typed slices |
 | [std.math](std/math.larp) | Integer bounds, min, max and checked clamp |
 | [std.string](std/string.larp) | Prefix and suffix checks, decimal integer parsing |
@@ -737,6 +737,22 @@ task scale(values: mut []i64, factor: i64) -> i64 {
 For eligible updates and sums, the compiler checks bounds and potential overlap before processing four elements at a time. The original loop handles the tail. It also handles inputs that fail the runtime checks. For repeated passes, the compiler can combine independent affine updates when no intermediate value is observable.
 
 Use `larc build file.larp -O3 --emit-ir --emit-asm` to inspect the output. Add `--no-vectorize` for a control build with the same LLVM optimization level. See [eligibility and safety checks](bootstrap/LLVM.md#automatic-loop-vectorization).
+
+#### Choosing a block size
+
+For direct sums, the compiler uses four independent vector accumulators when the checked range reaches 64 elements. Each block consumes 16 elements. Smaller ranges keep the four-lane loop or the scalar path. The same block strategy is available in `std.simd::sum` and `std.simd::add_scalar`. The [size benchmark](benchmarks/sizes.py) measures time inside the program across the thresholds.
+
+```bash
+python benchmarks/sizes.py build/native/compiler/larc --sizes 11 12 63 64 65 4096 4194304
+```
+
+`simd::dot(xs, ys)` returns `Result[i64, text]`. Equal-length slices may overlap. Two empty slices yield zero. Different lengths return an error before any multiplication. Arithmetic wraps modulo 2⁶⁴.
+
+#### Large buffers on ARM64
+
+On Linux ARM64 with 4 KiB pages, the runtime asks the kernel to consider transparent huge pages for heap buffers of at least 8 MiB. Only complete, aligned 2 MiB regions inside the allocation receive the hint. The kernel can ignore it. Set `LARPROG_THP=0` to skip this hint. The runtime keeps the usual allocator and zero-initialization semantics.
+
+In the [first paired ARM64 run](benchmarks/results/arm64-pages.md), the 32 MiB strided scan took 14.297 ms with the hint and 32.481 ms without it. Median minor page faults dropped from 8,262 to 597. Peak resident memory was 33.176 MiB and 33.117 MiB respectively. The effect depends on kernel policy and available memory.
 
 #### Repeated array passes
 
