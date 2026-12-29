@@ -1,5 +1,6 @@
 """Verify native execution and loader dependencies without the C runtime."""
 from pathlib import Path
+import platform
 import struct
 import subprocess
 import sys
@@ -10,11 +11,11 @@ larc = Path(sys.argv[1]).resolve()
 windows = sys.platform == "win32"
 
 
-def inspect_image(path):
+def inspect_image(path, arm=False):
     data = path.read_bytes()
     if data.startswith(b"\x7fELF"):
         assert data[4:6] == b"\x02\x01"
-        assert struct.unpack_from("<H", data, 18)[0] == 62
+        assert struct.unpack_from("<H", data, 18)[0] == (183 if arm else 62)
         start, = struct.unpack_from("<Q", data, 32)
         size, count = struct.unpack_from("<HH", data, 54)
         kinds = {struct.unpack_from("<I", data, start + size*i)[0] for i in range(count)}
@@ -59,6 +60,8 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         run(larc, "build", example, "--freestanding", "--target", other, "-O2")
         image = work / ("freestanding" if windows else "freestanding.exe")
         inspect_image(image)
+        run(larc, "build", example, "--freestanding", "--target", "aarch64-linux", "-O2")
+        inspect_image(work / "freestanding", arm=True)
 
     for opt in ("-O0", "-O3"):
         run(larc, "build", example, "--freestanding", opt, "--emit-ir")
@@ -67,7 +70,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         for symbol in ("@main(", "@lp_mark(", "@lp_reset(", "@lp_set_args(",
                        "@lp_buffer(", "@lp_input(", "@lp_concat(", "@lp_read("):
             assert symbol not in ir, symbol
-        inspect_image(program)
+        inspect_image(program, arm=platform.machine().lower() in ("aarch64", "arm64"))
         assert run(program).stdout == b"LarProg\n42\n"
 
     src = work / "case.larp"

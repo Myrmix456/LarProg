@@ -27,7 +27,7 @@ record Options {
 task usage(status: i64) -> i64 {
     show "larc build|run|check|fmt FILE.larp [-O0|-O1|-O2|-O3|-Os]";
     show "  [--compiler=larprog|c] [--profile] [--freestanding] [--emit-obj] [--link FILE]";
-    show "  [--emit-ir] [--emit-asm] [--no-vectorize] [--target x86_64-linux|x86_64-windows]";
+    show "  [--emit-ir] [--emit-asm] [--no-vectorize] [--target x86_64-linux|x86_64-windows|aarch64-linux]";
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
@@ -38,6 +38,7 @@ task usage(status: i64) -> i64 {
 
 task native() -> text {
     when h::windows() { give "x86_64-windows"; }
+    when h::arm64() { give "aarch64-linux"; }
     give "x86_64-linux";
 }
 
@@ -146,7 +147,9 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
         when o.first < len(args) { give Err(msg); }
     }
     when o.object { when o.linked > 0 { give Err(""); } }
-    when o.target != "x86_64-windows" { when o.target != "x86_64-linux" { give Err(""); } }
+    when o.target != "x86_64-windows" {
+        when o.target != "x86_64-linux" { when o.target != "aarch64-linux" { give Err(""); } }
+    }
     when running { when o.target != native() { give Err(""); } }
     when o.profiling { when o.seed { give Err("--profile requires --compiler=larprog"); } }
     when o.no_vectorize {

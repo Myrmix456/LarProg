@@ -1,4 +1,4 @@
-// x86-64 process entry and output without a C runtime.
+// Process entry and output without a C runtime.
 #include "../compiler/include/utf8.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -19,6 +19,30 @@ static int64_t output(int fd, const char *p, size_t size) {
   if (!WriteFile(GetStdHandle(fd == 1 ? -11u : -12u), p, (unsigned)size, &n,
                  NULL))
     return -1;
+  return n;
+}
+#elif defined(__linux__) && defined(__aarch64__)
+// Linux arm64 passes syscall arguments in x0..x5 and the number in x8.
+static _Noreturn void finish(int code) {
+  register long status __asm__("x0") = code;
+  register long nr __asm__("x8") = 93;
+  __asm__ volatile("svc #0" : : "r"(status), "r"(nr) : "memory", "cc");
+  __builtin_unreachable();
+}
+__asm__(".text\n.globl _start\n_start:\n"
+        "bl lp_start\nmov x8,#93\nsvc #0\nbrk #0\n");
+
+static int64_t output(int fd, const char *p, size_t size) {
+  long n;
+  do {
+    register long result __asm__("x0") = fd;
+    register const char *buf __asm__("x1") = p;
+    register size_t count __asm__("x2") = size;
+    register long nr __asm__("x8") = 64;
+    __asm__ volatile("svc #0" : "+r"(result) : "r"(buf), "r"(count), "r"(nr)
+                     : "memory", "cc");
+    n = result;
+  } while (n == -4);
   return n;
 }
 #else

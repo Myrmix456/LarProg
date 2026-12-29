@@ -18,7 +18,11 @@
 #define MKDIR(d) mkdir(d, 0700)
 #define PID getpid
 #define RMDIR rmdir
+#if defined(__linux__) && defined(__aarch64__)
+#define HOST "aarch64-linux"
+#else
 #define HOST "x86_64-linux"
+#endif
 #define EXT ""
 #endif
 #define IS(a, b) (strcmp(a, b) == 0)
@@ -107,7 +111,7 @@ static void check_freestanding(void) {
 static int usage(int rc) {
   puts("larc build|run|check|fmt FILE.larp [-O0|-O1|-O2|-O3|-Os]\n"
        "  [--compiler=larprog|c] [--freestanding] [--emit-obj] [--link FILE] [--emit-ir] [--emit-asm] [--target "
-       "x86_64-linux|x86_64-windows]\n"
+       "x86_64-linux|x86_64-windows|aarch64-linux]\n"
        "larc run FILE.larp [options] -- [arguments...]\n"
        "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]\nlarc test | --version | "
        "--help\nfmt writes to stdout. build writes to "
@@ -173,7 +177,8 @@ int main(int argc, char **argv) {
   if (object && linked)
     return usage(1);
   bool win = IS(target, "x86_64-windows");
-  if ((!win && !IS(target, "x86_64-linux")) || (run && !IS(target, HOST)))
+  bool arm = IS(target, "aarch64-linux");
+  if ((!win && !arm && !IS(target, "x86_64-linux")) || (run && !IS(target, HOST)))
     return usage(1);
   const char *base = file;
   for (const char *p = file; *p; p++)
@@ -274,7 +279,7 @@ int main(int argc, char **argv) {
 #ifdef USE_ZIG
   args[n++] = "cc";
   args[n++] = "-target";
-  args[n++] = win ? "x86_64-windows-gnu" : "x86_64-linux-gnu";
+  args[n++] = win ? "x86_64-windows-gnu" : arm ? "aarch64-linux-gnu" : "x86_64-linux-gnu";
 #else
   if (!IS(target, HOST)) {
     fputs("cross compilation requires Zig\n", stderr);

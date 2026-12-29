@@ -129,6 +129,13 @@ int64_t larhost_exec(int64_t mode, const char *path) {
 }
 
 int64_t larhost_zig(void) { return HAS_ZIG; }
+int64_t larhost_arm64(void) {
+#if defined(__linux__) && defined(__aarch64__)
+  return 1;
+#else
+  return 0;
+#endif
+}
 #ifdef _WIN32
 int64_t larhost_windows(void) { return 1; }
 int64_t larhost_pid(void) { return _getpid(); }

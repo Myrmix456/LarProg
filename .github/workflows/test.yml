@@ -41,6 +41,8 @@ jobs:
         include:
           - os: ubuntu-24.04
             config: Debug
+          - os: ubuntu-24.04-arm
+            config: Release
           - os: windows-2022
             config: Release
     runs-on: ${{ matrix.os }}
@@ -52,14 +54,30 @@ jobs:
         with:
           python-version: "3.12"
       - name: Configure Linux with sanitizers
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-24.04'
         run: cmake -S . -B build -DCMAKE_C_COMPILER=clang -DLP_CC=/usr/bin/clang -DSANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
+      - name: Configure native AArch64 Linux
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          test "$(uname -m)" = aarch64
+          cmake -S . -B build -DCMAKE_C_COMPILER=clang -DLP_CC=/usr/bin/clang -DCMAKE_BUILD_TYPE=Release
       - name: Configure Windows
         if: runner.os == 'Windows'
         run: cmake -S . -B build -A x64 -DLP_CC="C:/Program Files/LLVM/bin/clang.exe"
       - run: cmake --build build --config ${{ matrix.config }} --parallel 3
       - name: Run reference and integration suites
         run: ctest --test-dir build -C ${{ matrix.config }} -E "^bootstrap/stage4$" -j 3 --output-on-failure
+      - name: Measure native ARM64 loops
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          python3 benchmarks/run.py build/compiler/larc LP LP-base Rust --clang --case array --case large --case map --case reduce --runs 30 --output build/arm64.json
+          python3 benchmarks/report.py build/arm64.json --output build/arm64.md
+          cat build/arm64.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-24.04-arm'
+        with:
+          name: arm64-arrays
+          path: build/arm64.*
       - name: Compare both generations in two independent trees
         run: cmake --build build --config ${{ matrix.config }} --target stage4
       - name: Publish platform verification report

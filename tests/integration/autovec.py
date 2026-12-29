@@ -1,5 +1,6 @@
 """Ordinary loops must vectorize by shape, independently of names and std.simd."""
 from pathlib import Path
+import platform
 import re
 import subprocess as sp
 import sys
@@ -97,7 +98,9 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
             assert ".post.scaled = mul i64" in ir and ".indices = phi <4 x i64>" in ir
         else:
             assert not re.search(r"^av\d+\.body:", ir, re.M)
-    assert re.search(r"\bv?paddq\b", (work / "plain.s").read_text())
+    arm = platform.machine().lower() in ("aarch64", "arm64")
+    pattern = r"\badd\s+v\d+\.2d\b" if arm else r"\bv?paddq\b"
+    assert re.search(pattern, (work / "plain.s").read_text())
 
     for start, stop in ((-1, 8), (0, 35)):
         proc = sp.run([exe], cwd=work, input=f"1\n{start}\n{stop}\n1\n",

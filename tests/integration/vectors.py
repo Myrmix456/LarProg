@@ -1,5 +1,6 @@
 """Compare scalar seed and SIMD backend on unaligned slices and tails."""
 from pathlib import Path
+import platform
 import re
 import subprocess as sp
 import sys
@@ -63,7 +64,10 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     ir = (work / "lanes.ll").read_text()
     assert "add <4 x i64>" in ir and "add <4 x i32>" in ir
     asm = (work / "lanes.s").read_text()
-    assert re.search(r"\bv?paddq\b", asm) and re.search(r"\bv?paddd\b", asm)
+    if platform.machine().lower() in ("aarch64", "arm64"):
+        assert re.search(r"\badd\s+v\d+\.2d\b", asm) and re.search(r"\badd\s+v\d+\.4s\b", asm)
+    else:
+        assert re.search(r"\bv?paddq\b", asm) and re.search(r"\bv?paddd\b", asm)
 
     (work / "stride.larp").write_text("""use std.collections as seq;
 task main() -> i64 {
