@@ -43,9 +43,10 @@ task splat32(name: text, value: text) -> i64 {
 // Called only for a nonempty four-lane prefix. Keep at least one full
 // vector for the common epilogue so its loop always has a positive trip
 // count. Four independent sums break the dependency chain on long inputs.
-pub task bulk(key: text, ptr: text, begin: text, end: text, delta: text) -> i64 {
+pub task bulk(key: text, ptr: text, begin: text, end: text, delta: text,
+              other: text, op: text, dst: text) -> i64 {
     bind v = "%" + key;
-    bind sum = delta == "";
+    bind sum = dst == "";
     show key + "dispatch:";
     show v + "size = sub i64 " + end + ", " + begin;
     show v + "long = icmp uge i64 " + v + "size, 64";
@@ -64,15 +65,36 @@ pub task bulk(key: text, ptr: text, begin: text, end: text, delta: text) -> i64 
         }
     }
     show v + "base = getelementptr i64, ptr " + ptr + ", i64 " + v + "cursor";
+    when other != "" {
+        show v + "rhs = getelementptr i64, ptr " + other + ", i64 " + v + "cursor";
+        when !sum { show v + "target = getelementptr i64, ptr " + dst + ", i64 " + v + "cursor"; }
+    }
     j <- 0;
     cycle j < 4 {
         bind a = v + "part" + decimal::num(j);
         show a + ".ptr = getelementptr i64, ptr " + v + "base, i64 " + decimal::num(4 * j);
         show a + ".data = load <4 x i64>, ptr " + a + ".ptr, align 8";
-        vary term = delta;
-        when sum { term <- a; }
-        show a + ".next = add <4 x i64> " + term + ", " + a + ".data";
-        when !sum { show "store <4 x i64> " + a + ".next, ptr " + a + ".ptr, align 8"; }
+        vary value = a + ".data";
+        vary output = a + ".ptr";
+        when other != "" {
+            bind offset = decimal::num(4 * j);
+            show a + ".rptr = getelementptr i64, ptr " + v + "rhs, i64 " + offset;
+            show a + ".right = load <4 x i64>, ptr " + a + ".rptr, align 8";
+            show a + ".pair = " + op + " <4 x i64> " + value + ", " + a + ".right";
+            value <- a + ".pair";
+            when !sum {
+                output <- a + ".out";
+                show output + " = getelementptr i64, ptr " + v + "target, i64 " + offset;
+            }
+        }
+        when sum { show a + ".next = add <4 x i64> " + a + ", " + value; }
+        else {
+            when delta != "" {
+                show a + ".next = add <4 x i64> " + delta + ", " + value;
+                value <- a + ".next";
+            }
+            show "store <4 x i64> " + value + ", ptr " + output + ", align 8";
+        }
         j <- j + 1;
     }
     show v + "bump = add i64 " + v + "cursor, 16";
@@ -123,7 +145,9 @@ pub task emit(c: []mir::Inst, start: i64, k: text) -> i64 {
         show "br i1 %empty, label %exit, label %dispatch";
         vary term = "";
         when k == "add4" { term <- "%delta"; }
-        bind generated = bulk("", "%ptr", "0", "%end", term);
+        vary dst = "";
+        when k == "add4" { dst <- "%ptr"; }
+        bind generated = bulk("", "%ptr", "0", "%end", term, "", "", dst);
         show "body:";
         show "%i = phi i64 [%offset, %rest], [%next, %body]";
         when k == "sum4" { show "%acc = phi <4 x i64> [%partial, %rest], [%sum, %body]"; }

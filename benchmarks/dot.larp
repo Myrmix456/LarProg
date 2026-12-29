@@ -1,0 +1,49 @@
+use std.simd;
+use std.time;
+
+task clock() -> i64 {
+    match time::monotonic_us() {
+        Ok(t) { give t; }
+        Err(msg) { give -1; }
+    }
+}
+
+task main() -> i64 {
+    bind library = read() == 1;
+    bind n = read();
+    bind rounds = read();
+    vary a = heap(n);
+    vary b = heap(n);
+    vary i = 0;
+    cycle i < n {
+        a[i] <- i;
+        b[i] <- i + 1;
+        i <- i + 1;
+    }
+    vary pass = 0;
+    vary total = 0;
+    bind start = clock();
+    cycle pass < rounds {
+        bind at = pass % n;
+        a[at] <- a[at] + 1;
+        when library {
+            match simd::dot(a[:], b[:]) {
+                Ok(product) { total <- total + product; }
+                Err(msg) { give 3; }
+            }
+        } else {
+            i <- 0;
+            cycle i < n {
+                total <- total + a[i] * b[i];
+                i <- i + 1;
+            }
+        }
+        pass <- pass + 1;
+    }
+    bind stop = clock();
+    when start < 0 { give 1; }
+    when stop <= start { give 2; }
+    show total;
+    show stop - start;
+    give 0;
+}

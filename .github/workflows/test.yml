@@ -86,11 +86,13 @@ jobs:
           driver=build/compiler/larc
           if [[ "$RUNNER_OS" == Windows ]]; then driver=build/compiler/Release/larc.exe; fi
           python benchmarks/sizes.py "$driver" --output build/sizes.json | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "### Dot products" | tee -a "$GITHUB_STEP_SUMMARY"
+          python benchmarks/sizes.py "$driver" --dot --output build/sizes-dot.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
           name: sizes-${{ matrix.os }}
-          path: build/sizes.json
+          path: build/sizes*.json
           if-no-files-found: error
       - name: Compare both generations in two independent trees
         run: cmake --build build --config ${{ matrix.config }} --target stage4

@@ -240,12 +240,30 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
     vary offset = v + "begin";
     vary partial = "zeroinitializer";
     when plan.outer == 0 {
-        vary direct = false;
-        when acc != 0 { when c[last].op == "deref" { direct <- true; } }
-        when direct {
+        // Only direct, unit-stride loads can skip ahead without advancing
+        // the vector of indices. Existing bounds and alias guards dominate
+        // both loops. Read-only operands are allowed to overlap.
+        vary left = 0;
+        vary other = "";
+        vary op = "add";
+        vary output = "";
+        bind expr = c[last];
+        when acc != 0 { when expr.op == "deref" { left <- last; } }
+        when expr.op == "binary" {
+            when c[expr.x].op == "deref" {
+                when c[expr.y].op == "deref" {
+                    left <- expr.x;
+                    other <- v + num(c[c[expr.y].x].x) + ".ptr";
+                    when expr.z == 45 { op <- "sub"; }
+                    when expr.z == 42 { op <- "mul"; }
+                    when acc == 0 { output <- v + num(dst.x) + ".ptr"; }
+                }
+            }
+        }
+        when left != 0 {
             show "br i1 " + guard + ", label " + v + "dispatch, label " + v + "scalar";
-            bind ptr = v + num(c[c[last].x].x) + ".ptr";
-            bind generated = vectors::bulk(key, ptr, offset, v + "end", "");
+            bind ptr = v + num(c[c[left].x].x) + ".ptr";
+            bind generated = vectors::bulk(key, ptr, offset, v + "end", "", other, op, output);
             pred <- v + "rest";
             offset <- v + "offset";
             partial <- v + "partial";

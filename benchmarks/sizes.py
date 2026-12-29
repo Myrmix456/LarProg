@@ -13,11 +13,26 @@ DEFAULT = [3, 4, 7, 8, 11, 12, 15, 16, 31, 32, 63, 64, 65, 79, 80, 81,
            128, 257, 1024, 8192, 131072, 524288, 4194304]
 
 
+def expected_checksum(n, rounds, dot):
+    if not dot:
+        return rounds * n * (n - 1) // 2 + rounds * (rounds + 1) // 2
+    # Initial dot is sum(i * (i+1)). Every increment at i contributes
+    # i+1 to this and all subsequent passes, including complete wraps.
+    full, tail = divmod(rounds, n)
+    triangular = n * (n + 1) // 2
+    value = rounds * n * (n - 1) * (n + 1) // 3
+    value += full * n * (n + 1) * (n + 2) // 6
+    value += triangular * (n * full * (full - 1) // 2 + tail * full)
+    value += tail * (tail + 1) * (tail + 2) // 6
+    return (value + 2**63) % 2**64 - 2**63
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("larc", type=Path)
     parser.add_argument("--sizes", nargs="+", type=int, default=DEFAULT)
     parser.add_argument("--runs", type=int, default=6)
+    parser.add_argument("--dot", action="store_true", help="measure two-input dot products")
     parser.add_argument("--output", type=Path, default=Path("build/sizes.json"))
     args = parser.parse_args()
     if args.runs < 1 or len(set(args.sizes)) != len(args.sizes) or any(
@@ -25,21 +40,22 @@ def main():
         parser.error("use positive runs and unique sizes between 1 and 16777216")
     larc = args.larc.resolve()
     results = {"machine": machine(), "tools": versions(["LP"], larc),
-               "runs": args.runs, "cases": {}}
+               "runs": args.runs, "operation": "dot" if args.dot else "sum", "cases": {}}
     with tempfile.TemporaryDirectory() as tmp:
         binaries = {}
         for name, flags in (("auto", []), ("base", ["--no-vectorize"])):
             folder = Path(tmp) / name
             folder.mkdir()
-            sp.run([larc, "build", Path(__file__).with_suffix(".larp").resolve(),
+            source = Path(__file__).with_name("dot.larp" if args.dot else "sizes.larp").resolve()
+            sp.run([larc, "build", source,
                     "-O3", *flags], cwd=folder, check=True, timeout=120)
-            binaries[name] = folder / ("sizes.exe" if os.name == "nt" else "sizes")
+            binaries[name] = folder / (source.stem + (".exe" if os.name == "nt" else ""))
         binaries["library"] = binaries["auto"]
         print("| elements | auto ns/item | base ns/item | std.simd ns/item |")
         print("| ---: | ---: | ---: | ---: |")
         for n in args.sizes:
             rounds = max(2, (2**21 + n - 1) // n)
-            expected = rounds * n * (n - 1) // 2 + rounds * (rounds + 1) // 2
+            expected = expected_checksum(n, rounds, args.dot)
             samples = {name: [] for name in binaries}
             for i in range(-1, args.runs):
                 for name in balanced_order(list(binaries), i):

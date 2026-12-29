@@ -139,6 +139,54 @@ task main() -> i64 {
         out = sp.check_output([exe], cwd=work, text=True, input=stream, timeout=10)
         assert list(map(int, out.split())) == totals
 
+    pairs = """
+task main() -> i64 {
+    vary a = heap(260);
+    vary b = heap(260);
+    vary dst = heap(260);
+    vary n = read();
+    cycle n > 0 {
+        vary i = 0;
+        cycle i < 260 {
+            a[i] <- i * 9223372036854775807;
+            b[i] <- 5 - i * 3;
+            dst[i] <- 71;
+            i <- i + 1;
+        }
+        i <- 3;
+        cycle i < n { dst[i] <- a[i] - b[i]; i <- i + 1; }
+        i <- 3;
+        cycle i < n { a[i] <- a[i] + b[i]; i <- i + 1; }
+        i <- 3;
+        vary total = 31;
+        cycle i < n { total <- total + (dst[i] * a[i] - 5) * 7; i <- i + 1; }
+        show total;
+        i <- 0;
+        cycle i <= n { show dst[i]; show a[i]; i <- i + 1; }
+        n <- read();
+    }
+    give 0;
+}
+"""
+    lengths = [1, 3, 19, *range(64, 86), 257]
+    stream = "".join(f"{n}\n" for n in lengths) + "0\n"
+    expected_pairs = []
+    for n in lengths:
+        total, data = 31, []
+        for i in range(n + 1):
+            x, y = signed(i * (2**63 - 1)), 5 - i * 3
+            z = 71
+            if 3 <= i < n:
+                z, x = signed(x - y), signed(x + y)
+                total += (z * x - 5) * 7
+            data.extend([z, x])
+        expected_pairs.extend([signed(total), *data])
+    for flags in (["--compiler=c", "-O3"], ["--no-vectorize", "-O3"], ["-O2"], ["-O3"]):
+        ir = build(pairs, *flags)
+        assert ir.count(".part3.pair =") == (3 if len(flags) == 1 else 0)
+        out = sp.check_output([exe], cwd=work, text=True, input=stream, timeout=10)
+        assert list(map(int, out.split())) == expected_pairs, flags
+
     # Literal bounds, fixed storage, two potentially overlapping sources.
     limits = """
 task add(out: mut []i64, a: []i64, b: []i64) -> i64 {
