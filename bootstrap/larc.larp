@@ -19,6 +19,7 @@ record Options {
     assembly: bool;
     ir: bool;
     profiling: bool;
+    no_vectorize: bool;
     linked: i64;
     first: i64;
 }
@@ -26,7 +27,7 @@ record Options {
 task usage(status: i64) -> i64 {
     show "larc build|run|check|fmt FILE.larp [-O0|-O1|-O2|-O3|-Os]";
     show "  [--compiler=larprog|c] [--profile] [--freestanding] [--emit-obj] [--link FILE]";
-    show "  [--emit-ir] [--emit-asm] [--target x86_64-linux|x86_64-windows]";
+    show "  [--emit-ir] [--emit-asm] [--no-vectorize] [--target x86_64-linux|x86_64-windows]";
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
@@ -96,7 +97,7 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
     bind building = cmd == "build";
     bind running = cmd == "run";
     when !building { when !running { when cmd != "check" { when cmd != "fmt" { give Err(""); } } } }
-    vary o = Options(cmd, args[1], name, native(), "-O0", false, false, false, false, false, false, false, 0, len(args));
+    vary o = Options(cmd, args[1], name, native(), "-O0", false, false, false, false, false, false, false, false, 0, len(args));
     vary i = 2;
     cycle i < len(args) {
         bind a = args[i];
@@ -111,6 +112,7 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
             when a == "--compiler=c" { o.seed <- true; known <- true; }
             when a == "--compiler=larprog" { o.seed <- false; known <- true; }
             when a == "--profile" { o.profiling <- true; known <- true; }
+            when a == "--no-vectorize" { o.no_vectorize <- true; known <- true; }
             when a == "--emit-ir" { o.ir <- true; known <- true; }
             when a == "--emit-asm" { o.assembly <- true; known <- true; }
             when optimization(a) { o.opt <- a; known <- true; }
@@ -147,6 +149,11 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
     when o.target != "x86_64-windows" { when o.target != "x86_64-linux" { give Err(""); } }
     when running { when o.target != native() { give Err(""); } }
     when o.profiling { when o.seed { give Err("--profile requires --compiler=larprog"); } }
+    when o.no_vectorize {
+        when o.seed { give Err("--no-vectorize requires --compiler=larprog"); }
+        when cmd == "check" { give Err("--no-vectorize requires build or run"); }
+        when cmd == "fmt" { give Err("--no-vectorize requires build or run"); }
+    }
     give Ok(o);
 }
 
@@ -174,8 +181,10 @@ task frontend(o: Options, ll: text, internal: bool) -> i64 {
     when o.library { ignored <- h::arg("--lib"); }
     when o.cmd == "check" { give h::diagnose(); }
     ignored <- h::arg("--llvm");
-    when o.opt == "-O2" { ignored <- h::arg("--vectorize"); }
-    when o.opt == "-O3" { ignored <- h::arg("--vectorize"); }
+    when !o.no_vectorize {
+        when o.opt == "-O2" { ignored <- h::arg("--vectorize"); }
+        when o.opt == "-O3" { ignored <- h::arg("--vectorize"); }
+    }
     when o.object { ignored <- h::arg("--object"); }
     give h::capture(ll);
 }
@@ -356,7 +365,7 @@ task dispatch(o: Options, args: []text, links: []text) -> i64 {
 // stays runnable if either compilation fails.
 task rebuild(dir: text, source: text, name: text, keep: bool, args: []text) -> i64 {
     bind o = Options("build", "/bootstrap/" + source + ".larp", name, native(), "-O2",
-                    false, false, false, false, false, keep, false, 0, 0);
+                    false, false, false, false, false, keep, false, false, 0, 0);
     bind ext = suffix(h::windows(), false);
     bind ll = dir + "/unit.ll";
     bind bin = dir + "/program" + ext;

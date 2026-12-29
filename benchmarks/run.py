@@ -16,6 +16,7 @@ from measure import measure
 
 SRC = Path(__file__).resolve().parent
 LANGUAGES = {"LP": "larp", "C": "c", "Rust": "rs", "Go": "go", "Zig": "zig", "Goose": "goose"}
+SOURCES = {**LANGUAGES, "LP-base": "larp"}
 EXE = "suite.exe" if os.name == "nt" else "suite"
 TEXT = b"LarProg-2026:strings-and-arrays!"
 # dispatch ID, normal size, smoke-test size
@@ -45,8 +46,9 @@ def compute(n):
 def expected(mode, n):
     if mode in (8, 9):
         # 64 passes. The reduction reads i+1, the update starts at zero.
-        return (1 if mode == 8 else 3) * (64 * n * (n - 1) // 2
-                + n * sum(range(0 if mode == 8 else 1, 64 if mode == 8 else 65)))
+        first = 0 if mode == 8 else 1
+        indices = n * (n - 1) // 2
+        return (1 if mode == 8 else 3) * (64 * indices + n * sum(range(first, first + 64)))
     if mode == 0:
         a, b = 0, 1
         for _ in range(n):
@@ -75,12 +77,13 @@ def expected(mode, n):
 
 
 def commands(lang, larc, clang=False):
-    src = "suite." + LANGUAGES[lang]
+    src = "suite." + SOURCES[lang]
     cc = ["clang", "-O3"] if clang else ["zig", "cc", "-O3"]
     if os.name != "nt":
         cc.append("-pthread")
     return {
         "LP": [[str(larc), "build", src, "-O3"]],
+        "LP-base": [[str(larc), "build", src, "-O3", "--no-vectorize"]],
         "C": [cc + [src, "-o", EXE]],
         "Rust": [["rustc", "-C", "opt-level=3", src, "-o", EXE]],
         "Go": [["go", "build", "-o", EXE, src]],
@@ -92,7 +95,7 @@ def commands(lang, larc, clang=False):
 
 def build(lang, larc, folder, clang=False):
     folder.mkdir()
-    source = "suite." + LANGUAGES[lang]
+    source = "suite." + SOURCES[lang]
     data = (SRC / source).read_bytes()
     (folder / source).write_bytes(data)
     steps = commands(lang, larc, clang)
@@ -123,7 +126,8 @@ def versions(langs, larc, clang=False):
     if needed.intersection(("Goose", "C")):
         cmds["Clang"] = ["clang", "--version"]
         needed.add("Clang" if clang else "Zig")
-    if "LP" in langs:
+    if "LP" in langs or "LP-base" in langs:
+        needed.add("LP")
         config = (larc.parent / "larc.paths").read_text(encoding="utf8").splitlines()
         backend = Path(config[2])
         cmds["backend"] = [backend, "version" if backend.stem == "zig" else "--version"]
@@ -219,7 +223,7 @@ def run(args, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("larc", type=Path)
-    parser.add_argument("languages", nargs="*", help="LP C Rust Go Zig Goose (default all)")
+    parser.add_argument("languages", nargs="*", help="LP C Rust Go Zig Goose (default all), optional LP-base disables the LP loop pass")
     parser.add_argument("--case", action="append", choices=CASES | EXTRA_CASES)
     parser.add_argument("--runs", type=int, default=9)
     parser.add_argument("--warmups", type=int, default=1)
@@ -237,8 +241,8 @@ def main():
         parser.error("--profile requires LP")
     if args.runs < 1 or args.warmups < 0:
         parser.error("runs must be positive and warmups nonnegative")
-    if set(args.languages) - LANGUAGES.keys() or len(set(args.languages)) != len(args.languages):
-        parser.error("choose each language at most once from LP C Rust Go Zig Goose")
+    if set(args.languages) - SOURCES.keys() or len(set(args.languages)) != len(args.languages):
+        parser.error("choose each language at most once from LP LP-base C Rust Go Zig Goose")
     if args.case and len(set(args.case)) != len(args.case):
         parser.error("duplicate case")
     with tempfile.TemporaryDirectory() as temp:

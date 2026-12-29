@@ -77,7 +77,8 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
                cwd=work, check=True, timeout=120)
         return (work / "plain.ll").read_text(encoding="utf8")
 
-    for flags in (["--compiler=c", "-O3"], ["-O0"], ["-O2"], ["-O3", "--emit-asm"]):
+    for flags in (["--compiler=c", "-O3"], ["-O0"], ["--no-vectorize", "-O3"],
+                  ["-O2"], ["-O3", "--emit-asm"]):
         ir = build(source, *flags)
         out = sp.check_output([exe], cwd=work, input=payload, text=True, timeout=20)
         assert list(map(int, out.split())) == expected, flags
