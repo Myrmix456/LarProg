@@ -29,6 +29,6 @@ int main(int argc, char **argv) {
   long ns = (end.tv_sec - start.tv_sec) * 1000000000L + end.tv_nsec - start.tv_nsec;
   long us = (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000000L
             + usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
-  fprintf(stderr, "wait4 %ld %ld %ld\n", ns, us, usage.ru_maxrss);
+  fprintf(stderr, "wait4 %ld %ld %ld %ld\n", ns, us, usage.ru_maxrss, usage.ru_minflt);
   return 0;
 }

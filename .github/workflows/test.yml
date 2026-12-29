@@ -70,7 +70,8 @@ jobs:
       - name: Measure native ARM64 loops
         if: matrix.os == 'ubuntu-24.04-arm'
         run: |
-          python3 benchmarks/run.py build/compiler/larc LP LP-base Rust --clang --case array --case large --case map --case reduce --runs 30 --output build/arm64.json
+          python3 benchmarks/run.py build/compiler/larc LP LP-base LP-nohint Rust --clang --case array --case large --case map --case reduce --runs 32 --output build/arm64.json
+          python3 -c 'import json, statistics; print("large minor faults", {k: statistics.median(x["minor_faults"] for x in v) for k,v in json.load(open("build/arm64.json"))["cases"]["large"]["samples"].items()})'
           python3 benchmarks/report.py build/arm64.json --output build/arm64.md
           cat build/arm64.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

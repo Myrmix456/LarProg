@@ -1,3 +1,10 @@
+#if defined(__linux__) && defined(__aarch64__)
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +25,19 @@ static void *storage(int64_t n, size_t width, size_t header) {
   void *p = calloc(1, bytes ? bytes : sizeof(int64_t));
   if (!p)
     fail();
+#if defined(__linux__) && defined(__aarch64__) && defined(MADV_HUGEPAGE)
+  // On 4 KiB arm64 kernels, hint only complete 2 MiB regions owned
+  // by a large heap buffer. Do not touch allocator metadata or neighbors.
+  const size_t block = 2u << 20;
+  if (!header && bytes >= 4 * block && sysconf(_SC_PAGESIZE) == 4096) {
+    const char *policy = getenv("LARPROG_THP");
+    if (!policy || strcmp(policy, "0")) {
+      size_t skip = (-(uintptr_t)p) & (block - 1);
+      size_t span = (bytes - skip) & ~(block - 1);
+      (void)madvise((unsigned char *)p + skip, span, MADV_HUGEPAGE);
+    }
+  }
+#endif
   return p;
 }
 static void *initialize(unsigned char *data, int64_t n, size_t width,

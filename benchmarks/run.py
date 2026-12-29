@@ -16,7 +16,7 @@ from measure import measure
 
 SRC = Path(__file__).resolve().parent
 LANGUAGES = {"LP": "larp", "C": "c", "Rust": "rs", "Go": "go", "Zig": "zig", "Goose": "goose"}
-SOURCES = {**LANGUAGES, "LP-base": "larp"}
+SOURCES = {**LANGUAGES, "LP-base": "larp", "LP-nohint": "larp"}
 EXE = "suite.exe" if os.name == "nt" else "suite"
 TEXT = b"LarProg-2026:strings-and-arrays!"
 # dispatch ID, normal size, smoke-test size
@@ -83,6 +83,7 @@ def commands(lang, larc, clang=False):
         cc.append("-pthread")
     return {
         "LP": [[str(larc), "build", src, "-O3"]],
+        "LP-nohint": [[str(larc), "build", src, "-O3"]],
         "LP-base": [[str(larc), "build", src, "-O3", "--no-vectorize"]],
         "C": [cc + [src, "-o", EXE]],
         "Rust": [["rustc", "-C", "opt-level=3", src, "-o", EXE]],
@@ -126,7 +127,7 @@ def versions(langs, larc, clang=False):
     if needed.intersection(("Goose", "C")):
         cmds["Clang"] = ["clang", "--version"]
         needed.add("Clang" if clang else "Zig")
-    if "LP" in langs or "LP-base" in langs:
+    if any(lang.startswith("LP") for lang in langs):
         needed.add("LP")
         config = (larc.parent / "larc.paths").read_text(encoding="utf8").splitlines()
         backend = Path(config[2])
@@ -136,18 +137,19 @@ def versions(langs, larc, clang=False):
             for k, v in cmds.items() if k in needed}
 
 
-def checked(path, payload, answer, meter=None):
+def checked(path, payload, answer, meter=None, thp=None):
     if meter:
         p = sp.run([meter, path], cwd=path.parent, input=payload, capture_output=True,
-                   timeout=65, check=True)
+                   timeout=65, check=True, env=None if thp is None else dict(os.environ, LARPROG_THP=thp))
         out, err = p.stdout, p.stderr
         fields = err.split()
-        if len(fields) != 4 or fields[0] != b"wait4" or not all(v.isdigit() for v in fields[1:]):
+        if len(fields) != 5 or fields[0] != b"wait4" or not all(v.isdigit() for v in fields[1:]):
             raise ValueError(f"{path}: invalid measurement {err[:200]!r}")
-        ns, us, kib = map(int, fields[1:])
+        ns, us, kib, faults = map(int, fields[1:])
         if not ns or not kib:
             raise ValueError(f"{path}: missing process time or RSS")
         metrics = {"wall_ms": ns / 1e6, "cpu_ms": us / 1e3, "peak_bytes": kib * 1024}
+        metrics["minor_faults"] = faults
         err = b""
     else:
         out, err, metrics = measure([path], payload, path.parent)
@@ -216,7 +218,10 @@ def run(args, work):
         samples = {lang: [] for lang in langs}
         for i in range(args.runs + args.warmups):
             for lang in balanced_order(langs, i - args.warmups):
-                sample = checked(work / lang / EXE, payload, answer, meter)
+                thp = None
+                if "LP-nohint" in langs and lang.startswith("LP"):
+                    thp = "0" if lang == "LP-nohint" else "1"
+                sample = checked(work / lang / EXE, payload, answer, meter, thp)
                 if i >= args.warmups:
                     samples[lang].append(sample)
         result["cases"][name] = {"input": payload.decode(), "answer": answer, "samples": samples}
@@ -230,7 +235,7 @@ def run(args, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("larc", type=Path)
-    parser.add_argument("languages", nargs="*", help="LP C Rust Go Zig Goose (default all), optional LP-base disables the LP loop pass")
+    parser.add_argument("languages", nargs="*", help="LP C Rust Go Zig Goose (default all), LP-base disables the LP loop pass, LP-nohint disables the ARM64 huge page hint")
     parser.add_argument("--case", action="append", choices=CASES | EXTRA_CASES)
     parser.add_argument("--runs", type=int, default=9)
     parser.add_argument("--warmups", type=int, default=1)
@@ -249,7 +254,9 @@ def main():
     if args.runs < 1 or args.warmups < 0:
         parser.error("runs must be positive and warmups nonnegative")
     if set(args.languages) - SOURCES.keys() or len(set(args.languages)) != len(args.languages):
-        parser.error("choose each language at most once from LP LP-base C Rust Go Zig Goose")
+        parser.error("choose each language at most once from LP LP-base LP-nohint C Rust Go Zig Goose")
+    if "LP-nohint" in args.languages and (not args.clang or platform.machine() != "aarch64" or sys.platform != "linux"):
+        parser.error("LP-nohint requires Linux aarch64 with --clang")
     if args.case and len(set(args.case)) != len(args.case):
         parser.error("duplicate case")
     with tempfile.TemporaryDirectory() as temp:

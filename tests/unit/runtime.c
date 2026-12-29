@@ -55,6 +55,17 @@ int main(void) {
     return 24;
   lp_local_release(slot, large);
   lp_free(slot[0]);
+  // A non-page-sized buffer crossing the large allocation threshold.
+  const int64_t count = (1 << 20) + 3;
+  int64_t *wide_heap = lp_heap(count);
+  for (int64_t j = 0; j < count; ++j) {
+    if (wide_heap[j]) return 25;
+    wide_heap[j] = j;
+  }
+  lp_free(wide_heap);
+  wide_heap = lp_heap(count);
+  if (wide_heap[0] || wide_heap[count / 2] || wide_heap[count - 1]) return 26;
+  lp_free(wide_heap);
   int64_t *cells = lp_buffer(5, sizeof(init), init);
   cells[2] = 6;
   if (cells[0] != 4 || cells[9] != 8)
