@@ -60,6 +60,165 @@ void *lp_buffer(int64_t count, int64_t width, const void *initial) {
 }
 void *lp_heap(int64_t n) { return lp_buffer(n, sizeof(int64_t), NULL); }
 
+// Private storage for indexed-only zeroed i64 owners. No address into a
+// tile escapes. The generated code checks bounds before either accessor.
+enum { TILE = 256, GROUP = 256, SMALL = 4096, PROMOTE = 128, DEMOTE = 48 };
+typedef struct {
+  uint64_t bits[4];
+  unsigned used, capacity;
+  int64_t items[];
+} Tile;
+typedef struct {
+  unsigned live;
+  Tile *tiles[GROUP];
+} Group;
+typedef struct {
+  size_t groups;
+  int64_t *small;
+  Group *directory[];
+} Flex;
+
+void *lp_flex_new(int64_t n) {
+  if (n < 0 || (uint64_t)n > PTRDIFF_MAX / sizeof(int64_t))
+    fail();
+  size_t groups = n < SMALL ? 0 : ((size_t)n + TILE * GROUP - 1) / (TILE * GROUP);
+  Flex *f = storage(groups, sizeof(Group *), sizeof(Flex));
+  f->groups = groups;
+  if (!groups)
+    f->small = lp_heap(n);
+  return f;
+}
+
+static unsigned pop64(uint64_t x) {
+  x -= (x >> 1) & UINT64_C(0x5555555555555555);
+  x = (x & UINT64_C(0x3333333333333333)) + ((x >> 2) & UINT64_C(0x3333333333333333));
+  x = (x + (x >> 4)) & UINT64_C(0x0f0f0f0f0f0f0f0f);
+  return (unsigned)((x * UINT64_C(0x0101010101010101)) >> 56);
+}
+
+static uint64_t bit_at(unsigned k) { return UINT64_C(1) << (k % 64); }
+
+// Number of nonzero entries strictly before k in a sparse tile.
+static unsigned packed_index(const Tile *t, unsigned k) {
+  unsigned rank = pop64(t->bits[k / 64] & (bit_at(k) - 1));
+  for (unsigned w = 0; w < k / 64; ++w)
+    rank += pop64(t->bits[w]);
+  return rank;
+}
+
+int64_t lp_flex_get(const void *owner, int64_t index) {
+  const Flex *f = owner;
+  if (f->small) return f->small[index];
+  const Group *g = f->directory[index / (TILE * GROUP)];
+  if (!g) return 0;
+  const Tile *t = g->tiles[index / TILE % GROUP];
+  if (!t) return 0;
+  unsigned k = index % TILE;
+  if (t->capacity == TILE) return t->items[k];
+  if (!(t->bits[k / 64] & bit_at(k))) return 0;
+  return t->items[packed_index(t, k)];
+}
+
+static Tile *new_tile(unsigned capacity) {
+  Tile *t = storage(capacity, sizeof(int64_t), sizeof(Tile));
+  t->capacity = capacity;
+  return t;
+}
+
+static Tile *convert_tile(Tile *old, unsigned capacity) {
+  Tile *t = new_tile(capacity);
+  t->used = old->used;
+  if (old->capacity == TILE) {
+    unsigned j = 0;
+    for (unsigned k = 0; k < TILE; ++k)
+      if (old->items[k]) {
+        t->bits[k / 64] |= bit_at(k);
+        t->items[j++] = old->items[k];
+      }
+  } else if (capacity == TILE) {
+    unsigned j = 0;
+    for (unsigned k = 0; k < TILE; ++k)
+      if (old->bits[k / 64] & bit_at(k))
+        t->items[k] = old->items[j++];
+  } else {
+    memcpy(t->bits, old->bits, sizeof(t->bits));
+    memcpy(t->items, old->items, old->used * sizeof(int64_t));
+  }
+  free(old);
+  return t;
+}
+
+void lp_flex_set(void *owner, int64_t index, int64_t value) {
+  Flex *f = owner;
+  if (f->small) { f->small[index] = value; return; }
+  Group **entry = &f->directory[index / (TILE * GROUP)];
+  if (!*entry) {
+    if (!value) return;
+    *entry = storage(1, sizeof(Group), 0);
+  }
+  Group *g = *entry;
+  Tile **slot = &g->tiles[index / TILE % GROUP];
+  if (!*slot) {
+    if (!value) return;
+    *slot = new_tile(2);
+    ++g->live;
+  }
+  Tile *t = *slot;
+  unsigned k = index % TILE;
+  if (t->capacity == TILE) {
+    if (!value && t->items[k]) --t->used;
+    if (value && !t->items[k]) ++t->used;
+    t->items[k] = value;
+    if (t->used <= DEMOTE) *slot = convert_tile(t, 64);
+    return;
+  }
+  uint64_t mask = bit_at(k);
+  unsigned pos = packed_index(t, k);
+  if (t->bits[k / 64] & mask) {
+    if (value) { t->items[pos] = value; return; }
+    if (--t->used == 0) {
+      free(t);
+      *slot = NULL;
+      if (--g->live == 0) { free(g); *entry = NULL; }
+      return;
+    }
+    t->bits[k / 64] &= ~mask;
+    memmove(t->items + pos, t->items + pos + 1, (t->used - pos) * sizeof(int64_t));
+    if (t->capacity > 2 && t->used <= t->capacity / 4)
+      *slot = convert_tile(t, t->capacity / 2);
+  } else if (value) {
+    if (t->used == t->capacity)
+      *slot = t = convert_tile(t, t->capacity * 2);
+    memmove(t->items + pos + 1, t->items + pos, (t->used - pos) * sizeof(int64_t));
+    t->bits[k / 64] |= mask;
+    t->items[pos] = value;
+    if (++t->used == PROMOTE) *slot = convert_tile(t, TILE);
+  }
+}
+
+#ifdef LP_TEST_STORAGE
+unsigned lp_flex_capacity(const void *owner, int64_t index) {
+  const Flex *f = owner;
+  if (f->small) return TILE;
+  const Group *g = f->directory[index / (TILE * GROUP)];
+  const Tile *t = g ? g->tiles[index / TILE % GROUP] : NULL;
+  return t ? t->capacity : 0;
+}
+#endif
+
+void lp_flex_free(void *owner) {
+  Flex *f = owner;
+  if (!f) return;
+  for (size_t i = 0; i < f->groups; ++i) {
+    Group *g = f->directory[i];
+    if (!g) continue;
+    for (unsigned j = 0; j < GROUP; ++j) free(g->tiles[j]);
+    free(g);
+  }
+  free(f->small);
+  free(f);
+}
+
 // One lazy page per activation with a heap allocation inside a loop.
 // The first slot owns the page, the second is non-null only while idle.
 // Nested live buffers use the ordinary allocator and never alias the page.

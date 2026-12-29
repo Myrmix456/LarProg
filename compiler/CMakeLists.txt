@@ -13,6 +13,7 @@ endfunction()
 
 larprog_test(front "$<TARGET_FILE:unit>")
 add_executable(runtime_unit ../tests/unit/runtime.c ../std/mem.c ../std/string.c)
+target_compile_definitions(runtime_unit PRIVATE LP_TEST_STORAGE)
 larprog_test(runtime "$<TARGET_FILE:runtime_unit>")
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 set(bin_dir "${CMAKE_CURRENT_BINARY_DIR}")

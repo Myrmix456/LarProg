@@ -24,7 +24,49 @@ void *lp_pool_typed(int64_t, int64_t);
 void *lp_claim_typed(void *, int64_t, int64_t, const void *);
 void *lp_map(void *);
 void lp_return(void *, void *, int64_t);
+void *lp_flex_new(int64_t);
+void lp_flex_set(void *, int64_t, int64_t);
+int64_t lp_flex_get(const void *, int64_t);
+unsigned lp_flex_capacity(const void *, int64_t);
+void lp_flex_free(void *);
+
+static int adaptive_storage(void) {
+  lp_flex_free(NULL);
+  lp_flex_free(lp_flex_new(0));
+  void *a = lp_flex_new(4095);
+  lp_flex_set(a, 4094, -7);
+  if (lp_flex_get(a, 4094) != -7 || lp_flex_get(a, 0)) return 31;
+  lp_flex_free(a);
+  a = lp_flex_new(65537);
+  lp_flex_set(a, 65536, 0);
+  if (lp_flex_capacity(a, 65536)) return 32;
+  lp_flex_set(a, 65536, INT64_MIN);
+  lp_flex_set(a, 65535, INT64_MAX);
+  for (int pass = 0; pass < 3; ++pass) {
+    for (int i = 0; i < 256; ++i) {
+      int k = i * 173 % 256;
+      lp_flex_set(a, k, -1);
+      lp_flex_set(a, k, k + 1);
+      if ((lp_flex_capacity(a, k) == 256) != (i >= 127)) return 33;
+    }
+    for (int i = 255; i >= 0; --i) {
+      if (lp_flex_get(a, i) != i + 1) return 34;
+      lp_flex_set(a, i, 0);
+      lp_flex_set(a, i, 0);
+      if ((lp_flex_capacity(a, i) == 256) != (i > 48)) return 35;
+      if (lp_flex_get(a, i)) return 36;
+    }
+    if (lp_flex_capacity(a, 0) || lp_flex_get(a, 65535) != INT64_MAX ||
+        lp_flex_get(a, 65536) != INT64_MIN) return 37;
+  }
+  lp_flex_set(a, 65536, 0);
+  if (lp_flex_get(a, 65536)) return 38;
+  lp_flex_free(a);
+  return 0;
+}
 int main(void) {
+  int adaptive = adaptive_storage();
+  if (adaptive) return adaptive;
   char *args[] = {"program", "\xd1\x97", "\xf0\x9f", NULL};
   int64_t status;
   lp_set_args(3, args);
