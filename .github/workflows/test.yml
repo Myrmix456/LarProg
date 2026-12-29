@@ -25,7 +25,7 @@ jobs:
           echo "$RUNNER_TEMP/goose-v2026.6-linux-x64" >> "$GITHUB_PATH"
       - name: Measure array traversal
         run: |
-          python3 benchmarks/run.py build/compiler/larc LP LP-base Rust Goose --clang --case array --case large --case map --case reduce --runs 21 --output build/linux.json
+          python3 benchmarks/run.py build/compiler/larc LP LP-base Rust Goose --clang --case array --case large --case map --case reduce --runs 40 --output build/linux.json
           python3 benchmarks/report.py build/linux.json --output build/linux.md
           cat build/linux.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

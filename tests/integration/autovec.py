@@ -68,10 +68,15 @@ for start, stop, k in cases:
     expected.extend([max(start, stop), signed(k + 3 * sum(x + k - 17 for x in values)), *values])
 
 with tempfile.TemporaryDirectory(dir=".") as scratch:
-    work = Path(scratch).resolve()
-    exe = work / ("plain.exe" if sys.platform == "win32" else "plain")
+    root = Path(scratch).resolve()
+    builds = iter(range(1000))
 
     def build(program, *flags):
+        global work, exe
+        # Windows can keep a previously executed image open briefly.
+        work = root / str(next(builds))
+        work.mkdir()
+        exe = work / ("plain.exe" if sys.platform == "win32" else "plain")
         (work / "plain.larp").write_text(program, encoding="utf8")
         sp.run([larc, "build", "plain.larp", "--emit-ir", *flags],
                cwd=work, check=True, timeout=120)
@@ -85,7 +90,9 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         out = sp.check_output([exe], cwd=work, input=payload, text=True, timeout=20)
         assert list(map(int, out.split())) == expected, flags
         if flags[0] in ("-O2", "-O3"):
-            assert len(re.findall(r"^av\d+\.body:", ir, re.M)) == 5
+            # The fixed seven-element update is below the two-vector cutoff.
+            assert len(re.findall(r"^av\d+\.body:", ir, re.M)) == 4
+            assert sorted(re.findall(r"\.enough = icmp uge i64 %av\d+\.count, (\d+)", ir)) == ["12", "12", "8", "8"]
             assert "call i64 @llvm.vector.reduce.add" in ir and ".apart =" in ir
             assert ".post.scaled = mul i64" in ir and ".indices = phi <4 x i64>" in ir
         else:
@@ -96,6 +103,30 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         proc = sp.run([exe], cwd=work, input=f"1\n{start}\n{stop}\n1\n",
                       text=True, capture_output=True, timeout=10)
         assert proc.returncode == 2 and "index out of bounds" in proc.stderr
+
+    # Literal bounds, fixed storage, two potentially overlapping sources.
+    limits = """
+task add(out: mut []i64, a: []i64, b: []i64) -> i64 {
+    vary i = 0;
+    cycle i < len(out) { out[i] <- a[i] + b[i]; i <- i + 1; }
+    give i;
+}
+task main() -> i64 {
+    vary a = heap(8);
+    vary b = [1,2,3,4,5,6,7];
+    vary i = 0;
+    cycle i < 7 { a[i] <- i; i <- i + 1; }
+    i <- 0;
+    cycle i < 8 { a[i] <- a[i] + 1; i <- i + 1; }
+    i <- 0;
+    cycle i < len(a) { a[i] <- b[i]; i <- i + 1; }
+    give 0;
+}
+"""
+    ir = build(limits, "-O3")
+    assert sorted(re.findall(r"\.enough = icmp uge i64 %av\d+\.count, (\d+)", ir)) == ["16", "8"]
+    fault = sp.run([exe], cwd=work, text=True, capture_output=True, timeout=10)
+    assert fault.returncode == 2 and "index out of bounds" in fault.stderr
 
     # Dependence, a loop-carried scalar, trapping arithmetic and a nonunit step.
     unsafe_loops = """
@@ -170,6 +201,8 @@ task main() -> i64 {
         out = sp.check_output([exe], cwd=work, input=payload, text=True, timeout=20)
         assert list(map(int, out.split())) == expected, flags
         assert ir.count(".repeat:") == (2 if len(flags) == 1 else 0)
+        if len(flags) == 1:
+            assert len(re.findall(r"\.enough = icmp uge i64 %av\d+\.count, 4\b", ir)) == 2
 
     for changed in (sweeps.replace(
             "j <- 0;\n            cycle j < n", "j <- 0;\n            cycle j < r"),

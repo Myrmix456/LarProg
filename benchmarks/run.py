@@ -182,6 +182,14 @@ def profile(larc, folder, count):
     return result
 
 
+def balanced_order(langs, iteration):
+    """Williams design. Balance positions and within-round predecessors."""
+    n = len(langs)
+    row = [langs[(iteration + (j + 1) // 2 * (1 if j % 2 else -1)) % n]
+           for j in range(n)]
+    return row[::-1] if n % 2 and iteration // n % 2 else row
+
+
 def run(args, work):
     langs = args.languages or list(LANGUAGES)
     larc = args.larc.resolve()
@@ -207,8 +215,7 @@ def run(args, work):
         answer = expected(2 if mode == 7 else mode, n)
         samples = {lang: [] for lang in langs}
         for i in range(args.runs + args.warmups):
-            offset = i % len(langs)
-            for lang in langs[offset:] + langs[:offset]:
+            for lang in balanced_order(langs, i - args.warmups):
                 sample = checked(work / lang / EXE, payload, answer, meter)
                 if i >= args.warmups:
                     samples[lang].append(sample)

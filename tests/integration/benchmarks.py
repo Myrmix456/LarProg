@@ -1,5 +1,7 @@
 """Fast correctness checks only. CI wall times are not performance baselines."""
 import json
+from collections import Counter
+import runpy
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -8,6 +10,15 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 larc = Path(sys.argv[1]).resolve()
 runner = root / "benchmarks/run.py"
+sys.path.insert(0, str(runner.parent))
+order = runpy.run_path(str(runner))["balanced_order"]
+for count in range(1, 8):
+    repeats = 1 + count % 2
+    rows = [order(list(range(count)), i) for i in range(count * repeats)]
+    for column in zip(*rows):
+        assert Counter(column) == {j: repeats for j in range(count)}
+    assert Counter(pair for row in rows for pair in zip(row, row[1:])) == {
+        (a, b): repeats for a in range(count) for b in range(count) if a != b}
 
 with tempfile.TemporaryDirectory(dir=".") as scratch:
     work = Path(scratch).resolve()

@@ -138,7 +138,44 @@ task finish(c: []mir::Inst, expr: i64, root: i64, v: text) -> text {
     give name;
 }
 
+// A simple store amortizes setup over two vectors. Horizontal sums and
+// disjointness checks cost another vector each. Folding repeated passes
+// already saves memory traffic for a single full vector.
+task threshold(t: []ty::Type, c: []mir::Inst, first: i64, write: i64, acc: i64, plan: sweeps::Plan) -> i64 {
+    vary minimum = 8;
+    when acc != 0 { minimum <- 12; }
+    vary p = first;
+    cycle p < write {
+        when buffer(t, c[p]) {
+            when acc == 0 {
+                when c[p].x != c[first].x { minimum <- minimum + 4; }
+            }
+        }
+        p <- p + 1;
+    }
+    when plan.outer != 0 { minimum <- 4; }
+    // Neither a nonnegative start nor any successful bounds check can
+    // yield a full prefix if the bound or a fixed operand is too small.
+    bind bound = c[first - 4];
+    when bound.op == "imm" { when bound.x < minimum { give 0; } }
+    when bound.op == "len" {
+        bind length_type = t[c[bound.y].id];
+        when length_type.tag == ty::Array { when length_type.b < minimum { give 0; } }
+    }
+    p <- first;
+    cycle p < write {
+        when buffer(t, c[p]) {
+            bind item = t[c[p].id];
+            when item.tag == ty::Array { when item.b < minimum { give 0; } }
+        }
+        p <- p + 1;
+    }
+    give minimum;
+}
+
 task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, acc: i64, plan: sweeps::Plan) -> i64 {
+    bind minimum = threshold(t, c, first, write, acc, plan);
+    when minimum == 0 { give 0; }
     bind id = c[start + 2].x;
     bind key = "av" + num(start) + ".";
     bind v = "%" + key;
@@ -158,7 +195,7 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
     show v + "count = sub i64 " + limit + ", " + v + "begin";
     show v + "full = and i64 " + v + "count, -4";
     show v + "end = add i64 " + v + "begin, " + v + "full";
-    show v + "enough = icmp ne i64 " + v + "full, 0";
+    show v + "enough = icmp uge i64 " + v + "count, " + num(minimum);
     show v + "range = and i1 " + v + "nonneg, " + v + "ordered";
     show v + "ready = and i1 " + v + "range, " + v + "enough";
     vary guard = v + "ready";
