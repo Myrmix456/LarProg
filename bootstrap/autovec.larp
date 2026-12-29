@@ -4,6 +4,7 @@ use mir;
 use types as ty;
 use decimal;
 use symbols as sy;
+use sweeps;
 
 task num(x: i64) -> text { give decimal::num(x); }
 task slot(x: i64) -> text { give "%a" + num(x); }
@@ -137,7 +138,7 @@ task finish(c: []mir::Inst, expr: i64, root: i64, v: text) -> text {
     give name;
 }
 
-task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, acc: i64) -> i64 {
+task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, acc: i64, plan: sweeps::Plan) -> i64 {
     bind id = c[start + 2].x;
     bind key = "av" + num(start) + ".";
     bind v = "%" + key;
@@ -191,15 +192,26 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
         p <- p + 1;
     }
     vary last = write - 1;
-    when acc != 0 { last <- core(c, c[store.y].y, id); }
+    when acc != 0 {
+        last <- c[store.y].y;
+        when plan.outer == 0 { last <- core(c, last, id); }
+    }
     bind initial = broadcast(v + "seed", v + "begin");
     show v + "start = add <4 x i64> " + v + "seed, <i64 0, i64 1, i64 2, i64 3>";
-    show "br i1 " + guard + ", label " + v + "body, label " + v + "scalar";
+    vary pred = v + "check";
+    when plan.outer == 0 { show "br i1 " + guard + ", label " + v + "body, label " + v + "scalar"; }
+    else {
+        show "br i1 " + guard + ", label " + v + "repeat, label " + v + "scalar";
+        show key + "repeat:";
+        bind configured = sweeps::setup(plan, v, key);
+        pred <- v + "prepare";
+        show "br label " + v + "body";
+    }
     show key + "body:";
-    show v + "i = phi i64 [" + v + "begin, " + v + "check], [" + v + "next, " + v + "body]";
-    show v + "indices = phi <4 x i64> [" + v + "start, " + v + "check], [" + v + "step, " + v + "body]";
+    show v + "i = phi i64 [" + v + "begin, " + pred + "], [" + v + "next, " + v + "body]";
+    show v + "indices = phi <4 x i64> [" + v + "start, " + pred + "], [" + v + "step, " + v + "body]";
     when acc != 0 {
-        show reg(first + 1) + " = phi <4 x i64> [zeroinitializer, " + v + "check], [" + reg(store.y) + ", " + v + "body]";
+        show reg(first + 1) + " = phi <4 x i64> [zeroinitializer, " + pred + "], [" + reg(store.y) + ", " + v + "body]";
     }
     p <- first;
     when acc != 0 { p <- first + 2; }
@@ -207,8 +219,10 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
         bind done = emit_op(c, p, id, v);
         p <- p + 1;
     }
-    when acc == 0 { show "store <4 x i64> " + reg(store.y) + ", ptr " + reg(store.x) + ", align 8"; }
-    else { show reg(store.y) + " = add <4 x i64> " + reg(first + 1) + ", " + reg(last); }
+    vary value = reg(last);
+    when plan.outer != 0 { value <- sweeps::aggregate(c, last, plan, v); }
+    when acc == 0 { show "store <4 x i64> " + value + ", ptr " + reg(store.x) + ", align 8"; }
+    else { show reg(store.y) + " = add <4 x i64> " + reg(first + 1) + ", " + value; }
     show v + "step = add <4 x i64> " + v + "indices, <i64 4, i64 4, i64 4, i64 4>";
     show v + "next = add i64 " + v + "i, 4";
     show v + "done = icmp eq i64 " + v + "next, " + v + "end";
@@ -221,16 +235,18 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
         show v + "total = add i64 " + v + "old, " + result;
         show "store i64 " + v + "total, ptr " + slot(acc);
     }
+    when plan.outer != 0 { show "br label " + v + "resume\n" + key + "resume:"; }
     show "store i64 " + v + "end, ptr " + slot(id);
     show "br label " + v + "scalar\n" + key + "scalar:";
     when acc != 0 { give 2; }
     give 1;
 }
 
-pub task attempt(t: []ty::Type, c: []mir::Inst, start: i64) -> i64 {
+pub task attempt(s: []sy::Info, t: []ty::Type, c: []mir::Inst, start: i64) -> i64 {
     when start + 14 >= len(c) { give 0; }
     when c[start + 1].op != "label" { give 0; }
     when c[start + 1].x != c[start].x { give 0; }
+    bind remembered = sweeps::remember(s, c[start].node);
     bind id = c[start + 2].x;
     when !scalar(c[start + 2], id) { give 0; }
     vary bound = start + 3;
@@ -291,5 +307,6 @@ pub task attempt(t: []ty::Type, c: []mir::Inst, start: i64) -> i64 {
     when c[p + 6].x != c[start].x { give 0; }
     when c[p + 7].op != "label" { give 0; }
     when c[p + 7].x != branch.z { give 0; }
-    give prefix(t, c, start, first, p, acc);
+    bind plan = sweeps::analyze(s, c, start, first, p, acc);
+    give prefix(t, c, start, first, p, acc, plan);
 }

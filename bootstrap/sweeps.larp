@@ -1,0 +1,170 @@
+// Fold an outer repetition of independent affine updates into one SIMD
+// prefix. The original loop still executes every scalar tail in source order.
+use symbols as sy;
+use mir;
+use lexer;
+use decimal;
+
+pub record Plan { outer: i64; counter: i64; limit: i64; prior: i64; }
+task none() -> Plan { give Plan(0, 0, 0, 0); }
+task num(x: i64) -> text { give decimal::num(x); }
+
+task literal(s: []sy::Info, n: i64) -> bool {
+    when s[n].kind != "literal" { give false; }
+    give s[n].op == lexer::Number;
+}
+
+// Require a simple counter with a constant upper bound. The bound also
+// keeps the product used for the arithmetic series within signed i64.
+task counter(s: []sy::Info, node: i64) -> i64 {
+    when s[node].kind != "control" { give 0; }
+    when s[node].op != 272 { give 0; }
+    bind cond = s[node].child;
+    when s[cond].kind != "binary" { give 0; }
+    when s[cond].op != 60 { give 0; }
+    bind left = s[cond].child;
+    when s[left].kind != "name" { give 0; }
+    bind right = s[left].next;
+    when !literal(s, right) { give 0; }
+    when s[right].number <= 1 { give 0; }
+    when s[right].number > 2147483647 { give 0; }
+    bind id = s[left].ref;
+    when s[id].lead != 268 { give 0; }
+    give id;
+}
+
+pub task remember(s: []sy::Info, node: i64) -> i64 {
+    bind id = counter(s, node);
+    when id != 0 { show "%sweep" + num(node) + " = load i64, ptr %a" + num(id); }
+    give 0;
+}
+
+task assigns(s: []sy::Info, stmt: i64, id: i64) -> bool {
+    when s[stmt].kind != "assign" { give false; }
+    bind target = s[stmt].child;
+    when s[target].kind != "name" { give false; }
+    give s[target].ref == id;
+}
+
+// Only reset, inner sweep, increment. An immutable boolean can select
+// the same arm on every pass, provided that arm contains just the sweep.
+task enclosing(s: []sy::Info, inner: i64, index: i64) -> i64 {
+    vary stmt = inner;
+    vary block = s[stmt].parent;
+    bind choice_node = s[block].parent;
+    when s[choice_node].op == 270 {
+        when s[block].child != inner { give 0; }
+        when s[inner].next != 0 { give 0; }
+        bind flag = s[choice_node].child;
+        when s[flag].kind != "name" { give 0; }
+        when s[s[flag].ref].lead == 268 { give 0; }
+        stmt <- choice_node;
+        block <- s[stmt].parent;
+    }
+    bind outer = s[block].parent;
+    bind id = counter(s, outer);
+    when id == 0 { give 0; }
+    when id == index { give 0; }
+    bind reset = s[block].child;
+    when s[reset].next != stmt { give 0; }
+    when !assigns(s, reset, index) { give 0; }
+    when !literal(s, reset - 1) { give 0; }
+    when s[reset - 1].number != 0 { give 0; }
+    bind inc = s[stmt].next;
+    when !assigns(s, inc, id) { give 0; }
+    when s[inc].next != 0 { give 0; }
+    bind plus = s[inc - 1];
+    when plus.kind != "binary" { give 0; }
+    when plus.op != 43 { give 0; }
+    when s[plus.child].kind != "name" { give 0; }
+    when s[plus.child].ref != id { give 0; }
+    when !literal(s, inc - 2) { give 0; }
+    when s[inc - 2].number != 1 { give 0; }
+    give outer;
+}
+
+pub task analyze(s: []sy::Info, c: []mir::Inst, start: i64, first: i64, write: i64, acc: i64) -> Plan {
+    bind outer = enclosing(s, c[start].node, c[start + 2].x);
+    when outer == 0 { give none(); }
+    bind pass = counter(s, outer);
+    when acc == pass { give none(); }
+    bind bound = c[first - 4];
+    when bound.op == "load" { when bound.x == pass { give none(); } }
+    vary prior = 0;
+    when acc == 0 {
+        // A map must read its own element once, with coefficient one.
+        prior <- c[write].y;
+        cycle c[prior].op == "binary" {
+            when c[prior].z == 42 { give none(); }
+            prior <- c[prior].x;
+        }
+        when c[prior].op != "deref" { give none(); }
+        when c[c[c[prior].x].x].x != c[first].x { give none(); }
+    }
+    vary p = first;
+    cycle p < write {
+        bind row = c[p];
+        when acc == 0 {
+            when row.op == "deref" { when p != prior { give none(); } }
+        }
+        when row.op == "binary" {
+            when row.z == 42 {
+                bind rhs = c[row.y];
+                when rhs.op != "imm" { give none(); }
+            }
+        }
+        p <- p + 1;
+    }
+    bind cond = s[outer].child;
+    give Plan(outer, pass, s[s[s[cond].child].next].number, prior);
+}
+
+task splat(name: text) -> i64 {
+    show name + ".one = insertelement <4 x i64> poison, i64 " + name + ", i32 0";
+    show name + ".vec = shufflevector <4 x i64> " + name + ".one, <4 x i64> poison, <4 x i32> zeroinitializer";
+    give 0;
+}
+
+pub task setup(plan: Plan, v: text, key: text) -> i64 {
+    bind initial = "%sweep" + num(plan.outer);
+    bind limit = num(plan.limit);
+    show v + "pass = load i64, ptr %a" + num(plan.counter);
+    show v + "valid = icmp sge i64 " + initial + ", 0";
+    show v + "later = icmp ne i64 " + initial + ", " + v + "pass";
+    show v + "skip = and i1 " + v + "valid, " + v + "later";
+    show v + "left = sub i64 " + limit + ", " + initial;
+    show v + "ends = add i64 " + initial + ", " + num(plan.limit - 1);
+    show v + "product = mul i64 " + v + "left, " + v + "ends";
+    show v + "half = lshr i64 " + v + "product, 1";
+    show v + "times = select i1 " + v + "valid, i64 " + v + "left, i64 1";
+    show v + "series = select i1 " + v + "valid, i64 " + v + "half, i64 " + v + "pass";
+    bind a = splat(v + "times");
+    bind b = splat(v + "series");
+    show "br i1 " + v + "skip, label " + v + "resume, label " + v + "prepare";
+    show key + "prepare:";
+    give 0;
+}
+
+// Sum the affine expression over the outer counter, distributing the
+// repeat count to invariant terms. All operations wrap modulo 2^64.
+pub task aggregate(c: []mir::Inst, p: i64, plan: Plan, v: text) -> text {
+    bind r = c[p];
+    bind original = "%lane" + num(p);
+    when p == plan.prior { give original; }
+    when r.op == "load" {
+        when r.x == plan.counter { give v + "series.vec"; }
+    }
+    bind dst = original + ".fold";
+    when r.op == "binary" {
+        bind a = aggregate(c, r.x, plan, v);
+        vary b = "%lane" + num(r.y);
+        vary op = "mul";
+        when r.z != 42 {
+            b <- aggregate(c, r.y, plan, v);
+            op <- "add";
+            when r.z == 45 { op <- "sub"; }
+        }
+        show dst + " = " + op + " <4 x i64> " + a + ", " + b;
+    } else { show dst + " = mul <4 x i64> " + original + ", " + v + "times.vec"; }
+    give dst;
+}

@@ -685,7 +685,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             }
             when vectorize {
                 when c[i].op == "jump" {
-                    bind vector = autovec::attempt(t[:], c, i);
+                    bind vector = autovec::attempt(s, t[:], c, i);
                     when vector == 2 { reduction <- true; }
                 }
             }

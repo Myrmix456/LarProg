@@ -117,3 +117,61 @@ task main() -> i64 {
     for j in range(9):
         x = x * 2 + 1 + j * 2
     assert int(sp.check_output([exe], cwd=work, timeout=10)) == x
+
+    sweeps = """
+task main() -> i64 {
+    vary a = heap(40);
+    vary tests = read();
+    cycle tests > 0 {
+        bind n = read();
+        bind start = read();
+        bind seed = read();
+        vary j = 0;
+        cycle j < n { a[j] <- j + seed; j <- j + 1; }
+        vary r = start;
+        cycle r < 11 {
+            j <- 0;
+            cycle j < n { a[j] <- a[j] - r + j * 5 + seed; j <- j + 1; }
+            r <- r + 1;
+        }
+        show j;
+        show r;
+        vary total = seed;
+        r <- start;
+        cycle r < 9 {
+            j <- 0;
+            cycle j < n { total <- total + (a[j] - r) * 7; j <- j + 1; }
+            r <- r + 1;
+        }
+        show total;
+        j <- 0;
+        cycle j < n { show a[j]; j <- j + 1; }
+        tests <- tests - 1;
+    }
+    give 0;
+}
+"""
+    cases = [(n, start, seed) for n in range(36) for start in (-2, 0, 3, 8, 9, 10, 12)
+             for seed in (-7, 2**63 - 1)]
+    payload = f"{len(cases)}\n"
+    expected = []
+    for n, start, seed in cases:
+        payload += f"{n}\n{start}\n{seed}\n"
+        data = [signed(j + seed) for j in range(n)]
+        for r in range(start, 11):
+            for j in range(n):
+                data[j] = signed(data[j] - r + j * 5 + seed)
+        total = signed(seed + sum((a - r) * 7 for r in range(start, 9) for a in data))
+        expected.extend([n, max(start, 11), total, *data])
+    for flags in (["--compiler=c", "-O3"], ["--no-vectorize", "-O3"], ["-O2"], ["-O3"]):
+        ir = build(sweeps, *flags)
+        out = sp.check_output([exe], cwd=work, input=payload, text=True, timeout=20)
+        assert list(map(int, out.split())) == expected, flags
+        assert ir.count(".repeat:") == (2 if len(flags) == 1 else 0)
+
+    for changed in (sweeps.replace(
+            "j <- 0;\n            cycle j < n", "j <- 0;\n            cycle j < r"),
+            sweeps.replace("r <- r + 1", "r <- r + 2"),
+            sweeps.replace("r <- r + 1", "show r; r <- r + 1"),
+            sweeps.replace("a[j] - r", "a[j] * r - r")):
+        assert ".repeat:" not in build(changed, "-O3")
