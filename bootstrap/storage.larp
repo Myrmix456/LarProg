@@ -3,6 +3,49 @@
 use mir;
 use types as ty;
 use symbols as sy;
+use lexer;
+
+// Recognize a full-range fill immediately after allocation and a zero
+// counter declaration. Only a parameter is available at allocation time
+// without moving evaluation of the stride or introducing a new load.
+pub task stride(s: []sy::Info, c: []mir::Inst, alloc_row: i64) -> i64 {
+    bind owner = c[alloc_row + 1].x;
+    bind size = c[c[alloc_row].y];
+    when size.op != "load" { give 0; }
+    bind index = s[owner].next;
+    when s[index].kind != "binding" { give 0; }
+    when s[index - 1].kind != "literal" { give 0; }
+    when s[index - 1].op != lexer::Number { give 0; }
+    when s[index - 1].number != 0 { give 0; }
+    bind loop = s[index].next;
+    when s[loop].kind != "control" { give 0; }
+    when s[loop].op != 272 { give 0; }
+    bind cond = s[loop].child;
+    when s[cond].op != 60 { give 0; }
+    bind lhs = s[cond].child;
+    when s[lhs].ref != index { give 0; }
+    when s[s[lhs].next].ref != size.x { give 0; }
+    bind write = s[s[cond].next].child;
+    when s[write].kind != "assign" { give 0; }
+    bind access = s[write].child;
+    when s[access].kind != "index" { give 0; }
+    bind base = s[access].child;
+    when s[base].ref != owner { give 0; }
+    when s[s[base].next].ref != index { give 0; }
+    bind inc = s[write].next;
+    when s[inc].kind != "assign" { give 0; }
+    when s[inc].next != 0 { give 0; }
+    when s[s[inc].child].ref != index { give 0; }
+    bind plus = s[inc - 1];
+    when plus.kind != "binary" { give 0; }
+    when plus.op != 43 { give 0; }
+    when s[plus.child].ref != index { give 0; }
+    bind rhs = s[plus.child].next;
+    when s[rhs].kind != "name" { give 0; }
+    bind step = s[rhs].ref;
+    when s[step].kind != "parameter" { give 0; }
+    give step;
+}
 
 task eligible(t: []ty::Type, c: []mir::Inst, init: i64) -> bool {
     bind alloc_row = c[init].y;

@@ -73,6 +73,7 @@ task declarations(standalone: bool) -> i64 {
     show "declare void @lp_return(ptr,ptr,i64)";
     show "declare ptr @lp_buffer(i64,i64,ptr)";
     show "declare ptr @lp_flex_new(i64)";
+    show "declare ptr @lp_flex_strided(i64,i64)";
     show "declare i64 @lp_flex_get(ptr,i64)";
     show "declare void @lp_flex_set(ptr,i64,i64)";
     show "declare void @lp_flex_free(ptr)";
@@ -588,7 +589,7 @@ task release(t: []ty::Type, r: mir::Inst, n: text, reuse: bool) -> i64 {
     give 0;
 }
 
-task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bool, slots: []i64) -> i64 {
+task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bool, slots: []i64) -> i64 {
     bind r = c[i];
     bind op = r.op;
     bind n = num(i);
@@ -654,7 +655,9 @@ task instruction(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bo
     when op == "heap" {
         when c[i + 1].op == "init" {
             when slots[c[i + 1].x] != 0 {
-                show "%buf" + n + " = call ptr @lp_flex_new(i64 " + b + ")";
+                bind step = storage::stride(s, c, i);
+                when step == 0 { show "%buf" + n + " = call ptr @lp_flex_new(i64 " + b + ")"; }
+                else { show "%buf" + n + " = call ptr @lp_flex_strided(i64 " + b + ", i64 %p" + num(step) + ")"; }
                 show "%pair" + n + " = insertvalue {ptr,i64} poison, ptr %buf" + n + ", 0";
                 show dst + "insertvalue {ptr,i64} %pair" + n + ", i64 " + b + ", 1";
                 give 0;
@@ -742,7 +745,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
                     when vector == 2 { reduction <- true; }
                 }
             }
-            bind failed = instruction(t[:], c, i, inputs[:], reuse, slots[:]);
+            bind failed = instruction(s, t[:], c, i, inputs[:], reuse, slots[:]);
             when failed != 0 { give 1; }
             i <- i + 1;
         }

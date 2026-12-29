@@ -104,6 +104,28 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
             assert p.returncode == 2 and "index out of bounds" in p.stderr
 
     exe, ir = build("contiguous", fallback, ["-O3"])
-    assert "call ptr @lp_flex_new" not in ir
+    assert "call ptr @lp_flex_" not in ir
     assert "store <4 x i64>" in ir
     assert sp.check_output([exe], cwd=work, input="8192\n", text=True, timeout=10) == "5\n17\n6\n8192\n0\n"
+
+    strided = """
+task fill(n: i64, distance: i64) -> i64 {
+    vary items = heap(n);
+    vary p = 0;
+    cycle p < n { items[p] <- p + 1; p <- p + distance; }
+    vary total = 0;
+    vary j = 0;
+    cycle j < n { total <- total + items[j]; j <- j + 1; }
+    give total;
+}
+task main() -> i64 {
+    bind step = read();
+    show fill(65537, step);
+    give 0;
+}
+"""
+    exe, ir = build("stride", strided, ["-O3"])
+    assert "call ptr @lp_flex_strided" in ir
+    for step in (1, 2, 3, 5, 256, 4096, 65537):
+        answer = sp.check_output([exe], cwd=work, input=f"{step}\n", text=True, timeout=10)
+        assert int(answer) == sum(range(1, 65538, step))

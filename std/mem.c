@@ -74,20 +74,24 @@ typedef struct {
 } Group;
 typedef struct {
   size_t groups;
-  int64_t *small;
+  int64_t *dense;
   Group *directory[];
 } Flex;
 
-void *lp_flex_new(int64_t n) {
+void *lp_flex_strided(int64_t n, int64_t step) {
   if (n < 0 || (uint64_t)n > PTRDIFF_MAX / sizeof(int64_t))
     fail();
-  size_t groups = n < SMALL ? 0 : ((size_t)n + TILE * GROUP - 1) / (TILE * GROUP);
+  // A full pass at stride one or two would promote every tile.
+  int contiguous = n < SMALL || step == 1 || step == 2;
+  size_t groups = contiguous ? 0 : ((size_t)n + TILE * GROUP - 1) / (TILE * GROUP);
   Flex *f = storage(groups, sizeof(Group *), sizeof(Flex));
   f->groups = groups;
   if (!groups)
-    f->small = lp_heap(n);
+    f->dense = lp_heap(n);
   return f;
 }
+
+void *lp_flex_new(int64_t n) { return lp_flex_strided(n, 0); }
 
 static unsigned pop64(uint64_t x) {
   x -= (x >> 1) & UINT64_C(0x5555555555555555);
@@ -108,7 +112,7 @@ static unsigned packed_index(const Tile *t, unsigned k) {
 
 int64_t lp_flex_get(const void *owner, int64_t index) {
   const Flex *f = owner;
-  if (f->small) return f->small[index];
+  if (f->dense) return f->dense[index];
   const Group *g = f->directory[index / (TILE * GROUP)];
   if (!g) return 0;
   const Tile *t = g->tiles[index / TILE % GROUP];
@@ -126,6 +130,15 @@ static Tile *new_tile(unsigned capacity) {
 }
 
 static Tile *convert_tile(Tile *old, unsigned capacity) {
+  if (capacity < TILE && old->capacity < TILE) {
+    Tile *resized = realloc(old, sizeof(Tile) + capacity * sizeof(int64_t));
+    if (!resized) {
+      if (capacity < old->capacity) return old;
+      fail();
+    }
+    resized->capacity = capacity;
+    return resized;
+  }
   Tile *t = new_tile(capacity);
   t->used = old->used;
   if (old->capacity == TILE) {
@@ -135,14 +148,11 @@ static Tile *convert_tile(Tile *old, unsigned capacity) {
         t->bits[k / 64] |= bit_at(k);
         t->items[j++] = old->items[k];
       }
-  } else if (capacity == TILE) {
+  } else {
     unsigned j = 0;
     for (unsigned k = 0; k < TILE; ++k)
       if (old->bits[k / 64] & bit_at(k))
         t->items[k] = old->items[j++];
-  } else {
-    memcpy(t->bits, old->bits, sizeof(t->bits));
-    memcpy(t->items, old->items, old->used * sizeof(int64_t));
   }
   free(old);
   return t;
@@ -150,7 +160,7 @@ static Tile *convert_tile(Tile *old, unsigned capacity) {
 
 void lp_flex_set(void *owner, int64_t index, int64_t value) {
   Flex *f = owner;
-  if (f->small) { f->small[index] = value; return; }
+  if (f->dense) { f->dense[index] = value; return; }
   Group **entry = &f->directory[index / (TILE * GROUP)];
   if (!*entry) {
     if (!value) return;
@@ -189,7 +199,8 @@ void lp_flex_set(void *owner, int64_t index, int64_t value) {
   } else if (value) {
     if (t->used == t->capacity)
       *slot = t = convert_tile(t, t->capacity * 2);
-    memmove(t->items + pos + 1, t->items + pos, (t->used - pos) * sizeof(int64_t));
+    if (pos < t->used)
+      memmove(t->items + pos + 1, t->items + pos, (t->used - pos) * sizeof(int64_t));
     t->bits[k / 64] |= mask;
     t->items[pos] = value;
     if (++t->used == PROMOTE) *slot = convert_tile(t, TILE);
@@ -199,7 +210,7 @@ void lp_flex_set(void *owner, int64_t index, int64_t value) {
 #ifdef LP_TEST_STORAGE
 unsigned lp_flex_capacity(const void *owner, int64_t index) {
   const Flex *f = owner;
-  if (f->small) return TILE;
+  if (f->dense) return TILE;
   const Group *g = f->directory[index / (TILE * GROUP)];
   const Tile *t = g ? g->tiles[index / TILE % GROUP] : NULL;
   return t ? t->capacity : 0;
@@ -215,7 +226,7 @@ void lp_flex_free(void *owner) {
     for (unsigned j = 0; j < GROUP; ++j) free(g->tiles[j]);
     free(g);
   }
-  free(f->small);
+  free(f->dense);
   free(f);
 }
 

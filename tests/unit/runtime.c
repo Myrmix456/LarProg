@@ -25,6 +25,7 @@ void *lp_claim_typed(void *, int64_t, int64_t, const void *);
 void *lp_map(void *);
 void lp_return(void *, void *, int64_t);
 void *lp_flex_new(int64_t);
+void *lp_flex_strided(int64_t, int64_t);
 void lp_flex_set(void *, int64_t, int64_t);
 int64_t lp_flex_get(const void *, int64_t);
 unsigned lp_flex_capacity(const void *, int64_t);
@@ -32,6 +33,13 @@ void lp_flex_free(void *);
 
 static int adaptive_storage(void) {
   lp_flex_free(NULL);
+  for (int step = 1; step <= 3; ++step) {
+    void *buf = lp_flex_strided(4096, step);
+    if (lp_flex_capacity(buf, 0) != (step <= 2 ? 256u : 0u)) return 39;
+    lp_flex_set(buf, 4095, 42);
+    if (lp_flex_get(buf, 4095) != 42) return 40;
+    lp_flex_free(buf);
+  }
   lp_flex_free(lp_flex_new(0));
   void *a = lp_flex_new(4095);
   lp_flex_set(a, 4094, -7);
