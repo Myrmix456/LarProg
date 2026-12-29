@@ -28,6 +28,8 @@ An eligible owner keeps the internal pair of pointer and length. The pointer ref
 
 [The runtime](../std/mem.c) keeps one directory pointer per 65,536 positions plus lazily allocated groups of 256 tiles. A sparse tile maps a 256-bit occupancy mask to ordered packed values by counting the set bits preceding the index. Sparse capacity grows geometrically. At 128 nonzeros the tile becomes dense and at 48 it is packed again. A zero write to a missing tile allocates nothing. Empty tiles and groups are freed. Directory size still scales with logical length. For extremely large logical lengths with a known entry budget, consider `std.sparse`.
 
+Each sparse tile caches four byte-sized prefix counts in its 40-byte header. Byte w holds the number of entries before bitmap word w. A lookup needs one population count within that word. An insertion or removal updates all later counts with one integer addition or subtraction. The sparse occupancy limit of 128 prevents carries between bytes. Dense tiles ignore the counts. Demotion reconstructs them alongside the bitmap.
+
 ## Loop buffers and arithmetic
 
 When a function allocates a heap buffer inside a loop, its entry block initializes a two-pointer cache. The [runtime](../std/mem.c) reserves up to 4096 bytes on demand for the entire call. Each request initializes the visible elements. A second live buffer, an empty request or a larger request uses the regular allocator. Each recursive invocation and worker has its own cache. Releasing a cached owner makes the block reusable, and each normal return frees the backing allocation. Arenas and user-defined pool policies keep their own lifetimes.
