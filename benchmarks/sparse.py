@@ -31,10 +31,13 @@ def main():
     parser.add_argument("--runs", type=int, default=8)
     parser.add_argument("--sweep", action="store_true", help="also measure 8 MiB at several densities")
     parser.add_argument("--irregular", action="store_true", help="include scattered and mixed writes")
+    parser.add_argument("--baseline", type=Path, help="alternate irregular cases with another larc")
     parser.add_argument("--output", type=Path, default=Path("build/sparse.json"))
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
+    if args.baseline and not args.irregular:
+        parser.error("--baseline requires --irregular")
     larc = args.larc.resolve()
     source = Path(__file__).with_suffix(".larp").resolve()
     cases = [(2**24, 1024)]
@@ -46,6 +49,12 @@ def main():
         work = Path(tmp)
         sp.run([larc, "build", source, "-O3"], cwd=work, check=True, timeout=120)
         exe = work / ("sparse.exe" if os.name == "nt" else "sparse")
+        if args.baseline:
+            baseline = args.baseline.resolve()
+            result["baseline"] = versions(["LP"], baseline)
+            other = work / "baseline"
+            other.mkdir()
+            sp.run([baseline, "build", source, "-O3"], cwd=other, check=True, timeout=120)
         meter = None
         if sys.platform == "linux":
             meter = work / "meter"
@@ -55,6 +64,8 @@ def main():
         for n, step in cases:
             if step < 2:
                 modes = {"mixed" if step else "scattered": 3}
+                if args.baseline:
+                    modes["baseline"] = 3
                 expected = replay(n, step)
             else:
                 modes = {"heap": 0, "sparse": 1, "auto": 2}
@@ -64,7 +75,8 @@ def main():
             for i in range(-1, args.runs):
                 for name in balanced_order(list(samples), i):
                     payload = f"{modes[name]}\n{n}\n{step}\n".encode()
-                    row = checked(exe, payload, expected, meter)
+                    target = other / exe.name if name == "baseline" else exe
+                    row = checked(target, payload, expected, meter)
                     if i >= 0:
                         samples[name].append(row)
             for name, rows in samples.items():
