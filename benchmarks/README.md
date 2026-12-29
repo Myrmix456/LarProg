@@ -16,6 +16,26 @@ python3 benchmarks/run.py build/native/compiler/larc LP --quick --runs 2
 
 ## Автоматическая векторизация
 
+### Проверка регрессии array
+
+В [исходной серии на Linux](results/auto-linux.md) медиана LP превышала LP-base на 15,9%. Индекс `pos` меняется с шагом 7919, поэтому векторизатор пропускает этот цикл. В локальной сборке для Linux x86-64 через Zig инструкции функции обхода совпали в обоих режимах. Размер предыдущей функции менялся. Теперь компилятор запрашивает выравнивание крупных функций с циклами на 64 байта в обоих режимах.
+
+В раннере используется сбалансированный порядок Уильямса. За полный блок каждая программа одинаково часто занимает каждую позицию и предшествует каждой другой программе внутри раунда. Для чётного числа программ блок содержит столько же раундов, для нечётного — вдвое больше. Состав и размер задач остались прежними.
+
+| Этап | Linux x64, LP / LP-base, мс | Windows x64, LP / LP-base, мс | Замеров |
+|---|---:|---:|---:|
+| [Выравнивание](https://github.com/Myrmix456/LarProg/actions/runs/52417803540) | 3,036 / 2,879 | 8,407 / 8,532 | 21 |
+| [Пороги и порядок запусков](https://github.com/Myrmix456/LarProg/actions/runs/52418256878) | 2,901 / 2,899 | 6,521 / 6,527 | 40 |
+| [Проверка с ARM64](https://github.com/Myrmix456/LarProg/actions/runs/52418446071) | 3,424 / 3,388 | 7,436 / 7,630 | 40 |
+
+В последней серии на [Linux](results/loops-linux.md) разница +1,1% меньше MAD каждого варианта. На [Windows](results/loops-windows.md) она составила −2,5%. Сравнивайте парные замеры одной строки на одной ОС. Разные хосты и изменение порядка запусков не позволяют приписать всю разницу выравниванию. Доступны [сырые данные Windows](results/loops-windows.json) и [нативный прогон Linux ARM64](results/loops-arm64.md).
+
+```bash
+python3 benchmarks/run.py build/compiler/larc LP LP-base Rust Goose --clang --case array --case large --case map --case reduce --runs 40 --output build/linux.json
+```
+
+### Повторные проходы
+
 ```powershell
 python benchmarks/run.py build/local/compiler/larc.exe LP LP-base Rust Goose --case map --case reduce --runs 21 --output build/loops.json
 python benchmarks/report.py build/loops.json --output build/loops.md

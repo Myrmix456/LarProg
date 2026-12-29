@@ -7,7 +7,7 @@
 ![Compiler](https://img.shields.io/badge/compiler-LarProg%20%2B%20C17-blue)
 ![Backend](https://img.shields.io/badge/backend-LLVM-654FF0)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey)
-![Architecture](https://img.shields.io/badge/architecture-x86__64-blue)
+![Architecture](https://img.shields.io/badge/architecture-x86__64%20%7C%20ARM64-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![CI](https://github.com/Myrmix456/LarProg/actions/workflows/test.yml/badge.svg)](https://github.com/Myrmix456/LarProg/actions/workflows/test.yml)
 
@@ -37,7 +37,7 @@ Compiled programs execute directly on the target platform without requiring a vi
 
 ## Overview
 
-LarProg targets x86-64 Windows and Linux. A program can use a fixed array for local data, pass a mutable slice to another module, and return a typed error without an exception runtime. The compiler tracks which paths still own a buffer and inserts cleanup at scope exits.
+LarProg targets Windows on x86-64 and Linux on x86-64 and ARM64. A program can use a fixed array for local data, pass a mutable slice to another module, and return a typed error without an exception runtime. The compiler tracks which paths still own a buffer and inserts cleanup at scope exits.
 
 The project includes two compiler implementations at different stages.
 
@@ -114,7 +114,7 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | Networking | Blocking TCP/IPv4 communication |
 | Freestanding mode | Restricted native compilation without the standard CRT |
 | Code formatting | Built-in source-code formatter |
-| Cross-compilation | Windows and Linux x86-64 targets through Zig |
+| Cross-compilation | Windows x86-64 and Linux x86-64 or ARM64 through Zig |
 
 ## Hello, LarProg
 
@@ -412,18 +412,24 @@ The [library reference](std/README.md) includes return values, failure cases and
 
 ## Platform Support
 
-LarProg currently targets the x86-64 architecture.
+The driver selects the native target by default. Use `--target` with `build` for another platform.
 
 | Target | Architecture | Target identifier |
 |---|---|---|
 | Windows | x86-64 | `x86_64-windows` |
 | Linux | x86-64 | `x86_64-linux` |
+| Linux | ARM64 | `aarch64-linux` |
 
 Cross-compilation is available through the Zig-based toolchain.
 
 Native compilation can also use Clang together with the appropriate system linker and C runtime.
 
-Additional architectures and operating systems are potential future development targets but are not currently supported.
+On an ARM64 Linux host, CI builds the compiler with Clang and exercises the [C ABI](tests/integration/abi_bridge.py) through both compiler frontends at `-O0` and `-O3`. The test passes more than eight integer and pointer arguments in each direction and checks signed C integers, 64-bit values, text, pointer writes and stack alignment.
+
+```bash
+larc build examples/ffi.larp --link examples/ffi.c --target aarch64-linux -O3
+larc build examples/freestanding.larp --freestanding --target aarch64-linux
+```
 
 ## Getting Started
 
@@ -574,7 +580,7 @@ The [verifier](tests/integration/stage4.py) copies the source inputs into a temp
 
 Each build has its own `larc.paths` file. The verifier checks the local paths separately and requires matching binaries and IR across all four self-builds. It compares test results within each platform. Windows PE files and Linux ELF files have different formats.
 
-[GitHub Actions](https://github.com/Myrmix456/LarProg/actions/workflows/test.yml) runs Stage 4 independently on Ubuntu and Windows. Each successful job publishes its own `stage4.json`. Results apply to the same sources, configuration, target and toolchain version.
+[GitHub Actions](https://github.com/Myrmix456/LarProg/actions/workflows/test.yml) runs Stage 4 independently on Ubuntu x86-64, Ubuntu ARM64 and Windows x86-64. Each successful job publishes its own `stage4.json`. Results apply to the same sources, configuration, target and toolchain version.
 
 Source files can use either `.larp` or `.lar`. In the commands below, replace `larc` with the path to your built compiler.
 
@@ -743,7 +749,19 @@ The [Windows](benchmarks/results/auto-paired.md) and [Linux](benchmarks/results/
 | Windows x64 | Update | 16.773 | 27.037 | 26.325 | 24.485 |
 | Windows x64 | Sum | 17.010 | 30.073 | 29.919 | 25.619 |
 
-Both programs allow the compiler to combine 64 passes over the vector prefix into one. This substantially reduces memory traffic. The [earlier SIMD-only run](benchmarks/results/auto-unfused.md) showed mixed results. The separate Linux strided array case also took 4.031 ms with the pass enabled versus 3.478 ms with it disabled. Performance depends on the loop and the machine.
+Both programs allow the compiler to combine 64 passes over the vector prefix into one. This substantially reduces memory traffic. The [earlier SIMD-only run](benchmarks/results/auto-unfused.md) showed mixed results.
+
+#### Strided access and ARM64
+
+The earlier Linux strided array case took 4.031 ms with the pass enabled versus 3.478 ms with it disabled. The compiler now aligns large functions containing loops and uses trip-count thresholds that account for reduction and overlap checks. The runner also balances execution order. In the follow-up, the difference between LP and LP-base was smaller than the median absolute deviation on both x86-64 hosts.
+
+| 4 MiB strided array | Runs | LarProg (ms) | LP-base (ms) | Rust (ms) | Goose (ms) |
+|---|---:|---:|---:|---:|---:|
+| [Linux x86-64](benchmarks/results/loops-linux.md) | 40 | 3.424 | 3.388 | 4.932 | 5.795 |
+| [Windows x86-64](benchmarks/results/loops-windows.md) | 40 | 7.436 | 7.630 | 8.859 | 8.048 |
+| [Linux ARM64](benchmarks/results/loops-arm64.md) | 30 | 3.726 | 3.758 | 4.996 | — |
+
+The native ARM64 series included LarProg, its control build and Rust. Rust led on the 32 MiB strided array by about 2%. Compare implementations within each row. Changes in host and scheduling prevent attributing the entire improvement to alignment.
 
 ### Benchmarks
 
@@ -776,7 +794,7 @@ No universal performance advantage over other programming languages is currently
 
 ## Freestanding Compilation
 
-The stage 2 compiler can emit a standalone x86-64 program for Windows or Linux. It generates `lp_start` and the driver links [the minimal runtime](runtime/freestanding.c) without the C runtime. On Windows the executable imports Kernel32. On Linux it uses system calls directly.
+The stage 2 compiler can emit a standalone program for all three targets. It generates `lp_start` and the driver links [the minimal runtime](runtime/freestanding.c) without the C runtime. On Windows the executable imports Kernel32. On Linux it uses system calls directly.
 
 ```bash
 larc run examples/freestanding.larp --freestanding -O2
@@ -1117,7 +1135,7 @@ These limits apply to the current toolchain.
 | Source data | Maximum of 1 MiB per program graph |
 | Token stream | Maximum of 65,536 tokens |
 | Diagnostics | Source offsets are measured in bytes |
-| Target architectures | x86-64 only |
+| Target architectures | x86-64 on both systems, ARM64 on Linux |
 | Target operating systems | Windows and Linux |
 | Networking | Blocking TCP/IPv4 |
 | Thread management | Explicit `join` required |
@@ -1162,7 +1180,7 @@ The compiler currently supports the following features.
 - [x] Stage 4 verification across independent source and build directories on Linux and Windows CI.
 - [x] Checked cross-language benchmarks, compiler phase profiling and regression reports.
 - [x] Source diagnostics in LarProg and differential tests against the C reference.
-- [x] Freestanding LLVM output for Windows and Linux x86-64.
+- [x] Freestanding LLVM output for Windows x86-64 and Linux x86-64 and ARM64.
 
 ### Proposed next development stages
 

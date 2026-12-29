@@ -81,6 +81,10 @@ For these modules use `-pthread` on Linux. For sockets on Windows link Winsock w
 
 ## Automatic loop vectorization
 
+The selection heuristic requires eight iterations for a simple update, twelve for a reduction, and four additional iterations for each disjointness check on an update. A combined sweep needs just four iterations. A small literal bound or fixed-size operand can rule out a vector prefix at compile time. Dynamic loops compare the remaining trip count against the same threshold before entering the prefix. These are conservative estimates of setup overhead. LLVM still optimizes the scalar loop.
+
+Tasks with at least 96 MIR instructions and a loop entry request 64-byte function alignment. This keeps changes in the size of earlier functions from shifting a separately emitted loop within a cache line. Both LP and LP-base use this layout. Assembly tests inspect SSE2 or AVX on x86-64 and NEON on ARM64.
+
 At `-O2` and `-O3`, [autovec.larp](autovec.larp) inspects checked MIR before emitting the entry jump of a counted loop. It accepts a strict upper bound, a unit increment and one indexed store or additive reduction over i64 values. Each access must use the counter itself. Arithmetic is limited to wrapping addition, subtraction and multiplication. Calls, division, shifted indices and early exits leave the original loop in place.
 
 The generated guard checks the starting index, trip count and bounds of every buffer. For distinct source and destination views it also checks disjointness. A failed guard enters the original loop with its original index, preserving bounds errors. Otherwise the vector prefix processes four elements per iteration with 8-byte alignment. The original loop finishes the remaining zero to three elements. A reduction accumulates four partial sums and combines them with `llvm.vector.reduce.add`. Uniform terms can be applied after that sum.
