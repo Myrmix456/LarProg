@@ -19,7 +19,7 @@ task combine(data: []i64, initial: i64) -> i64 {
     vary result = initial;
     vary p = 0;
     cycle p < len(data) {
-        result <- result + data[p] * 3;
+        result <- result + (data[p] + initial - 17) * 3;
         p <- p + 1;
     }
     give result;
@@ -59,13 +59,13 @@ def signed(n):
 cases = [(i, n, k) for n in range(35) for i in (0, 1, 4)
          for k in (-19, 2**63 - 1, -2**63)]
 payload = f"{len(cases)}\n"
-expected = [4 + 3 * sum(range(12, 19))]
+expected = [4 + 3 * sum(v + 4 - 17 for v in range(12, 19))]
 for start, stop, k in cases:
     payload += f"{start}\n{stop}\n{k}\n"
     values = [42] * 36
     for j in range(start, stop):
         values[1 + j] = signed((1 + j) * 35 + k - j)
-    expected.extend([max(start, stop), signed(k + 3 * sum(values)), *values])
+    expected.extend([max(start, stop), signed(k + 3 * sum(x + k - 17 for x in values)), *values])
 
 with tempfile.TemporaryDirectory(dir=".") as scratch:
     work = Path(scratch).resolve()
@@ -84,6 +84,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         if flags[0] in ("-O2", "-O3"):
             assert len(re.findall(r"^av\d+\.body:", ir, re.M)) == 5
             assert "call i64 @llvm.vector.reduce.add" in ir and ".apart =" in ir
+            assert ".post.scaled = mul i64" in ir and ".indices = phi <4 x i64>" in ir
         else:
             assert not re.search(r"^av\d+\.body:", ir, re.M)
     assert re.search(r"\bv?paddq\b", (work / "plain.s").read_text())

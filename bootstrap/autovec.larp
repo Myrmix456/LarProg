@@ -79,15 +79,14 @@ task emit_op(c: []mir::Inst, p: i64, id: i64, base: text) -> i64 {
     bind r = c[p];
     bind dst = reg(p);
     when r.op == "index.ptr" {
-        show dst + " = getelementptr i64, ptr " + base + num(r.x) + ".ptr, i64 " + base + ".i";
+        show dst + " = getelementptr i64, ptr " + base + num(r.x) + ".ptr, i64 " + base + "i";
     }
     when r.op == "deref" { show dst + " = load <4 x i64>, ptr " + reg(r.x) + ", align 8"; }
     when r.op == "imm" { give broadcast(dst, num(r.x)); }
     when r.op == "load" {
         when r.id == ty::Int {
             when r.x == id {
-                bind done = broadcast(dst + ".base", base + ".i");
-                show dst + " = add <4 x i64> " + dst + ".base, <i64 0, i64 1, i64 2, i64 3>";
+                show dst + " = add <4 x i64> " + base + "indices, zeroinitializer";
             } else {
                 show dst + ".value = load i64, ptr " + slot(r.x);
                 give broadcast(dst, dst + ".value");
@@ -101,6 +100,41 @@ task emit_op(c: []mir::Inst, p: i64, id: i64, base: text) -> i64 {
         show dst + " = " + op + " <4 x i64> " + reg(r.x) + ", " + reg(r.y);
     }
     give 0;
+}
+
+// A chain of uniform right operands can be applied once to the horizontal
+// sum. Wrapping i64 arithmetic distributes over addition, including overflow.
+task core(c: []mir::Inst, expr: i64, id: i64) -> i64 {
+    vary root = expr;
+    cycle c[root].op == "binary" {
+        bind rhs = c[c[root].y];
+        when !sy::either(rhs.op, "imm", "load") { give root; }
+        when scalar(rhs, id) { give root; }
+        root <- c[root].x;
+    }
+    give root;
+}
+
+task finish(c: []mir::Inst, expr: i64, root: i64, v: text) -> text {
+    when expr == root { give v + "sum"; }
+    bind row = c[expr];
+    bind left = finish(c, row.x, root, v);
+    bind name = reg(expr) + ".post";
+    bind arg = c[row.y];
+    vary right = num(arg.x);
+    when arg.op == "load" {
+        right <- name + ".scalar";
+        show right + " = load i64, ptr " + slot(arg.x);
+    }
+    when row.z == 42 {
+        show name + " = mul i64 " + left + ", " + right;
+    } else {
+        vary op = "add";
+        when row.z == 45 { op <- "sub"; }
+        show name + ".scaled = mul i64 " + right + ", " + v + "full";
+        show name + " = " + op + " i64 " + left + ", " + name + ".scaled";
+    }
+    give name;
 }
 
 task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, acc: i64) -> i64 {
@@ -156,27 +190,35 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
         }
         p <- p + 1;
     }
+    vary last = write - 1;
+    when acc != 0 { last <- core(c, c[store.y].y, id); }
+    bind initial = broadcast(v + "seed", v + "begin");
+    show v + "start = add <4 x i64> " + v + "seed, <i64 0, i64 1, i64 2, i64 3>";
     show "br i1 " + guard + ", label " + v + "body, label " + v + "scalar";
     show key + "body:";
-    show v + ".i = phi i64 [" + v + "begin, " + v + "check], [" + v + "next, " + v + "body]";
+    show v + "i = phi i64 [" + v + "begin, " + v + "check], [" + v + "next, " + v + "body]";
+    show v + "indices = phi <4 x i64> [" + v + "start, " + v + "check], [" + v + "step, " + v + "body]";
     when acc != 0 {
         show reg(first + 1) + " = phi <4 x i64> [zeroinitializer, " + v + "check], [" + reg(store.y) + ", " + v + "body]";
     }
     p <- first;
     when acc != 0 { p <- first + 2; }
-    cycle p < write {
+    cycle p <= last {
         bind done = emit_op(c, p, id, v);
         p <- p + 1;
     }
     when acc == 0 { show "store <4 x i64> " + reg(store.y) + ", ptr " + reg(store.x) + ", align 8"; }
-    show v + "next = add i64 " + v + ".i, 4";
+    else { show reg(store.y) + " = add <4 x i64> " + reg(first + 1) + ", " + reg(last); }
+    show v + "step = add <4 x i64> " + v + "indices, <i64 4, i64 4, i64 4, i64 4>";
+    show v + "next = add i64 " + v + "i, 4";
     show v + "done = icmp eq i64 " + v + "next, " + v + "end";
     show "br i1 " + v + "done, label " + v + "finish, label " + v + "body";
     show key + "finish:";
     when acc != 0 {
         show v + "sum = call i64 @llvm.vector.reduce.add.v4i64(<4 x i64> " + reg(store.y) + ")";
         show v + "old = load i64, ptr " + slot(acc);
-        show v + "total = add i64 " + v + "old, " + v + "sum";
+        bind result = finish(c, c[store.y].y, last, v);
+        show v + "total = add i64 " + v + "old, " + result;
         show "store i64 " + v + "total, ptr " + slot(acc);
     }
     show "store i64 " + v + "end, ptr " + slot(id);
