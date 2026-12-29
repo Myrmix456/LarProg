@@ -201,12 +201,31 @@ task loop_heap(s: []sy::Info, c: []mir::Inst, fn: i64) -> bool {
     give false;
 }
 
+// A vector prefix can move unrelated code across instruction cache lines.
+// Stabilize the layout of large loop bodies in both optimized and control
+// builds. Leave short helpers and straight-line code at the target default.
+task align_loop_task(c: []mir::Inst, body: i64) -> bool {
+    vary p = body;
+    vary loop = false;
+    cycle c[p].op != "end" {
+        when c[p].op == "jump" {
+            when c[p + 1].op == "label" {
+                when c[p + 1].x == c[p].x { loop <- true; }
+            }
+        }
+        p <- p + 1;
+        when loop { when p - body >= 96 { give true; } }
+    }
+    give false;
+}
+
 task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool, reuse: bool) -> i64 {
     when c[i].op != "task" {
         bind end = bridge(s, t, c, i);
         when c[i].op == "extern" { give end + 1; }
     }
     bind body = signature(s, t, c, i, false, "define internal ");
+    when align_loop_task(c, body) { show "align 64"; }
     show "{";
     when mark { show "%mark = call ptr @lp_mark()"; }
     when reuse {

@@ -80,6 +80,8 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     for flags in (["--compiler=c", "-O3"], ["-O0"], ["--no-vectorize", "-O3"],
                   ["-O2"], ["-O3", "--emit-asm"]):
         ir = build(source, *flags)
+        if "--compiler=c" not in flags:
+            assert "align 64\n{" in ir
         out = sp.check_output([exe], cwd=work, input=payload, text=True, timeout=20)
         assert list(map(int, out.split())) == expected, flags
         if flags[0] in ("-O2", "-O3"):
