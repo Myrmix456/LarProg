@@ -11,11 +11,26 @@ import tempfile
 from run import balanced_order, checked, machine, versions
 
 
+def replay(n, mixed):
+    data = [0] * n
+    total = 0
+    for turn in range(8):
+        x = 1729
+        for i in range(n // 8):
+            x = (x * 48271 + 17) % 2147483647
+            k = x % (n // 32 if mixed and i % 2 == 0 else n)
+            total += data[k]
+            data[k] = x + turn if (i + turn) % 7 else 0
+            total += data[(k + 1) % n]
+    return total
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("larc", type=Path)
     parser.add_argument("--runs", type=int, default=8)
     parser.add_argument("--sweep", action="store_true", help="also measure 8 MiB at several densities")
+    parser.add_argument("--irregular", action="store_true", help="include scattered and mixed writes")
     parser.add_argument("--output", type=Path, default=Path("build/sparse.json"))
     args = parser.parse_args()
     if args.runs < 1:
@@ -35,10 +50,16 @@ def main():
         if sys.platform == "linux":
             meter = work / "meter"
             sp.run(["clang", "-O2", source.with_name("linux_measure.c"), "-o", meter], check=True)
-        modes = {"heap": 0, "sparse": 1, "auto": 2}
+        if args.irregular:
+            cases.extend([(2**20, 0), (2**20, 1)])
         for n, step in cases:
-            entries = n // step
-            expected = entries + step * entries * (entries - 1) // 2
+            if step < 2:
+                modes = {"mixed" if step else "scattered": 3}
+                expected = replay(n, step)
+            else:
+                modes = {"heap": 0, "sparse": 1, "auto": 2}
+                entries = n // step
+                expected = entries + step * entries * (entries - 1) // 2
             samples = {name: [] for name in modes}
             for i in range(-1, args.runs):
                 for name in balanced_order(list(samples), i):

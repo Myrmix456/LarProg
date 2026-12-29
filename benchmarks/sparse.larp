@@ -57,11 +57,46 @@ task dense(data: mut []i64, step: i64) -> i64 {
     give total;
 }
 
+// Replay the same scattered keys to combine inserts, hits and removals.
+// In mixed mode every second write targets the first 1/32 of the array.
+task position(x: i64, i: i64, n: i64, mixed: i64) -> i64 {
+    when mixed == 1 {
+        when i % 2 == 0 { give x % (n / 32); }
+    }
+    give x % n;
+}
+
+task irregular(n: i64, mixed: i64) -> i64 {
+    vary data = heap(n);
+    vary total = 0;
+    vary pass = 0;
+    cycle pass < 8 {
+        vary x = 1729;
+        vary i = 0;
+        cycle i < n / 8 {
+            x <- (x * 48271 + 17) % 2147483647;
+            bind k = position(x, i, n, mixed);
+            total <- total + data[k];
+            when (i + pass) % 7 == 0 { data[k] <- 0; }
+            else { data[k] <- x + pass; }
+            total <- total + data[(k + 1) % n];
+            i <- i + 1;
+        }
+        pass <- pass + 1;
+    }
+    give total;
+}
+
 task main() -> i64 {
     bind mode = read();
     bind n = read();
     bind step = read();
     when n <= 0 { give 1; }
+    when mode == 3 {
+        when n < 32 { give 1; }
+        show irregular(n, step);
+        give 0;
+    }
     when step < 2 { give 1; }
     when n % step != 0 { give 1; }
     when mode == 1 { show compact(n, step); }

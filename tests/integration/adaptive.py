@@ -71,6 +71,18 @@ for n in lengths:
             rng.shuffle(keys)
             edits.extend((k, 0) for k in keys)
         edits.extend((rng.randrange(n), rng.choice([0, -5, 2**63 - 1, 91])) for _ in range(700))
+        if n == 65537:
+            # Interleave tiles on both sides of the group boundary and
+            # repeatedly cross both thresholds next to low occupancy tiles.
+            for base in (0, 65280, 0):
+                keys = list(range(base, base + 256))
+                rng.shuffle(keys)
+                for k in keys:
+                    edits.extend([(k, -k - 1), (rng.randrange(256, 65280), 42)])
+                rng.shuffle(keys)
+                for k in keys:
+                    edits.extend([(k, 0), (65536, k)])
+                edits.extend((k, 0) for k in range(256, 65280, 64))
     inputs.extend([n, len(edits)])
     expected.append(n)
     for k, value in edits:

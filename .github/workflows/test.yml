@@ -89,7 +89,7 @@ jobs:
           echo "### Dot products" | tee -a "$GITHUB_STEP_SUMMARY"
           python benchmarks/sizes.py "$driver" --dot --output build/sizes-dot.json | tee -a "$GITHUB_STEP_SUMMARY"
           echo "### Sparse buffers" | tee -a "$GITHUB_STEP_SUMMARY"
-          python benchmarks/sparse.py "$driver" --sweep --runs 6 --output build/sparse.json | tee -a "$GITHUB_STEP_SUMMARY"
+          python benchmarks/sparse.py "$driver" --sweep --irregular --runs 6 --output build/sparse.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
