@@ -80,6 +80,10 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     sample.write_text(prefix + "} B {} } give b[0]; }")
     reject(sample, 411)
     check(root/"bootstrap/check.larp")
+    # Aa and BB have identical polynomial hashes. Both must keep their names.
+    sample.write_text("task main() -> i64 { bind Aa = 1; bind BB = true; "
+                      "when BB { give Aa; } give 0; }")
+    check(sample)
     sample.write_text("task main() -> i64 { bind b = heap(1); free(b); give b[0]; }")
     assert check(sample, "--mir", status=1)[1].startswith("4")
     check(sample, "--mir", "--symbols", status=2)

@@ -104,6 +104,33 @@ void larhost_arg(int64_t slot, const char *value) {
   argv_buf[count] = NULL;
 }
 
+// The driver needs only the target and runtime flags on the first line.
+// Keep that ASCII prefix until the next capture, without reopening the
+// temporary file or converting the complete module to a text value.
+static char first_line[64];
+int64_t larhost_line_length(void) { return (int64_t)strlen(first_line); }
+int64_t larhost_line_find(const char *text) {
+  const char *match = strstr(first_line, text);
+  return match ? match - first_line : -1;
+}
+
+static void capture_header(FILE *out) {
+  first_line[0] = 0;
+  if (fseek(out, 0, SEEK_SET))
+    return;
+  for (size_t i = 0; i < sizeof first_line; ++i) {
+    int c = fgetc(out);
+    if (c == '\n' || c == '\r') {
+      first_line[i] = 0;
+      return;
+    }
+    if (c < 32 || c > 126)
+      break;
+    first_line[i] = (char)c;
+  }
+  first_line[0] = 0;
+}
+
 int64_t larhost_exec(int64_t mode, const char *path) {
   if (!count)
     fail("empty command");
@@ -116,6 +143,8 @@ int64_t larhost_exec(int64_t mode, const char *path) {
     FILE *out = fopen(path, "w+b");
     if (out) {
       rc = compile_to(out, argv_buf);
+      if (!rc)
+        capture_header(out);
       if (rc && !fseek(out, 0, SEEK_SET))
         report_error(out);
       if (fclose(out))

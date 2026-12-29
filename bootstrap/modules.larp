@@ -34,7 +34,7 @@ task directory(path: text) -> text {
     give "";
 }
 
-task same(data: []i64, a: lexer::Token, b: lexer::Token) -> bool {
+pub task same(data: []i64, a: lexer::Token, b: lexer::Token) -> bool {
     when a.size != b.size { give false; }
     vary i = 0;
     cycle i < a.size {

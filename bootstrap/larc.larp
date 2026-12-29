@@ -1,6 +1,5 @@
 use std.os;
 use std.io;
-use std.fs;
 use std.string;
 use decimal;
 use profiler;
@@ -246,16 +245,7 @@ task freestanding(win: bool, local: bool) -> i64 {
     give 0;
 }
 
-task contains(line: text, word: text) -> bool {
-    vary i = 0;
-    cycle i + len(word) <= len(line) {
-        when line[i:i + len(word)] == word { give true; }
-        i <- i + 1;
-    }
-    give false;
-}
-
-task hosted(o: Options, links: []text, header: text, win: bool) -> i64 {
+task hosted(o: Options, links: []text, win: bool) -> i64 {
     vary ignored = 0;
     vary i = 0;
     bind local = o.target == native();
@@ -263,16 +253,16 @@ task hosted(o: Options, links: []text, header: text, win: bool) -> i64 {
         ignored <- h::arg(links[i]);
         i <- i + 1;
     }
-    when contains(header, " thread") { ignored <- runtime(local, "std", "thread"); }
-    when contains(header, " sync") { ignored <- runtime(local, "std", "sync"); }
-    when contains(header, " net") {
+    when h::line_find(" thread") >= 0 { ignored <- runtime(local, "std", "thread"); }
+    when h::line_find(" sync") >= 0 { ignored <- runtime(local, "std", "sync"); }
+    when h::line_find(" net") >= 0 {
         ignored <- runtime(local, "std", "net");
         when win {
             when h::zig() { ignored <- h::arg("-lws2_32"); }
             else { ignored <- h::arg("-Wl,ws2_32.lib"); }
         }
     }
-    when !win { when header != "; LarProg hosted" { ignored <- h::arg("-pthread"); } }
+    when !win { when h::line_length() > len("; LarProg hosted") { ignored <- h::arg("-pthread"); } }
     ignored <- runtime(local, "std", "platform");
     ignored <- runtime(local, "std", "mem");
     ignored <- runtime(local, "std", "string");
@@ -291,24 +281,13 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
     vary ignored = 0;
     when frontend(o, ll, internal) != 0 { give 1; }
     vary stamp = profiler::start(o.profiling);
-    bind data = fs::read_checked(ll);
-    when data.status != 0 { give fail("cannot read compiler output"); }
-    bind n = len(data.contents);
-    vary end = 0;
-    vary stop = false;
-    cycle !stop {
-        when end >= n { give fail("missing IR header"); }
-        when end >= 64 { give fail("invalid IR header"); }
-        bind c = data.contents[end];
-        when c == 10 { stop <- true; }
-        when c == 13 { stop <- true; }
-        when !stop { end <- end + 1; }
-    }
-    bind header = data.contents[:end];
+    bind header_size = h::line_length();
+    when header_size == 0 { give fail("missing or invalid IR header"); }
     when o.standalone {
-        when header != "; LarProg freestanding" { give fail("wrong IR target"); }
+        when header_size != len("; LarProg freestanding") { give fail("wrong IR target"); }
+        when h::line_find("; LarProg freestanding") != 0 { give fail("wrong IR target"); }
     } else {
-        when !string::starts_with(header, "; LarProg hosted") { give fail("invalid IR header"); }
+        when h::line_find("; LarProg hosted") != 0 { give fail("invalid IR header"); }
     }
     bind win = o.target == "x86_64-windows";
     stamp <- profiler::step(stamp, "read_ir");
@@ -329,7 +308,7 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
             when internal {
                 when o.stem == "larc" { ignored <- h::path(h::Support, "/host.o"); }
             }
-            ignored <- hosted(o, links, header, win);
+            ignored <- hosted(o, links, win);
         }
     }
     ignored <- h::arg("-o");

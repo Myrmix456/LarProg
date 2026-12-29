@@ -51,11 +51,15 @@ with tempfile.TemporaryDirectory(dir=".") as temp:
         b"task bind vary give when else cycle unsafe show true false i64 bool record "
         b"text free mut choice match use pub const extern export void c_int",
         b"-> <- == != <= >= ?.[](){}:;,=+-*/%&!<> 123x task2 _",
+        b"aa axx b00l C_int c_Int choiCe test txxt whit exampl enum wxyz xyz",
+        ("//" + "Ж🙂a" * 8192 + "\nshow \"α中💡\";").encode(),
         b'"" "a\\n\\r\\t\\"\\\\"', '"Ім’я 🌍 世界"// ї\nx'.encode(),
         b'"unterminated', b'"line\r"', b'"line\n"', b'"bad\\q"', b'"trailing\\',
         '  "ї" @'.encode(), b"ok\n  $", b";" * 65536, b";" * 65537,
         b"//" + b"x" * (1048576 - 2), b" " * 1048577,
     ]
+    for symbol in b"#$'@\\^`|~":
+        cases.append(bytes([symbol]))
     for data in cases:
         sample.write_bytes(data)
         compare(program, sample)

@@ -144,8 +144,21 @@ task number(data: []i64, t: lexer::Token) -> Result[i64, lexer::Issue] {
     give Ok(value);
 }
 
+// Cache the last node for each bucket. A collision replaces the entry
+// without changing symbol identity or affecting declaration lookup.
+task word_bucket(data: []i64, t: lexer::Token) -> i64 {
+    vary hash = 0;
+    vary i = t.pos;
+    cycle i < t.pos + t.size {
+        hash <- (hash * 31 + data[i]) % 1024;
+        i <- i + 1;
+    }
+    give hash;
+}
+
 pub task index_tree(nodes: []ast::Node, tokens: []lexer::Token, data: []i64, s: mut []Info) -> Result[i64, lexer::Issue] {
     when len(s) < len(nodes) { give Err(lexer::issue(204, 0)); }
+    vary names = heap(1024);
     vary i = 1;
     cycle i < len(nodes) {
         bind n = nodes[i];
@@ -169,7 +182,15 @@ pub task index_tree(nodes: []ast::Node, tokens: []lexer::Token, data: []i64, s: 
         s[i].base <- i;
         when n.child != 0 { s[i].base <- s[n.child].base; }
         when t.kind == lexer::Identifier {
-            s[i].word <- modules::spelling(data, t.pos, t.pos + t.size);
+            bind slot = word_bucket(data, t);
+            bind prev = names[slot];
+            vary hit = false;
+            when prev != 0 { hit <- modules::same(data, t, tokens[s[prev].pivot]); }
+            when hit { s[i].word <- s[prev].word; }
+            else {
+                s[i].word <- modules::spelling(data, t.pos, t.pos + t.size);
+                names[slot] <- i;
+            }
         }
         when t.kind == lexer::Number {
             s[i].number <- number(data, t)?;

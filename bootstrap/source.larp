@@ -1,13 +1,10 @@
-// text indexing walks from the beginning. Split long input before indexing
-// so each leaf scans at most 64 code points, even for a single long line.
-task encode(s: text, count: i64, dst: mut []i64, start: i64) -> i64 {
-    when count > 64 {
-        bind mid = count / 2;
-        bind next = encode(s[:mid], mid, dst, start);
-        give encode(s[mid:], count - mid, dst, next);
-    }
+// Called immediately after reading a file. len primes the runtime cursor
+// for this fresh text. Sequential indexing then needs no substring copies.
+pub task unpack(s: text, dst: mut []i64) -> i64 {
+    when bytes(s) > len(dst) { give -1; }
+    bind count = len(s);
     vary i = 0;
-    vary pos = start;
+    vary pos = 0;
     cycle i < count {
         bind c = s[i];
         when c < 128 {
@@ -33,9 +30,4 @@ task encode(s: text, count: i64, dst: mut []i64, start: i64) -> i64 {
         i <- i + 1;
     }
     give pos;
-}
-
-pub task unpack(s: text, dst: mut []i64) -> i64 {
-    when bytes(s) > len(dst) { give -1; }
-    give encode(s, len(s), dst, 0);
 }

@@ -12,6 +12,8 @@ pub const Sibling = 8;
 extern "C" task larhost_save_paths(file: text) -> i64;
 extern "C" task larhost_arg(slot: i64, value: text) -> void;
 extern "C" task larhost_exec(mode: i64, path: text) -> i64;
+extern "C" task larhost_line_length() -> i64;
+extern "C" task larhost_line_find(value: text) -> i64;
 extern "C" task larhost_zig() -> i64;
 extern "C" task larhost_windows() -> i64;
 extern "C" task larhost_arm64() -> i64;
@@ -30,6 +32,8 @@ pub task arg(value: text) -> i64 { give path(0, value); }
 pub task execute() -> i64 { unsafe { give larhost_exec(0, ""); } }
 pub task diagnose() -> i64 { unsafe { give larhost_exec(1, ""); } }
 pub task capture(file: text) -> i64 { unsafe { give larhost_exec(2, file); } }
+pub task line_length() -> i64 { unsafe { give larhost_line_length(); } }
+pub task line_find(value: text) -> i64 { unsafe { give larhost_line_find(value); } }
 pub task zig() -> bool { unsafe { give larhost_zig() != 0; } }
 pub task windows() -> bool { unsafe { give larhost_windows() != 0; } }
 pub task arm64() -> bool { unsafe { give larhost_arm64() != 0; } }
