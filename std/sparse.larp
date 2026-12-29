@@ -19,11 +19,14 @@ pub task count(cells: []Slot) -> i64 {
     give cells[0].value;
 }
 
-// Fold high digits into the bucket so page-aligned indices also spread
-// across a power-of-two table. Each term is less than the slot count.
+// Mix high product bits into the index. Using its low digits alone
+// clusters page-strided keys, making neighboring zero reads expensive.
+// Both arithmetic operations use LarProg's wrapping i64 semantics.
 task home(index: i64, capacity: i64) -> i64 {
-    bind high = index / capacity;
-    give 1 + (index % capacity + high % capacity + (high / capacity) % capacity) % capacity;
+    bind mixed = index + (index * 7046029254386353131) / 65536;
+    vary bucket = mixed % capacity;
+    when bucket < 0 { bucket <- bucket + capacity; }
+    give 1 + bucket;
 }
 
 task next_slot(i: i64, capacity: i64) -> i64 {

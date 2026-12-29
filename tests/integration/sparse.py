@@ -44,6 +44,14 @@ task main() -> i64 {
 }
 """
 
+def bucket(index, capacity):
+    def signed(x):
+        return (x + 2**63) % 2**64 - 2**63
+    product = signed(index * 7046029254386353131)
+    high = (abs(product) // 65536) * (-1 if product < 0 else 1)
+    return signed(index + high) % capacity
+
+
 limit = 2**63 - 1
 rng = random.Random(7731)
 groups = [(0, 4), (3, -1), (2, 0), (1, limit), (3, limit), (8, limit), (17, limit)]
@@ -54,11 +62,12 @@ for cap, length in groups:
     expected.append(str(cap if cap and length >= 0 else -1))
     if cap and length >= 0:
         # All of these start at the last bucket, forcing wraparound.
-        keys = [cap - 1 + j * cap**3 for j in range(cap + 1)]
+        keys = [j for j in range(4096) if bucket(j, cap) == cap - 1][:cap + 1]
+        assert len(keys) == cap + 1
         ops.extend((1, k, i + 1) for i, k in enumerate(keys))
         ops += [(1, keys[0], 0), (1, keys[-1], -2**63)]
         ops.extend((0, k, 0) for k in keys)
-        keys += [-1, 0, 1, limit - 1, limit]
+        keys += [-1, 0, 1, limit - 1, limit, *[j * 1024 for j in range(8)]]
         for _ in range(600):
             ops.append((rng.randrange(2), rng.choice(keys), rng.choice([0, 0, 17, -3, limit])))
     data.extend([cap, length, len(ops)])
