@@ -35,7 +35,7 @@ def independent_tree(installed, manifest, folder, cmake, config, options):
     for name in ("CMakeLists.txt", "compiler/CMakeLists.txt"):
         shutil.copy2(root / name, source / name)
     for name in ("benchmarks", "bootstrap", "compiler/src", "compiler/include",
-                 "docs/samples", "examples", "runtime", "std", "tests"):
+                 "docs/samples", "examples", "runtime", "scripts", "std", "tests"):
         shutil.copytree(root / name, source / name, ignore=shutil.ignore_patterns("__pycache__"))
     sp.run([cmake, "-S", source, "-B", build, *options], check=True, timeout=300)
     command = [cmake, "--build", build, "--parallel", "3"]
