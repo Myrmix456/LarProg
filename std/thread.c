@@ -75,7 +75,10 @@ int64_t larstd_spawn(int64_t fn, int64_t argument) {
 
 // Validate the generation under the registry lock. A poll never claims
 // the handle, and workers can publish completion without taking the lock.
+static int64_t future_status(int64_t id, int64_t *result);
+
 int64_t larstd_ready(int64_t id) {
+  if (id < 0) return future_status(id, NULL);
   if (id <= 0)
     return -1;
   Job *job = jobs + id % CAPACITY;
@@ -88,6 +91,7 @@ int64_t larstd_ready(int64_t id) {
 }
 
 int64_t larstd_join(int64_t id, int64_t *result) {
+  if (id < 0) return future_status(id, result) == 1;
   if (id <= 0)
     return 0;
   Job *job = jobs + id % CAPACITY;
@@ -113,4 +117,133 @@ int64_t larstd_join(int64_t id, int64_t *result) {
   job->busy = 0;
   leave();
   return ok;
+}
+
+// A negative handle refers to a lightweight work item. A worker owns the
+// item until it publishes done. Only one waiter may consume its result.
+typedef struct Task {
+  struct Task *next, *chain;
+  int64_t id, argument, result;
+  int64_t (*fn)(int64_t);
+  int done, joining;
+} Task;
+enum { POOL = 4, TASK_BUCKETS = 1024 };
+static Task *pending, *last, *tasks[TASK_BUCKETS];
+static int workers;
+void *lp_mark(void);
+int64_t lp_task_id(void);
+void lp_set_task_id(int64_t id);
+
+#ifdef _WIN32
+static CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
+static void wake(void) { WakeAllConditionVariable(&changed); }
+static void wait_task(void) { SleepConditionVariableSRW(&changed, &registry, INFINITE, 0); }
+#else
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static void wake(void) { pthread_cond_broadcast(&changed); }
+static void wait_task(void) { pthread_cond_wait(&changed, &registry); }
+#endif
+
+static void execute_task(Task *t) {
+  void *mark = lp_mark();
+  int64_t outer = lp_task_id();
+  lp_set_task_id(t->id);
+  t->result = t->fn(t->argument);
+  lp_set_task_id(outer);
+  lp_reset(mark);
+  enter();
+  t->done = 1;
+  wake();
+  leave();
+}
+
+#ifdef _WIN32
+static unsigned __stdcall schedule_loop(void *unused)
+#else
+static void *schedule_loop(void *unused)
+#endif
+{
+  (void)unused;
+  lp_worker_begin();
+  for (;;) {
+    enter();
+    while (!pending) wait_task();
+    Task *t = pending;
+    pending = t->next;
+    if (!pending) last = NULL;
+    leave();
+    execute_task(t);
+  }
+  return 0;
+}
+
+static int start_workers(void) {
+  while (workers < POOL) {
+#ifdef _WIN32
+    HANDLE h = (HANDLE)_beginthreadex(NULL, 0, schedule_loop, NULL, 0, NULL);
+    if (!h) break;
+    CloseHandle(h);
+#else
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, schedule_loop, NULL)) break;
+    pthread_detach(thread);
+#endif
+    ++workers;
+  }
+  return workers != 0;
+}
+
+static Task **task_slot(int64_t id) {
+  Task **slot = &tasks[(uint64_t)id % TASK_BUCKETS];
+  while (*slot && (*slot)->id != id) slot = &(*slot)->chain;
+  return slot;
+}
+
+int64_t larstd_schedule(int64_t fn, int64_t argument) {
+  Task *t = calloc(1, sizeof *t);
+  if (!t) return 0;
+  t->fn = (int64_t (*)(int64_t))(uintptr_t)fn;
+  t->argument = argument;
+  enter();
+  int64_t id = -next_id();
+  if (!id || !start_workers()) {
+    leave();
+    free(t);
+    return 0;
+  }
+  t->id = id;
+  *task_slot(id) = t;
+  if (lp_task_id()) {
+    // A worker can always join a child even when all other workers are busy.
+    leave();
+    execute_task(t);
+  } else {
+    if (last) last->next = t;
+    else pending = t;
+    last = t;
+    wake();
+    leave();
+  }
+  return id;
+}
+
+static int64_t future_status(int64_t id, int64_t *result) {
+  enter();
+  Task *t = *task_slot(id);
+  if (!t || t->joining || lp_task_id() == id) {
+    leave();
+    return -1;
+  }
+  if (!result) {
+    int ready = t->done;
+    leave();
+    return ready;
+  }
+  t->joining = 1;
+  while (!t->done) wait_task();
+  *result = t->result;
+  *task_slot(id) = t->chain;
+  leave();
+  free(t);
+  return 1;
 }

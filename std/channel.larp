@@ -1,0 +1,43 @@
+use std.sync;
+
+extern "C" task larstd_channel(capacity: i64) -> i64;
+extern "C" task larstd_exchange(id: i64, op: i64, value: i64, out: *i64) -> i64;
+
+pub record Channel { id: i64; }
+
+pub task bounded(capacity: i64) -> Result[Channel, text] {
+    unsafe {
+        bind id = larstd_channel(capacity);
+        when id == 0 { give Err("cannot allocate channel"); }
+        give Ok(Channel(id));
+    }
+}
+
+task exchange(c: Channel, op: i64, value: i64) -> Result[i64, text] {
+    vary data = 0;
+    unsafe {
+        bind ok = larstd_exchange(c.id, op, value, &data);
+        when ok == 0 { give Err("channel closed, invalid or busy"); }
+        when ok < 0 { give Err("channel would block"); }
+    }
+    give Ok(data);
+}
+
+pub task send(c: Channel, value: i64) -> Result[bool, text] {
+    bind sent = exchange(c, 0, value)?;
+    give Ok(true);
+}
+pub task receive(c: Channel) -> Result[i64, text] { give exchange(c, 1, 0); }
+pub task try_send(c: Channel, value: i64) -> Result[bool, text] {
+    bind sent = exchange(c, 2, value)?;
+    give Ok(true);
+}
+pub task try_receive(c: Channel) -> Result[i64, text] { give exchange(c, 3, 0); }
+pub task close(c: Channel) -> Result[bool, text] {
+    bind closed = exchange(c, 4, 0)?;
+    give Ok(true);
+}
+pub task release(c: Channel) -> Result[bool, text] {
+    bind released = exchange(c, 5, 0)?;
+    give Ok(true);
+}

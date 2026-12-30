@@ -1276,10 +1276,10 @@ the toolchain in place or switching build environments.
 | Target architectures | x86-64 on both systems, ARM64 on Linux |
 | Target operating systems | Windows and Linux |
 | Networking | Asynchronous TCP byte reads and HTTP(S) requests via `std.aio`. HTTP bodies are UTF-8 text up to 4 MiB |
-| Thread management | Futures use OS threads. Each worker needs one `join` or `await` |
+| Thread management | Four pooled workers for `async::spawn`, dedicated threads for `thread::spawn`. Collect each result once. [Channels and futures](std/ASYNC.md) |
 | Collections | Fixed capacity with `edit` or automatic growth with `grow`. Maps and sets use text keys |
 | Closures | Up to seven arguments. Captures cannot include raw pointers, heap owners or borrowed views |
-| Asynchronous I/O | 256 live operations. Cancelling an in-flight write discards its result and can leave file changes |
+| Asynchronous I/O | Dynamically allocated operations, four file and HTTP workers, TCP readiness via IOCP or epoll. Cancellation cannot undo writes |
 | Resource management | Explicit closure of sockets and mutexes |
 | Freestanding mode | Restricted functionality on supported operating systems |
 | Self-hosting | Initial build with C17, hosted C runtime and external LLVM toolchain |

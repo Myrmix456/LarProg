@@ -1,0 +1,26 @@
+use std.async;
+use std.channel;
+
+task produce(id: i64) -> i64 {
+    match channel::send(channel::Channel(id), 42) {
+        Ok(done) { give 0; }
+        Err(msg) { give 1; }
+    }
+}
+
+task run() -> Result[i64, text] {
+    bind pipe = channel::bounded(1)?;
+    bind job = async::spawn(produce, pipe.id)?;
+    bind value = channel::receive(pipe)?;
+    bind status = async::await(job)?;
+    bind closed = channel::close(pipe)?;
+    bind released = channel::release(pipe)?;
+    give Ok(value + status);
+}
+
+task main() -> i64 {
+    match run() {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}

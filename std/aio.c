@@ -24,13 +24,25 @@ enum { READ_FILE, WRITE_FILE, APPEND_FILE, HTTP_REQUEST, RECEIVE };
 enum { EMPTY, QUEUED, ACTIVE, LISTENING, POLLING, READY, DISCARDED };
 enum { WORKERS = 4, MAX_BYTES = 4 * 1024 * 1024 };
 
-typedef struct {
+typedef struct Job {
+  struct Job *next, *prev, *chain;
   int64_t id, code;
   int kind, state;
   char *path, *input, *output, *method, *mime;
   void *reader;
 } Job;
-static Job jobs[CAPACITY];
+// Entries never move while a worker holds a pointer. The bucket count
+// only affects lookup cost. Each submission gets a fresh generation.
+enum { BUCKETS = 1024 };
+static Job *jobs[BUCKETS], *head, *tail;
+
+static void dequeue(Job *job) {
+  if (job->prev) job->prev->next = job->next;
+  else head = job->next;
+  if (job->next) job->next->prev = job->prev;
+  else tail = job->prev;
+  job->prev = job->next = NULL;
+}
 static int started, stopping, registered;
 #ifdef _WIN32
 static HANDLE workers[WORKERS];
@@ -142,7 +154,13 @@ static void recycle(Job *job) {
   free(job->mime);
   if (job->reader)
     lp_net_release_reader(job->reader);
-  *job = (Job){0};
+  if (job->id) {
+    if (job->state == QUEUED) dequeue(job);
+    Job **link = &jobs[job->id % BUCKETS];
+    while (*link != job) link = &(*link)->chain;
+    *link = job->chain;
+    free(job);
+  }
 }
 
 #ifdef _WIN32
@@ -155,15 +173,13 @@ static void *worker(void *unused)
   lp_worker_begin();
   enter();
   for (;;) {
-    Job *job = NULL;
-    for (int i = 0; i < CAPACITY; ++i)
-      if (jobs[i].state == QUEUED && (!job || jobs[i].id < job->id))
-        job = &jobs[i];
+    Job *job = head;
     if (!job) {
       if (stopping || !wait_change(-1))
         break;
       continue;
     }
+    dequeue(job);
     job->state = ACTIVE;
     leave();
     int64_t result = perform(job);
@@ -198,9 +214,13 @@ static void shutdown_pool(void) {
 #endif
   }
   enter();
-  for (int i = 0; i < CAPACITY; ++i)
-    if (jobs[i].state == READY || jobs[i].state == LISTENING)
-      recycle(&jobs[i]);
+  for (int i = 0; i < BUCKETS; ++i) {
+    Job *next;
+    for (Job *job = jobs[i]; job; job = next) {
+      next = job->chain;
+      if (job->state == READY || job->state == LISTENING) recycle(job);
+    }
+  }
   leave();
 }
 
@@ -222,8 +242,9 @@ static int start_pool(void) {
 static Job *lookup(int64_t id) {
   if (id <= 0)
     return NULL;
-  Job *job = &jobs[id % CAPACITY];
-  return job->id == id && job->state != DISCARDED ? job : NULL;
+  for (Job *job = jobs[id % BUCKETS]; job; job = job->chain)
+    if (job->id == id && job->state != DISCARDED) return job;
+  return NULL;
 }
 
 static int64_t submit(int64_t kind, const char *path, const char *input, int64_t socket_id,
@@ -259,15 +280,23 @@ static int64_t submit(int64_t kind, const char *path, const char *input, int64_t
   enter();
   if (!registered && !stopping)
     registered = atexit(shutdown_pool) == 0;
-  int i = 0;
-  while (i < CAPACITY && jobs[i].state != EMPTY)
-    ++i;
-  if (registered && !stopping && i < CAPACITY && serial < INT64_MAX / CAPACITY &&
+  if (registered && !stopping && serial < INT64_MAX &&
       (kind == RECEIVE || start_pool())) {
-    job.id = next_id() * CAPACITY + i;
-    jobs[i] = job;
-    if (kind != RECEIVE)
-      notify();
+    Job *live = malloc(sizeof *live);
+    if (live) {
+      job.id = next_id();
+      *live = job;
+      size_t index = job.id % BUCKETS;
+      live->chain = jobs[index];
+      jobs[index] = live;
+      if (kind != RECEIVE) {
+        live->prev = tail;
+        if (tail) tail->next = live;
+        else head = live;
+        tail = live;
+        notify();
+      }
+    }
   }
   leave();
   if (!job.id)
@@ -286,6 +315,7 @@ int64_t larstd_aio_request(const char *method, const char *url, const char *data
 int64_t larstd_aio_cancel(int64_t id) {
   enter();
   Job *job = lookup(id);
+  int found = job != NULL;
   if (job) {
     if (job->state == ACTIVE || job->state == POLLING)
       job->state = DISCARDED;
@@ -294,7 +324,7 @@ int64_t larstd_aio_cancel(int64_t id) {
     notify();
   }
   leave();
-  return job != NULL;
+  return found;
 }
 
 // Only a poller may touch a leased socket. A second waiter sleeps until

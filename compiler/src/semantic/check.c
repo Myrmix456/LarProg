@@ -338,7 +338,8 @@ static void expression(Node *n, int depth) {
     Node *arg = n->a, *p = f->a;
     // Only the standard spawn wrapper may receive a task address.
     if (named(f->t, "spawn") &&
-        !strcmp(files[f->t.unit], ROOT_PATH "/std/thread.larp")) {
+        (!strcmp(files[f->t.unit], ROOT_PATH "/std/thread.larp") ||
+         !strcmp(files[f->t.unit], ROOT_PATH "/std/async.larp"))) {
       Node *worker = functions;
       if (!arg || arg->op != ID)
         FAIL(n->t, 391, "invalid thread worker", "pass a task name");

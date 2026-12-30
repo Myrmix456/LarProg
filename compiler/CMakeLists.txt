@@ -28,7 +28,7 @@ foreach(suite integration/profiling integration/benchmarks integration/vectors i
         integration/stream integration/sqlite integration/gui integration/run integration/concurrency
         integration/futures integration/interfaces integration/record_abi
         integration/growth integration/closures integration/aio integration/loop_control integration/incremental
-        integration/differential fuzz/smoke)
+        integration/scheduling integration/differential fuzz/smoke)
  larprog_test(${suite} "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
 endforeach()
 add_executable(larc_seed src/driver/main.c)

@@ -55,16 +55,12 @@ task files(path: text) -> Result[bool, text] {
 }
 
 task batch(path: text) -> Result[i64, text] {
-    vary ids = heap(256);
+    vary ids = heap(1025);
     vary i = 0;
-    cycle i < 256 {
+    cycle i < len(ids) {
         bind next = aio::read_file(path)?;
         ids[i] <- next.id;
         i <- i + 1;
-    }
-    match aio::write_file(path, "must not truncate") {
-        Ok(unexpected) { give Err("exceeded capacity"); }
-        Err(msg) {}
     }
     vary sum = 0;
     cycle i > 0 {
@@ -219,7 +215,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch, ThreadingHTTPServer(("127.
                 "200", "/a", "404", "/b", "3", "4", "πx🌍", "7",
                 "aio: file or allocation failure", "aio: invalid UTF-8 or embedded NUL",
                 "aio: invalid UTF-8 or embedded NUL", "aio: response exceeds 4 MiB",
-                "aio: HTTP or TLS failure", "4194304", "0", "1799", "255", "0", "-1"
+                "aio: HTTP or TLS failure", "4194304", "0", "7182", "255", "0", "-1"
             ], proc
             assert (work / "тест.dat").read_bytes() == "πx🌍".encode()
     finally:

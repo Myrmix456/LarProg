@@ -1,4 +1,20 @@
-# Thread-backed futures
+# Futures and channels
+
+Use `async::spawn(worker, n)?` to queue a small computation on a pool of four
+workers. Pass a named task with signature `(i64) -> i64`. A submission made
+inside a pool job executes inline so joining a child does not require another
+free worker. Each job has a separate mutex owner identity. Always collect the
+result once. Waiting for unrelated jobs inside the same pool can deadlock
+when all workers block.
+
+[This example](../examples/scheduled.larp) sends a value across a bounded
+`std.channel` queue. Multiple producers and consumers may share the channel
+ID. `send` waits for space, `receive` waits for data. `try_send` and
+`try_receive` return an error if they would block. `close` wakes waiters and
+prevents more sends. Drain the queue and call `release` after all users finish.
+A channel holds between 1 and 16,777,216 i64 values.
+
+## Dedicated threads
 
 Use `std.async` when a worker can run independently while the caller continues
 doing useful work. Each worker uses a native thread and takes and returns one

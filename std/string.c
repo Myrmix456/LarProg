@@ -22,6 +22,10 @@ static _Thread_local TextIndex recent;
 static _Thread_local int registered;
 // Worker threads release their own region on return instead of at process exit.
 void lp_worker_begin(void) { registered = 1; }
+// Pool tasks sharing an OS thread must never inherit mutex ownership.
+static _Thread_local int64_t task_id;
+int64_t lp_task_id(void) { return task_id; }
+void lp_set_task_id(int64_t id) { task_id = id; }
 void *lp_mark(void) { return head; }
 void lp_reset(void *mark) {
   while (head != mark) {

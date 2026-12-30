@@ -3,6 +3,17 @@ use std.thread;
 // A Future and the Thread it wraps refer to one result. Await it once.
 pub record Future { worker: thread::Thread; }
 
+extern "C" task larstd_schedule(worker: i64, argument: i64) -> i64;
+
+// A worker receives a value, never a pointer into its caller's stack.
+pub task spawn(worker: i64, argument: i64) -> Result[Future, text] {
+    unsafe {
+        bind id = larstd_schedule(worker, argument);
+        when id == 0 { give Err("cannot schedule task"); }
+        give Ok(Future(thread::Thread(id)));
+    }
+}
+
 pub task future(worker: thread::Thread) -> Future {
     give Future(worker);
 }

@@ -63,15 +63,15 @@ task fetch(url: text) -> Result[text, text] {
 
 ## Runtime limits
 
-* The process has 256 operation slots. Exhaustion returns an error before a
-  write can truncate its file. Collect completed results to release slots.
+* Operation records are allocated on submission. A FIFO queue feeds the
+  workers. Collect results promptly to release retained response buffers.
 * Up to four workers handle regular files and HTTP(S). The runtime copies
   inputs at submission. Active native calls can finish after cancellation,
   retaining their slot until completion. Cancellation cannot undo writes.
   Normal process exit waits for outstanding file and HTTP work.
 * TCP receives reserve a single reader on a connected `net::Socket`.
-  Polling or waiting drives the read with `poll` on Linux and `WSAPoll` on
-  Windows. A pending socket consumes no pool worker. A send may proceed
+  Polling or waiting drives the read with epoll on Linux and an overlapped
+  peek via IOCP on Windows. A pending socket consumes no pool worker. A send may proceed
   concurrently. A second reader and socket close are rejected until the
   lease ends. Cancellation during a concurrent wait may race a delivered
   byte. Allow the waiter to return before reusing that socket.

@@ -703,7 +703,9 @@ task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result
         give applied(s, t[:], s[d].ty, actual, pos);
     }
     when s[d].word == "spawn" {
-        when sy::find(s, s[d].scope, "larstd_spawn") != 0 {
+        vary threaded = sy::find(s, s[d].scope, "larstd_spawn") != 0;
+        when sy::find(s, s[d].scope, "larstd_schedule") != 0 { threaded <- true; }
+        when threaded {
             bind worker = s[actual].ref;
             bind param = s[worker].child;
             when s[actual].kind != "name" { give Err(lexer::issue(391, pos)); }

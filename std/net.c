@@ -14,7 +14,11 @@ typedef int AddressSize;
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
+#ifdef __linux__
+#include <sys/epoll.h>
+#else
 #include <poll.h>
+#endif
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int Socket;
@@ -35,6 +39,14 @@ typedef struct {
   int64_t id;
   Socket fd;
   int kind, busy;
+#ifdef _WIN32
+  HANDLE port;
+  OVERLAPPED operation;
+  int pending;
+  char peek;
+#elif defined(__linux__)
+  int poller;
+#endif
 } Entry;
 
 static Entry sockets[CAPACITY];
@@ -63,7 +75,7 @@ static int64_t remember(Socket fd, int kind) {
   for (int i = 0; i < CAPACITY; i++)
     if (!sockets[i].id) {
       id = next_id();
-      sockets[i] = (Entry){id, fd, kind, 0};
+      sockets[i] = (Entry){.id = id, .fd = fd, .kind = kind};
       break;
     }
   leave();
@@ -298,10 +310,44 @@ int64_t larstd_recv(int64_t id) {
 }
 
 void *lp_net_reader(int64_t id) {
-  return claim(id, STREAM, READING);
+  Entry *e = claim(id, STREAM, READING);
+  if (!e) return NULL;
+#ifdef _WIN32
+  // A socket stays associated with the same completion port until close.
+  if (!e->port)
+    e->port = CreateIoCompletionPort((HANDLE)e->fd, NULL, 0, 1);
+  if (!e->port) {
+    release(e, READING);
+    return NULL;
+  }
+#elif defined(__linux__)
+  struct epoll_event event = {.events = EPOLLIN | EPOLLRDHUP};
+  e->poller = epoll_create1(EPOLL_CLOEXEC);
+  if (e->poller < 0 || epoll_ctl(e->poller, EPOLL_CTL_ADD, e->fd, &event)) {
+    if (e->poller >= 0) close(e->poller);
+    release(e, READING);
+    return NULL;
+  }
+#endif
+  return e;
 }
 void lp_net_release_reader(void *reader) {
-  release(reader, READING);
+  Entry *e = reader;
+#ifdef _WIN32
+  if (e->pending) {
+    // Drain even if completion won the race with cancellation. The next
+    // lease cannot reuse OVERLAPPED until the kernel has finished with it.
+    CancelIoEx((HANDLE)e->fd, &e->operation);
+    DWORD bytes;
+    ULONG_PTR key;
+    OVERLAPPED *op = NULL;
+    GetQueuedCompletionStatus(e->port, &bytes, &key, &op, INFINITE);
+    e->pending = 0;
+  }
+#elif defined(__linux__)
+  close(e->poller);
+#endif
+  release(e, READING);
 }
 
 // Returns a byte, EOF (-1), failure (-2), or pending (-3). There is only
@@ -310,15 +356,33 @@ int lp_net_poll_byte(void *reader, int timeout_ms) {
   Entry *e = reader;
   unsigned char byte;
 #ifdef _WIN32
-  WSAPOLLFD fd = {e->fd, POLLRDNORM, 0};
-  int ready = WSAPoll(&fd, 1, timeout_ms);
-  if (!ready)
-    return -3;
-  if (ready < 0 || !(fd.revents & (POLLRDNORM | POLLHUP)))
-    return -2;
+  // A timed wait leaves the peek outstanding. Cancelling it cannot consume
+  // a byte that the next reader should receive.
+  if (!e->pending) {
+    WSABUF buf = {1, &e->peek};
+    DWORD flags = MSG_PEEK;
+    memset(&e->operation, 0, sizeof e->operation);
+    if (WSARecv(e->fd, &buf, 1, NULL, &flags, &e->operation, NULL)
+        && WSAGetLastError() != WSA_IO_PENDING) return -2;
+    e->pending = 1;
+  }
+  OVERLAPPED *op = NULL;
+  DWORD bytes = 0;
+  ULONG_PTR key;
+  BOOL ok = GetQueuedCompletionStatus(e->port, &bytes, &key, &op, (DWORD)timeout_ms);
+  if (!op) return GetLastError() == WAIT_TIMEOUT ? -3 : -2;
+  e->pending = 0;
+  if (!ok) return -2;
+  if (!bytes) return -1;
   int n = recv(e->fd, (char *)&byte, 1, 0);
   if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK)
     return -3;
+#else
+#ifdef __linux__
+  struct epoll_event event;
+  int ready = epoll_wait(e->poller, &event, 1, timeout_ms);
+  if (!ready || (ready < 0 && errno == EINTR)) return -3;
+  if (ready < 0) return -2;
 #else
   struct pollfd fd = {e->fd, POLLIN, 0};
   int ready = poll(&fd, 1, timeout_ms);
@@ -326,6 +390,7 @@ int lp_net_poll_byte(void *reader, int timeout_ms) {
     return -3;
   if (ready < 0 || !(fd.revents & (POLLIN | POLLHUP)))
     return -2;
+#endif
   ssize_t n = recv(e->fd, &byte, 1, MSG_DONTWAIT);
   if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
     return -3;
@@ -338,6 +403,9 @@ int64_t larstd_disconnect(int64_t id) {
   if (!e)
     return 0;
   Socket fd = e->fd;
+#ifdef _WIN32
+  if (e->port) CloseHandle(e->port);
+#endif
   enter();
   e->id = 0;
   leave();

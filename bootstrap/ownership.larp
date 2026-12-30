@@ -9,7 +9,7 @@ const Live = 0;
 const Dead = 1;
 const Maybe = 2;
 const Max = 9223372036854775807;
-pub record State { status: i64; origin: i64; access: i64; shared: bool; }
+pub record State { status: i64; origin: i64; access: i64; shared: bool; last: i64; }
 record Span { lo: i64; hi: i64; }
 
 task root(s: []sy::Info, expr: i64) -> i64 {
@@ -101,8 +101,28 @@ task arguments(s: []sy::Info, t: []ty::Type, call: i64) -> Result[i64, lexer::Is
                         node <- node + 1;
                     }
                 } else {
-                    when t[s[b].ty].tag >= ty::Mutable {
-                        when root(s, b) == owner { when !separate(s, a, b) { give Err(lexer::issue(419, pos)); } }
+                    // A nested call can mutate a view borrowed by an earlier
+                    // argument even if the nested call itself returns a scalar.
+                    vary node = s[b].base;
+                    cycle node <= b {
+                        bind other = t[s[node].ty].tag;
+                        when sy::either(s[node].kind, "call", "name") {
+                            vary exclusive = other == ty::Mutable;
+                            when other == ty::Resizable { exclusive <- true; }
+                            // Reading the length or an element of an existing
+                            // mutable view does not pass that view exclusively.
+                            when s[node].kind == "name" {
+                                bind parent = s[node].parent;
+                                when s[parent].kind != "call" { exclusive <- false; }
+                                when s[parent].ref == 0 { exclusive <- false; }
+                            }
+                            when exclusive {
+                                when root(s, node) == owner {
+                                    when !separate(s, a, node) { give Err(lexer::issue(419, pos)); }
+                                }
+                            }
+                        }
+                        node <- node + 1;
                     }
                 }
                 b <- s[b].next;
@@ -169,14 +189,15 @@ task may_invoke(s: []sy::Info, t: []ty::Type, i: i64) -> bool {
 }
 
 task callback_loans(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64) -> Result[i64, lexer::Issue] {
-    // Named loans last until the end of their lexical block.
+    // A named loan can end at its final statement in the declaring block.
     when active[0] > 0 {
         when may_invoke(s, t, i) {
             vary j = 1;
             cycle j <= active[0] {
                 bind loan = state[active[j]];
-                when loan.origin != 0 {
+                when loan.status != Dead { when loan.origin != 0 {
                     when state[loan.origin].shared { give Err(sy::problem(s, i, 431)); }
+                }
                 }
                 j <- j + 1;
             }
@@ -326,7 +347,7 @@ task declare(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64
             when state[origin].origin != 0 { origin <- state[origin].origin; }
         }
     }
-    state[i] <- State(Live, origin, init, false);
+    state[i] <- State(Live, origin, init, false, state[i].last);
     active[0] <- active[0] + 1;
     active[active[0]] <- i;
     give Ok(i);
@@ -421,6 +442,14 @@ task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, b
             when k == "binding" { bind slot = declare(s, t, state, active, i)?; }
             when s[i].op == 281 { bind consumed = consume(s, t, state, active[:], a)?; }
         }
+        // A branch or a loop is one statement. Never retire an outer
+        // view inside just one arm or on the first trip around a loop.
+        vary loan = saved + 1;
+        cycle loan <= active[0] {
+            bind slot = active[loan];
+            when state[slot].last == i { state[slot].status <- Dead; }
+            loan <- loan + 1;
+        }
         i <- s[i].next;
     }
     active[0] <- saved;
@@ -433,6 +462,27 @@ pub task check_body(s: []sy::Info, t: []ty::Type, state: mut []State, active: mu
     state[0].shared <- false;
     vary node = s[fn].base;
     cycle node < fn {
+        // Postorder puts each binding before its uses. Resolve their last
+        // enclosing statement. Retain unused guards and reborrowed parents
+        // for the whole block, including reborrows nested inside branches.
+        when s[node].kind == "binding" { state[node].last <- 0; }
+        when s[node].kind == "name" {
+            bind d = s[node].ref;
+            when s[d].kind == "binding" {
+                when ty::view(t[s[d].ty].tag) {
+                    vary at = node;
+                    cycle at != 0 {
+                        when s[at].kind == "binding" {
+                            when ty::view(t[s[at].ty].tag) { state[d].last <- -1; }
+                        }
+                        when s[at].parent == s[d].parent {
+                            when state[d].last >= 0 { state[d].last <- at; }
+                            at <- 0;
+                        } else { at <- s[at].parent; }
+                    }
+                }
+            }
+        }
         bind owner = s[node].fn;
         when s[owner].kind == "lambda" {
             bind slot = sy::captured(s, owner, node);
