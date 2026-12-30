@@ -236,7 +236,7 @@ Await each successful spawn exactly once, including on error paths. Calling `thr
 
 ## Asynchronous I/O
 
-[`std.aio`](../std/AIO.md) submits UTF-8 file reads, writes, appends, HTTP(S) GET requests and TCP byte receives. Use `aio::poll(op)` to check readiness or `aio::wait(op, milliseconds)` to limit the wait. A timeout preserves the operation. Collect each result once via `aio::await(op)` or discard it via `aio::cancel(op)`.
+[`std.aio`](../std/AIO.md) submits UTF-8 file reads, writes, appends, HTTP(S) requests and TCP byte receives. Use `aio::poll(op)` to check readiness or `aio::wait(op, milliseconds)` to limit the wait. A timeout preserves the operation. Collect each result once via `aio::await(op)` or discard it via `aio::cancel(op)`.
 
 The [two-file example](../examples/aio.larp) reads two paths from standard input. It starts both operations before waiting and collects the second result even if the first read fails. To run it from PowerShell in the repository root, use the following command.
 
@@ -387,7 +387,7 @@ The matcher supports concatenation, `.` except LF, `^` and `$` anchors, characte
 
 ## HTTP, TLS and sockets
 
-[`std.http`](../std/http.larp) offers blocking HTTP and HTTPS GET. Pair the response status check with a JSON query so a server error is handled before trying to decode its body.
+[`std.http`](../std/http.larp) supports GET, POST, PUT, PATCH and DELETE over HTTP or HTTPS. Use [`post_json(url, json)`](../examples/http_post.larp) for JSON or `request(method, url, body, content_type)` for a custom UTF-8 payload. Pair the response status check with a JSON query so a server error is handled before trying to decode its body.
 
 ```larp
 use std.http;

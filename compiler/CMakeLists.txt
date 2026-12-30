@@ -24,7 +24,7 @@ set(driver "${bin_dir}/larc${CMAKE_EXECUTABLE_SUFFIX}")
 set(checker "${bin_dir}/larc-check${CMAKE_EXECUTABLE_SUFFIX}")
 foreach(suite integration/profiling integration/benchmarks integration/vectors integration/autovec
         integration/sparse integration/adaptive integration/abi_bridge integration/numeric_abi
-        integration/containers integration/web_client integration/packages integration/regex
+        integration/containers integration/web_client integration/http_bodies integration/packages integration/regex
         integration/stream integration/sqlite integration/gui integration/run integration/concurrency
         integration/futures integration/interfaces integration/record_abi
         integration/growth integration/closures integration/aio
@@ -107,7 +107,7 @@ foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net 
  endif()
  add_custom_command(OUTPUT "${obj}"
     COMMAND ${tool} -O2 -g0 ${flags} -c "${PROJECT_SOURCE_DIR}/${unit}.c" -o "${obj}"
-    DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h ../std/locks.h ../std/aio.h VERBATIM)
+    DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h ../std/locks.h ../std/aio.h ../std/http.h VERBATIM)
  list(APPEND runtime_objects "${obj}")
 endforeach()
 set(driver_source "${PROJECT_SOURCE_DIR}/bootstrap/larc.larp")

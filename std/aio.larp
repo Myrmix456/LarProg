@@ -3,6 +3,7 @@ use std.http;
 use std.stream;
 
 extern "C" task larstd_aio_submit(kind: i64, path: text, input: text, socket_id: i64) -> i64;
+extern "C" task larstd_aio_request(method: text, url: text, data: text, mime: text) -> i64;
 extern "C" task larstd_aio_cancel(id: i64) -> i64;
 extern "C" task larstd_aio_wait(id: i64, timeout_ms: i64) -> i64;
 extern "C" task lp_aio_take(id: i64, code: *i64) -> text;
@@ -13,7 +14,7 @@ pub record Completion { data: text; code: i64; }
 task submit(kind: i64, path: text, input: text, socket_id: i64) -> Result[Operation, text] {
     unsafe {
         bind id = larstd_aio_submit(kind, path, input, socket_id);
-        when id == 0 { give Err("aio: queue full or resource unavailable"); }
+        when id <= 0 { give Err("aio: queue full or resource unavailable"); }
         give Ok(Operation(id));
     }
 }
@@ -32,6 +33,37 @@ pub task append_file(path: text, data: text) -> Result[Operation, text] {
 
 pub task get(url: text) -> Result[Operation, text] {
     give submit(3, url, "", 0);
+}
+
+pub task request(method: text, url: text, body: text, content_type: text) -> Result[Operation, text] {
+    unsafe {
+        bind id = larstd_aio_request(method, url, body, content_type);
+        when id == -3 { give Err("aio: request exceeds 4 MiB"); }
+        when id == -5 { give Err("aio: invalid HTTP method or GET body"); }
+        when id == -6 { give Err("aio: invalid HTTP content type"); }
+        when id <= 0 { give Err("aio: queue full or resource unavailable"); }
+        give Ok(Operation(id));
+    }
+}
+
+pub task post(url: text, body: text, content_type: text) -> Result[Operation, text] {
+    give request("POST", url, body, content_type);
+}
+
+pub task post_json(url: text, body: text) -> Result[Operation, text] {
+    give post(url, body, "application/json");
+}
+
+pub task put(url: text, body: text, content_type: text) -> Result[Operation, text] {
+    give request("PUT", url, body, content_type);
+}
+
+pub task patch(url: text, body: text, content_type: text) -> Result[Operation, text] {
+    give request("PATCH", url, body, content_type);
+}
+
+pub task delete(url: text) -> Result[Operation, text] {
+    give request("DELETE", url, "", "");
 }
 
 pub task receive(sock: net::Socket) -> Result[Operation, text] {

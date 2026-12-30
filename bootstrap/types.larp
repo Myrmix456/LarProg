@@ -251,6 +251,19 @@ task text_import(s: []sy::Info, i: i64, result: i64) -> bool {
     when s[i].kind != "extern" { give false; }
     when result != Text { give false; }
     bind a = s[i].child;
+    when s[i].word == "lp_http_request" {
+        vary p = a;
+        vary count = 0;
+        cycle count < 4 {
+            when s[p].kind != "parameter" { give false; }
+            when s[p].ty != Text { give false; }
+            p <- s[p].next;
+            count <- count + 1;
+        }
+        when s[p].kind != "parameter" { give false; }
+        when s[p].ty != Pointer { give false; }
+        give s[s[p].next].kind != "parameter";
+    }
     bind b = s[a].next;
     when s[b].kind != "parameter" { give false; }
     when s[b].ty != Pointer { give false; }

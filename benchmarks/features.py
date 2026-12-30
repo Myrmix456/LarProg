@@ -1,10 +1,12 @@
 """Checked end-to-end workloads for the application libraries and compiler."""
 import argparse
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import statistics
 import subprocess as sp
 import sys
 import tempfile
+import threading
 import time
 
 GROWTH = """
@@ -104,6 +106,44 @@ task main() -> i64 {
 """
 
 
+UPLOAD = """
+use std.http;
+use std.fs;
+
+task send(url: text) -> Result[i64, text] {
+    bind block = fs::read_text("block.txt")?;
+    vary total = 0;
+    vary i = 0;
+    cycle i < 32 {
+        bind result = http::post(url, block, "text/plain; charset=utf-8")?;
+        when result.status != 200 { give Err("server error"); }
+        when result.body != block { give Err("changed payload"); }
+        total <- total + bytes(result.body);
+        i <- i + 1;
+    }
+    give Ok(total);
+}
+task main() -> i64 {
+    match send(input()) {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}
+"""
+
+
+class Echo(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
 def measure(driver, work, name, source, data, expected, count):
     src = work / (name + ".larp")
     src.write_text(source, encoding="utf-8")
@@ -146,6 +186,13 @@ def main():
         (work / "block.txt").write_bytes(block.encode())
         expected = n * 32 * (len(block) + len(block.encode()))
         measure(driver, work, "async_io", ASYNC_IO, f"{n}\n", expected, args.runs)
+        with HTTPServer(("127.0.0.1", 0), Echo) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/echo\n"
+                measure(driver, work, "upload", UPLOAD, url, 32 * len(block.encode()), args.runs)
+            finally:
+                server.shutdown()
 
 
 if __name__ == "__main__":

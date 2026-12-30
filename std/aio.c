@@ -15,19 +15,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-const char *lp_http_get(const char *, int64_t *);
+#include "http.h"
 const char *lp_concat(const char *, const char *);
 void lp_worker_begin(void);
 void lp_reset(void *);
 
-enum { READ_FILE, WRITE_FILE, APPEND_FILE, HTTP_GET, RECEIVE };
+enum { READ_FILE, WRITE_FILE, APPEND_FILE, HTTP_REQUEST, RECEIVE };
 enum { EMPTY, QUEUED, ACTIVE, LISTENING, POLLING, READY, DISCARDED };
 enum { WORKERS = 4, MAX_BYTES = 4 * 1024 * 1024 };
 
 typedef struct {
   int64_t id, code;
   int kind, state;
-  char *path, *input, *output;
+  char *path, *input, *output, *method, *mime;
   void *reader;
 } Job;
 static Job jobs[CAPACITY];
@@ -111,9 +111,9 @@ static int64_t read_text(FILE *f, char **output) {
 }
 
 static int64_t perform(Job *job) {
-  if (job->kind == HTTP_GET) {
+  if (job->kind == HTTP_REQUEST) {
     int64_t status;
-    const char *body = lp_http_get(job->path, &status);
+    const char *body = lp_http_request(job->method, job->path, job->input, job->mime, &status);
     if (status < 100)
       return status == -3 ? -4 : status == -4 ? -5 : -6;
     job->output = copy_text(body);
@@ -138,6 +138,8 @@ static void recycle(Job *job) {
   free(job->path);
   free(job->input);
   free(job->output);
+  free(job->method);
+  free(job->mime);
   if (job->reader)
     lp_net_release_reader(job->reader);
   *job = (Job){0};
@@ -224,7 +226,8 @@ static Job *lookup(int64_t id) {
   return job->id == id && job->state != DISCARDED ? job : NULL;
 }
 
-int64_t larstd_aio_submit(int64_t kind, const char *path, const char *input, int64_t socket_id) {
+static int64_t submit(int64_t kind, const char *path, const char *input, int64_t socket_id,
+                      const char *method, const char *mime) {
   if (kind < READ_FILE || kind > RECEIVE)
     return 0;
   Job job = {.kind = (int)kind, .state = QUEUED};
@@ -234,6 +237,17 @@ int64_t larstd_aio_submit(int64_t kind, const char *path, const char *input, int
       return 0;
     job.state = LISTENING;
   } else {
+    if (kind == HTTP_REQUEST) {
+      int error = lp_http_validate(method, input, mime);
+      if (error)
+        return error;
+      job.method = copy_text(method);
+      job.mime = copy_text(mime);
+      if (!job.method || !job.mime) {
+        recycle(&job);
+        return 0;
+      }
+    }
     job.path = copy_text(path);
     job.input = copy_text(input);
     if (!job.path || !job.input) {
@@ -259,6 +273,14 @@ int64_t larstd_aio_submit(int64_t kind, const char *path, const char *input, int
   if (!job.id)
     recycle(&job);
   return job.id;
+}
+
+int64_t larstd_aio_submit(int64_t kind, const char *path, const char *input, int64_t socket_id) {
+  return submit(kind, path, input, socket_id, "GET", "");
+}
+
+int64_t larstd_aio_request(const char *method, const char *url, const char *data, const char *mime) {
+  return submit(HTTP_REQUEST, url, data, 0, method, mime);
 }
 
 int64_t larstd_aio_cancel(int64_t id) {

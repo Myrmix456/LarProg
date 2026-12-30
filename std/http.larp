@@ -1,17 +1,43 @@
-// Blocking GET. HTTP error statuses still carry a response body.
-extern "C" task lp_http_get(url: text, status: *i64) -> text;
+// HTTP error statuses still carry a response body.
+extern "C" task lp_http_request(method: text, url: text, data: text, mime: text, status: *i64) -> text;
 
 pub record Response { status: i64; body: text; }
 
-pub task get(url: text) -> Result[Response, text] {
+pub task request(method: text, url: text, body: text, content_type: text) -> Result[Response, text] {
     vary status = 0;
     unsafe {
-        bind data = lp_http_get(url, &status);
+        bind data = lp_http_request(method, url, body, content_type, &status);
         when status == -1 { give Err("invalid HTTP URL"); }
         when status == -2 { give Err("HTTP backend unavailable"); }
         when status == -3 { give Err("HTTP body exceeds 4 MiB"); }
         when status == -4 { give Err("HTTP body is not UTF-8 text"); }
+        when status == -5 { give Err("invalid HTTP method or GET body"); }
+        when status == -6 { give Err("invalid HTTP content type"); }
         when status < 100 { give Err("HTTP transport or TLS failure"); }
         give Ok(Response(status, data));
     }
+}
+
+pub task get(url: text) -> Result[Response, text] {
+    give request("GET", url, "", "");
+}
+
+pub task post(url: text, body: text, content_type: text) -> Result[Response, text] {
+    give request("POST", url, body, content_type);
+}
+
+pub task post_json(url: text, body: text) -> Result[Response, text] {
+    give post(url, body, "application/json");
+}
+
+pub task put(url: text, body: text, content_type: text) -> Result[Response, text] {
+    give request("PUT", url, body, content_type);
+}
+
+pub task patch(url: text, body: text, content_type: text) -> Result[Response, text] {
+    give request("PATCH", url, body, content_type);
+}
+
+pub task delete(url: text) -> Result[Response, text] {
+    give request("DELETE", url, "", "");
 }

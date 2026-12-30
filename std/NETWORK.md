@@ -21,6 +21,22 @@ task main() -> i64 {
 
 `http::get(url)` returns `Result[Response, text]`. The response contains an i64 HTTP status code and a UTF-8 body. A 404 or 500 is a valid response. Transport failure, certificate rejection, embedded NUL, malformed UTF-8 or a body larger than 4 MiB returns an error. Empty responses have an empty string body.
 
+### Sending request bodies
+
+`http::post_json(url, json)` sends the supplied text unchanged as `application/json`. The [example](../examples/http_post.larp) reads the URL and one line of JSON from standard input. Each helper returns the same `Result[Response, text]` as `get`.
+
+| Function | Request |
+|---|---|
+| `post(url, body, content_type)` | POST a UTF-8 payload, including an empty one |
+| `put(url, body, content_type)` | PUT a representation |
+| `patch(url, body, content_type)` | PATCH a resource |
+| `delete(url)` | DELETE without a body |
+| `request(method, url, body, content_type)` | GET, POST, PUT, PATCH or DELETE, including DELETE with a body |
+
+Pass `""` for both body and media type for GET or a bodyless DELETE. For other requests, specify a media type such as `"application/json"` or `"text/plain; charset=utf-8"` (at most 255 printable ASCII bytes). The client determines the byte length. Request and response limits are 4 MiB each. Use pre-encoded text for forms. [`std.aio`](AIO.md) exposes the same helpers for nonblocking submission.
+
+### Connection policy
+
 The client accepts lowercase `http://` and `https://` schemes, with no embedded credentials. Encode spaces and non-ASCII path data using percent escapes. The URL before the fragment must fit 8,192 bytes. Fragments stay local. Requests are blocking, use direct connections and do not follow redirects. Check the returned status before consuming the body.
 
 Windows uses [WinHTTP](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpopenrequest) and platform certificate validation. DNS and connection timeouts are five seconds each, with fifteen seconds per send or receive. Linux loads `libcurl.so.4` on first use and enables both [certificate](https://curl.se/libcurl/c/CURLOPT_SSL_VERIFYPEER.html) and [hostname verification](https://curl.se/libcurl/c/CURLOPT_SSL_VERIFYHOST.html). Install the libcurl runtime with TLS support and system CA certificates. Linux sets five seconds for connection establishment and fifteen seconds for the whole transfer. Blocking DNS resolvers can delay timeout handling.

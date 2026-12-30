@@ -18,8 +18,10 @@ printf 'README.md\nLICENSE\n' | larc run examples/aio.larp -O3
 | `read_file(path)` | Entire UTF-8 file | Byte count |
 | `write_file(path, data)` | Empty | Bytes written after creating or truncating the file |
 | `append_file(path, data)` | Empty | Bytes appended |
-| `get(url)` | UTF-8 response body | HTTP status, including 4xx and 5xx |
+| `get(url)`, `post_json(url, json)`, `post`, `put`, `patch`, `delete`, `request` | UTF-8 response body | HTTP status, including 4xx and 5xx |
 | `receive(sock)` | Empty | TCP byte from 0 to 255, or -1 at EOF |
+
+HTTP helpers take the [same arguments as std.http](NETWORK.md#sending-request-bodies). The pool copies the URL, method, media type and data before returning a handle.
 
 File reads and HTTP bodies are limited to 4 MiB each. Embedded NULs and invalid
 UTF-8 return errors. Paths use UTF-8, including on Windows. The HTTP operation

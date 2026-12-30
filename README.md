@@ -112,7 +112,7 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | UTF-8 text | Text processing with byte and character-length operations |
 | C interoperability | Imports and exports, typed pointers, native floats and numeric records |
 | Concurrency | Native threads, mutexes, pollable futures and asynchronous I/O |
-| Networking | DNS, TCP and UDP over IPv4 and IPv6, HTTP and HTTPS GET |
+| Networking | DNS, TCP and UDP over IPv4 and IPv6, HTTP(S) requests with UTF-8 bodies |
 | Projects | Local path dependencies, lockfiles, project templates and a REPL |
 | Freestanding mode | Restricted native compilation without the standard CRT |
 | Code formatting | Built-in source-code formatter |
@@ -974,7 +974,7 @@ See [`examples/sync.larp`](examples/sync.larp).
 
 ### Networking
 
-Use [std.net](std/NETWORK.md) for DNS, TCP and UDP over IPv4 or IPv6. Close sockets explicitly. [std.http](examples/http_get.larp) performs blocking GET requests using WinHTTP on Windows or libcurl on Linux. It validates HTTPS certificates and returns the status and a UTF-8 body up to 4 MiB. Redirects are returned to the caller.
+Use [std.net](std/NETWORK.md) for DNS, TCP and UDP over IPv4 or IPv6. Close sockets explicitly. [std.http](examples/http_get.larp) supports GET, [JSON POST](examples/http_post.larp), PUT, PATCH and DELETE using WinHTTP on Windows or libcurl on Linux. It validates HTTPS certificates and returns the status and a UTF-8 body up to 4 MiB. Redirects are returned to the caller.
 
 ## Self-Hosting
 
@@ -1242,7 +1242,7 @@ These limits apply to the current toolchain.
 | Diagnostics | Source offsets are measured in bytes |
 | Target architectures | x86-64 on both systems, ARM64 on Linux |
 | Target operating systems | Windows and Linux |
-| Networking | Asynchronous TCP byte reads and HTTP(S) GET via `std.aio`. HTTP bodies are UTF-8 text up to 4 MiB |
+| Networking | Asynchronous TCP byte reads and HTTP(S) requests via `std.aio`. HTTP bodies are UTF-8 text up to 4 MiB |
 | Thread management | Futures use OS threads. Each worker needs one `join` or `await` |
 | Collections | Fixed capacity with `edit` or automatic growth with `grow`. Maps and sets use text keys |
 | Closures | Up to seven arguments. Captures cannot include raw pointers, heap owners or borrowed views |
@@ -1278,7 +1278,7 @@ The compiler currently supports the following features.
 - [x] Standard library foundations.
 - [x] C interoperability.
 - [x] Native threads and synchronization.
-- [x] DNS, TCP, UDP and HTTP/HTTPS GET.
+- [x] DNS, TCP, UDP and HTTP/HTTPS requests with bodies.
 - [x] Numeric and character types, structural trait bounds, closures and by-value C records.
 - [x] Local package graphs, lockfiles, interactive sessions and application libraries.
 - [x] Restricted freestanding compilation.

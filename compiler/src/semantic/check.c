@@ -712,6 +712,15 @@ Node *analyze_unit(Node *list, bool library) {
                     named(f->t, "lp_resolve")) && f->a &&
                    f->a->type == (arg ? I64 : LP_TEXT) && !f->a->narrow &&
                    f->a->next && f->a->next->type == PTR && !f->a->next->next;
+      if (f->abi == LP_EXTERN && f->type == LP_TEXT && named(f->t, "lp_http_request")) {
+        Node *p = f->a;
+        int fields = 0;
+        while (p && p->type == LP_TEXT) {
+          ++fields;
+          p = p->next;
+        }
+        input = fields == 4 && p && p->type == PTR && !p->next;
+      }
       if (input)
         dynamic_text = true;
       else if (named(f->t, "main") ||
