@@ -1,5 +1,6 @@
 #include "locks.h"
 #include <stdatomic.h>
+#include <stdlib.h>
 #ifdef _WIN32
 #include <process.h>
 #endif
