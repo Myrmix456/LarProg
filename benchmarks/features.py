@@ -1,0 +1,81 @@
+"""Checked end-to-end workloads for the application libraries and compiler."""
+import argparse
+from pathlib import Path
+import statistics
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+GROWTH = """
+use std.dynamic;
+use std.vec;
+use std.maps;
+use std.strings;
+
+task exercise(n: i64) -> Result[i64, text] {
+    vary xs = heap[vec::Vec[i64]](1);
+    vary map = heap[maps::HashMap[i64]](1, maps::empty[i64](0));
+    vary set = heap[maps::HashSet](1, maps::empty_set());
+    vary i = 0;
+    cycle i < n {
+        bind key = strings::integer(i);
+        bind a = dynamic::push[i64](grow(xs), i)?;
+        bind b = dynamic::put[i64](grow(map), key, i)?;
+        bind c = dynamic::add(grow(set), key)?;
+        i <- i + 1;
+    }
+    vary sum = 0;
+    cycle i > 0 {
+        i <- i - 1;
+        bind key = strings::integer(i);
+        when !maps::contains(set[:], key) { give Err("missing key"); }
+        sum <- sum + maps::get[i64](map[:], key)? + vec::get[i64](xs[:], i)?;
+    }
+    give Ok(sum);
+}
+task main() -> i64 {
+    match exercise(read()) {
+        Ok(value) { show value; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}
+"""
+
+
+def measure(driver, work, name, source, data, expected, count):
+    src = work / (name + ".larp")
+    src.write_text(source, encoding="utf-8")
+    sp.run([driver, "build", src, "-O3"], cwd=work, check=True, timeout=180)
+    exe = src.with_suffix(".exe" if sys.platform == "win32" else "")
+    samples = []
+    for _ in range(count + 1):
+        start = time.perf_counter_ns()
+        value = sp.check_output([exe], cwd=work, input=data, text=True, timeout=90)
+        samples.append((time.perf_counter_ns() - start) / 1e6)
+        if value.strip() != str(expected):
+            raise ValueError(f"{name} returned {value!r}, expected {expected}")
+    samples = samples[1:]
+    median = statistics.median(samples)
+    mad = statistics.median(abs(x - median) for x in samples)
+    print(f"| {name} | {count} | {median:.3f} | {mad:.3f} | {expected} |")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("driver", type=Path)
+    parser.add_argument("--runs", type=int, default=7)
+    args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be positive")
+    driver = args.driver.resolve()
+    print("| Workload | Runs | Median (ms) | MAD (ms) | Checksum |")
+    print("|---|---:|---:|---:|---:|")
+    with tempfile.TemporaryDirectory(dir=".") as scratch:
+        work = Path(scratch).resolve()
+        n = 50000
+        measure(driver, work, "growth", GROWTH, f"{n}\n", n * (n - 1), args.runs)
+
+
+if __name__ == "__main__":
+    main()

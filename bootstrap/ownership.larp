@@ -18,6 +18,7 @@ task root(s: []sy::Info, expr: i64) -> i64 {
         bind k = s[i].kind;
         when k == "name" { give s[i].ref; }
         when k == "call" {
+            when s[i].word == "grow" { give s[s[i].child].ref; }
             when !sy::either(s[i].word, "edit", "borrow") { give 0; }
         } else {
             when k != "field" {
@@ -89,7 +90,7 @@ task arguments(s: []sy::Info, t: []ty::Type, call: i64) -> Result[i64, lexer::Is
             vary b = s[a].next;
             cycle b != 0 {
                 bind pos = s[b].pos;
-                when tag == ty::Mutable {
+                when tag != ty::Slice {
                     vary node = s[b].base;
                     cycle node <= b {
                         when s[node].kind == "name" {
@@ -100,7 +101,7 @@ task arguments(s: []sy::Info, t: []ty::Type, call: i64) -> Result[i64, lexer::Is
                         node <- node + 1;
                     }
                 } else {
-                    when t[s[b].ty].tag == ty::Mutable {
+                    when t[s[b].ty].tag >= ty::Mutable {
                         when root(s, b) == owner { when !separate(s, a, b) { give Err(lexer::issue(419, pos)); } }
                     }
                 }
@@ -141,12 +142,15 @@ task access(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, owner: 
 
 task writable(s: []sy::Info, t: []ty::Type, slot: i64, expr: i64) -> Result[i64, lexer::Issue] {
     bind pos = s[expr].pos;
+    when t[s[slot].ty].tag == ty::Resizable { give Ok(slot); }
     when t[s[slot].ty].tag == ty::Mutable { give Ok(slot); }
     when s[slot].lead != 268 { give Err(lexer::issue(403, pos)); }
     give Ok(slot);
 }
 
-task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64) -> Result[i64, lexer::Issue] {
+// A resize can invalidate every previously computed address. Check the
+// entire expression, including assignment destinations and nested calls.
+task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64, last: i64) -> Result[i64, lexer::Issue] {
     bind k = s[i].kind;
     bind pos = s[i].pos;
     bind a = s[i].child;
@@ -164,6 +168,31 @@ task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64
         when s[i].ty != ty::Text { when root(s, i) == 0 { give Err(lexer::issue(406, pos)); } }
     }
     when k == "call" {
+        vary arg = ty::args_start(s, i);
+        cycle arg != 0 {
+            when t[s[arg].ty].tag == ty::Resizable {
+                vary changes = s[arg].kind == "call";
+                when s[i].ref != 0 { changes <- true; }
+                when s[i].word == "swap_storage" { changes <- true; }
+                when changes {
+                    bind owner = root(s, arg);
+                    bind slot = writable(s, t, owner, arg)?;
+                    bind checked = access(s, t, state, active, slot, arg, true)?;
+                    vary node = s[last].base;
+                    cycle node <= last {
+                        when s[node].kind == "name" {
+                            when s[node].ref == slot {
+                                when node != arg {
+                                    when node != s[arg].child { give Err(lexer::issue(419, pos)); }
+                                }
+                            }
+                        }
+                        node <- node + 1;
+                    }
+                }
+            }
+            arg <- s[arg].next;
+        }
         when sy::either(s[i].word, "edit", "borrow") {
             bind slot = root(s, i);
             when slot == 0 { give Err(lexer::issue(406, pos)); }
@@ -211,6 +240,7 @@ task declare(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64
     bind pos = s[i].pos;
     bind tag = t[s[i].ty].tag;
     bind init = i - 1;
+    when tag == ty::Resizable { give Err(lexer::issue(429, pos)); }
     bind op = s[init].word;
     vary origin = 0;
     when tag >= ty::Heap {
@@ -299,7 +329,7 @@ task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, b
             when branch { last <- a; }
             vary j = s[last].base;
             cycle j <= last {
-                bind checked = inspect(s, t, state[:], active[:], j)?;
+                bind checked = inspect(s, t, state[:], active[:], j, last)?;
                 j <- j + 1;
             }
             when branch { bind joined = branches(s, t, state, active, i)?; }

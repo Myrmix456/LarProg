@@ -135,6 +135,7 @@ task explain(code: i64) -> Message {
     when code == 426 { give Message("trait requirements not met", "check the record fields and receiver task signatures"); }
     when code == 427 { give Message("invalid closure", "capture an i64 with a task accepting two i64 values and returning i64"); }
     when code == 428 { give Message("freestanding: unsupported output type", "show i64, bool or text, or use a hosted build"); }
+    when code == 429 { give Message("invalid growable borrow", "pass grow(owner) for a mutable heap binding to a Grow[T] parameter"); }
     when code == 501 { give Message("cyclic import", "remove the dependency cycle"); }
     when code == 502 { give Message("module limit", "use fewer than 128 dependencies"); }
     when code == 503 { give Message("cannot read module", "check the file path and read permissions"); }

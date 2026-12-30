@@ -60,6 +60,7 @@ task link(s: []sy::Info, i: i64) -> Result[i64, lexer::Issue] {
         when numeric::lookup(name) != 0 { give Ok(0); }
         when s[i].op != lexer::Identifier { give Ok(0); }
         when sy::either(name, "Result", "Closure") { give Ok(0); }
+        when name == "Grow" { give Ok(0); }
         when sy::either(target, "record", "choice") { give Ok(d); }
         when target == "generic" { give Ok(d); }
         give Err(sy::problem(s, i, 318));

@@ -1,0 +1,46 @@
+// A Grow parameter borrows the owner's descriptor, not just its data.
+// Build the replacement first. Swapping puts the old allocation under
+// the local binding so normal cleanup handles both returns and errors.
+use std.vec;
+use std.maps;
+
+task doubled(capacity: i64) -> Result[i64, text] {
+    when capacity < 4 { give Ok(8); }
+    when capacity > 4611686018427387902 { give Err("collection capacity overflow"); }
+    give Ok(capacity * 2);
+}
+
+pub task push[T](xs: Grow[vec::Vec[T]], value: T) -> Result[i64, text] {
+    bind capacity = vec::capacity[T](xs[:]);
+    when vec::count[T](xs[:]) >= capacity {
+        bind n = doubled(capacity)?;
+        vary initial = vec::empty[T](value);
+        when len(xs) != 0 { initial <- vec::empty[T](xs[0].value); }
+        vary fresh = heap[vec::Vec[T]](n + 1, initial);
+        bind copied = vec::copy[T](edit(fresh), xs[:])?;
+        bind changed = swap_storage(xs, grow(fresh));
+    }
+    give vec::push[T](edit(xs), value);
+}
+
+task ensure[T](cells: Grow[T], key: text, initial: T) -> Result[i64, text] {
+    when maps::needs_space[T](cells[:], key) {
+        bind capacity = doubled(len(cells) - 1)?;
+        vary fresh = heap[T](capacity + 1, initial);
+        bind copied = maps::rehash[T](edit(fresh), cells[:])?;
+        give Ok(swap_storage(cells, grow(fresh)));
+    }
+    give Ok(len(cells));
+}
+
+pub task put[T](cells: Grow[maps::HashMap[T]], key: text, value: T) -> Result[i64, text] {
+    vary initial = maps::empty[T](value);
+    when len(cells) != 0 { initial <- maps::empty[T](cells[0].value); }
+    bind size = ensure[maps::HashMap[T]](cells, key, initial)?;
+    give maps::put[T](edit(cells), key, value);
+}
+
+pub task add(cells: Grow[maps::HashSet], key: text) -> Result[i64, text] {
+    bind size = ensure[maps::HashSet](cells, key, maps::empty_set())?;
+    give maps::add(edit(cells), key);
+}

@@ -54,6 +54,19 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     for folder in ("examples", "std", "bootstrap"):
         for path in sorted((root/folder).rglob("*.lar*")):
             if path.suffix in (".lar", ".larp"):
+                if path == root/"std/dynamic.larp":
+                    # The seed predates Grow[T]. Pin the precise boundary
+                    # and check a native round trip for this new module.
+                    seed = invoke("c", "check", path, "--lib")
+                    assert seed.returncode == 1 and b"E341" in seed.stderr, seed
+                    native = invoke("larprog", "fmt", path)
+                    assert native.returncode == 0 and not native.stderr, native
+                    formatted = work/"dynamic.larp"
+                    formatted.write_bytes(native.stdout)
+                    checked = invoke("larprog", "check", formatted, "--lib")
+                    assert checked.returncode == 0 and not checked.stderr, checked
+                    assert invoke("larprog", "fmt", formatted).stdout == native.stdout
+                    continue
                 compare(path, "--lib")
                 seed = invoke("c", "fmt", path)
                 native = invoke("larprog", "fmt", path)

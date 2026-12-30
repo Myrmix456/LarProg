@@ -78,7 +78,8 @@ pub task find(s: []Info, scope: i64, name: text) -> i64 {
 pub task builtin(name: text) -> bool {
     when numeric::lookup(name) != 0 { give true; }
     bind names = ["heap", "arena", "allocator", "alloc", "borrow", "move", "edit",
-                  "input", "read", "len", "bytes", "tag", "Ok", "Err", "Result", "Closure", "closure"];
+                  "input", "read", "len", "bytes", "tag", "Ok", "Err", "Result", "Closure", "closure",
+                  "Grow", "grow", "swap_storage"];
     vary i = 0;
     cycle i < len(names) {
         when names[i] == name { give true; }

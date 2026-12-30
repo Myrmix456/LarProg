@@ -18,6 +18,7 @@ task buffer(t: []ty::Type, r: mir::Inst) -> bool {
     when item.tag == ty::Array { give sy::either(r.op, "slot", "load"); }
     when r.op != "load" { give false; }
     when item.tag == ty::Heap { give true; }
+    when item.tag == ty::Resizable { give false; }
     give ty::view(item.tag);
 }
 

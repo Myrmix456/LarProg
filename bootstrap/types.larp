@@ -20,11 +20,12 @@ pub const List = 10;
 pub const Array = 11;
 pub const Slice = 12;
 pub const Mutable = 13;
-pub const Heap = 14;
-pub const Arena = 15;
-pub const Pool = 16;
-pub const Region = 17;
-pub const Lease = 18;
+pub const Resizable = 14;
+pub const Heap = 15;
+pub const Arena = 16;
+pub const Pool = 17;
+pub const Region = 18;
+pub const Lease = 19;
 // Fixed type ID, distinct from the storage class tags above.
 pub const FnPair = 12;
 
@@ -62,6 +63,7 @@ task describe(s: []sy::Info, t: []Type, id: i64, budget: i64) -> text {
     when tag == Array { give "[" + elem + "; " + decimal::num(item.b) + "]"; }
     when tag == Slice { give "[]" + elem; }
     when tag == Mutable { give "mut []" + elem; }
+    when tag == Resizable { give "Grow[" + elem + "]"; }
     when tag == Heap { give "heap[" + elem + "]"; }
     when tag == Arena { give "arena[" + elem + "]"; }
     when tag == Pool { give "allocator[" + elem + "]"; }
@@ -89,6 +91,7 @@ task intern(t: mut []Type, tag: i64, a: i64, b: i64) -> i64 {
 
 pub task view(tag: i64) -> bool {
     when tag == Slice { give true; }
+    when tag == Resizable { give true; }
     give tag == Mutable;
 }
 
@@ -262,6 +265,14 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
     bind a = s[i].child;
     bind pos = s[i].pos;
     when k == "type" {
+        when s[i].word == "Grow" {
+            bind args = s[a].ty;
+            when args == 0 { give Err(lexer::issue(341, pos)); }
+            when t[args].b != 0 { give Err(lexer::issue(341, pos)); }
+            when s[s[i].parent].kind != "parameter" { give Err(lexer::issue(429, pos)); }
+            bind elem = t[args].a;
+            give Ok(intern(t, Resizable, elem, 0));
+        }
         vary scalar = numeric::lookup(s[i].word);
         when s[i].word == "Closure" { scalar <- FnPair; }
         when scalar != 0 {
@@ -497,6 +508,23 @@ task intrinsic(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Resul
     bind pos = s[i].pos;
     bind ty = s[a].ty;
     bind item = t[ty];
+    when name == "grow" {
+        when args != 0 { give Err(lexer::issue(343, pos)); }
+        when s[a].next != 0 { give Err(lexer::issue(308, pos)); }
+        when s[a].kind != "name" { give Err(lexer::issue(429, pos)); }
+        when item.tag != Heap { give Err(lexer::issue(429, pos)); }
+        when s[s[i].parent].kind != "call" { give Err(lexer::issue(429, pos)); }
+        give Ok(intern(t, Resizable, item.a, 0));
+    }
+    when name == "swap_storage" {
+        bind b = s[a].next;
+        when args != 0 { give Err(lexer::issue(343, pos)); }
+        when b == 0 { give Err(lexer::issue(308, pos)); }
+        when s[b].next != 0 { give Err(lexer::issue(308, pos)); }
+        when item.tag != Resizable { give Err(lexer::issue(429, pos)); }
+        when ty != s[b].ty { give Err(mismatch(s, t[:], pos, ty, s[b].ty)); }
+        give Ok(Int);
+    }
     when name == "closure" {
         bind fn = s[a].ref;
         bind capture = s[a].next;

@@ -46,6 +46,32 @@ task size[T](cells: []T) -> i64 {
     give cells[0].used;
 }
 
+// Shared by dynamically sized maps and sets. A duplicate never needs a
+// new slot, even in a table originally filled using the bounded API.
+pub task needs_space[T](cells: []T, key: text) -> bool {
+    bind n = len(cells) - 1;
+    when n <= 0 { give true; }
+    when size[T](cells) + 1 <= n - (n + 3) / 4 { give false; }
+    bind pos = locate[T](cells, key);
+    when pos == 0 { give true; }
+    give cells[pos].used == 0;
+}
+
+// Recompute home buckets for the new modulus, including wrapping chains.
+pub task rehash[T](dst: mut []T, src: []T) -> Result[i64, text] {
+    when len(dst) <= size[T](src) { give Err("map: capacity exhausted"); }
+    when size[T](dst[:]) != 0 { give Err("map: destination must be empty"); }
+    vary i = 1;
+    cycle i < len(src) {
+        when src[i].used != 0 {
+            bind pos = insert[T](edit(dst), src[i].key)?;
+            dst[pos] <- src[i];
+        }
+        i <- i + 1;
+    }
+    give Ok(size[T](dst[:]));
+}
+
 // Backshift deletion preserves chains through wraparound. Stop at
 // the original position even when all slots were full before deletion.
 task erase[T](cells: mut []T, key: text) -> bool {

@@ -23,6 +23,7 @@ task kind(t: []ty::Type, id: i64) -> text {
     when tag == ty::Void { give "void"; }
     when tag == ty::Text { give "ptr"; }
     when tag == ty::Pointer { give "ptr"; }
+    when tag == ty::Resizable { give "ptr"; }
     when tag == ty::Arena { give "ptr"; }
     when tag == ty::Lease { give "{ptr,i64,ptr}"; }
     when tag >= ty::Slice { give "{ptr,i64}"; }
@@ -131,7 +132,9 @@ task local_text(t: []ty::Type, c: []mir::Inst, i: i64) -> bool {
     vary p = i + 1;
     cycle c[p].op == "param" {
         bind item = t[c[p].id];
-        when item.tag == ty::Mutable { when t[item.a].strings { give false; } }
+        when ty::view(item.tag) {
+            when item.tag != ty::Slice { when t[item.a].strings { give false; } }
+        }
         p <- p + 1;
     }
     // Scalar-only exports must remain linkable without the text runtime.
@@ -147,19 +150,23 @@ task local_text(t: []ty::Type, c: []mir::Inst, i: i64) -> bool {
     give false;
 }
 
-task loop_heap(s: []sy::Info, c: []mir::Inst, fn: i64) -> bool {
+task loop_heap(s: []sy::Info, t: []ty::Type, c: []mir::Inst, fn: i64) -> bool {
     vary p = fn + 1;
+    vary found = false;
     cycle c[p].op != "end" {
+        // A growable owner can exchange its allocation across stack frames.
+        // It must never use storage owned by the function-local cache.
+        when t[c[p].id].tag == ty::Resizable { give false; }
         when c[p].op == "heap" {
             vary node = c[p].node;
             cycle node != 0 {
-                when s[node].kind == "control" { when s[node].op == 272 { give true; } }
+                when s[node].kind == "control" { when s[node].op == 272 { found <- true; } }
                 node <- s[node].parent;
             }
         }
         p <- p + 1;
     }
-    give false;
+    give found;
 }
 
 // A vector prefix can move unrelated code across instruction cache lines.
@@ -432,8 +439,13 @@ task sequence(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, flexible: bo
             size <- num(item.b);
             data <- src;
         } else {
-            show size + " = extractvalue " + operand(t, c, a) + ", 1";
-            show data + " = extractvalue " + operand(t, c, a) + ", 0";
+            vary pair = operand(t, c, a);
+            when item.tag == ty::Resizable {
+                show "%owner" + n + " = load {ptr,i64}, ptr " + src;
+                pair <- "{ptr,i64} %owner" + n;
+            }
+            show size + " = extractvalue " + pair + ", 1";
+            show data + " = extractvalue " + pair + ", 0";
         }
     }
     when r.op == "len" { show dst + "add i64 0, " + size; give 0; }
@@ -562,6 +574,15 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
     when op == "string" { show dst + "getelementptr i8, ptr @s" + n + ", i64 0"; give 0; }
     when op == "function" { show dst + "ptrtoint ptr @.f" + x + " to i64"; give 0; }
     when op == "closure" { give product(t, c, i); }
+    when op == "swap_storage" {
+        bind other = val(c[r.y].next);
+        show "%left" + n + " = load {ptr,i64}, ptr " + b;
+        show "%right" + n + " = load {ptr,i64}, ptr " + other;
+        show "store {ptr,i64} %left" + n + ", ptr " + other;
+        show "store {ptr,i64} %right" + n + ", ptr " + b;
+        show dst + "extractvalue {ptr,i64} %right" + n + ", 1";
+        give 0;
+    }
     when op == "apply" {
         show "%callee" + n + " = extractvalue {i64,i64} " + a + ", 0";
         show "%capture" + n + " = extractvalue {i64,i64} " + a + ", 1";
@@ -679,7 +700,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
         when sy::function(c[i].op) {
             bind selected = storage::classify(s, t[:], c, i, edit(slots), edit(steps));
             when !standalone { reset <- local_text(t[:], c, i); }
-            reuse <- loop_heap(s, c, i);
+            reuse <- loop_heap(s, t[:], c, i);
             bind kernel = vectors::kernel(s, t[:], c, i, simd_root);
             cached <- false;
             when kernel != "" {

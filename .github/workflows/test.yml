@@ -92,6 +92,8 @@ jobs:
         run: |
           driver=build/compiler/larc
           if [[ "$RUNNER_OS" == Windows ]]; then driver=build/compiler/Release/larc.exe; fi
+          echo "### Application benchmarks" | tee -a "$GITHUB_STEP_SUMMARY"
+          python benchmarks/features.py "$driver" --runs 7 | tee -a "$GITHUB_STEP_SUMMARY"
           python benchmarks/sizes.py "$driver" --output build/sizes.json | tee -a "$GITHUB_STEP_SUMMARY"
           echo "### Dot products" | tee -a "$GITHUB_STEP_SUMMARY"
           python benchmarks/sizes.py "$driver" --dot --output build/sizes-dot.json | tee -a "$GITHUB_STEP_SUMMARY"
