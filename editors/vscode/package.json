@@ -1,0 +1,60 @@
+{
+  "name": "larprog",
+  "displayName": "LarProg",
+  "description": "LarProg language support from larc, including diagnostics, completions and navigation.",
+  "version": "0.1.0",
+  "publisher": "Myrmix456",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Myrmix456/LarProg.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:larprog"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "larprog",
+        "aliases": [
+          "LarProg",
+          "larprog"
+        ],
+        "extensions": [
+          ".larp",
+          ".lar"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "larprog",
+        "scopeName": "source.larprog",
+        "path": "./syntax.json"
+      }
+    ],
+    "configuration": {
+      "title": "LarProg",
+      "properties": {
+        "larprog.compiler": {
+          "type": "string",
+          "default": "larc",
+          "scope": "machine",
+          "description": "Path to the LarProg compiler. Reload the window after changing this setting."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  }
+}

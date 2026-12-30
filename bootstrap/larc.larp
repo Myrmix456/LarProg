@@ -42,6 +42,7 @@ task usage(status: i64) -> i64 {
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
     show "larc new DIRECTORY [--lib] | add ALIAS PATH | add NAME@RANGE | lock | update";
     show "larc build|run|check [.] [--locked] [--offline] [options]   (use Lar.toml)";
+    show "larc lsp | doc FILE | lint FILE | debug FILE | coverage FILE";
     show "larc publish DIRECTORY|HTTPS_URL [--dry-run]";
     show "larc repl   (one line per entry, :reset or :quit)";
     show "larc test | --version | --help";
@@ -122,7 +123,9 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
     bind name = stem(args[1]);
     when name == "" { give Err(""); }
     bind building = cmd == "build";
-    bind running = cmd == "run";
+    vary running = cmd == "run";
+    when cmd == "debug" { running <- true; }
+    when cmd == "coverage" { running <- true; }
     when !building { when !running { when cmd != "check" { when cmd != "fmt" { give Err(""); } } } }
     vary o = Options(cmd, args[1], name, native(), "-O0", false, false, false, false, false, false, false, false, defaults(), 0, len(args));
     vary i = 2;
@@ -180,6 +183,13 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
             }
         }
         when !known { give Err(""); }
+    }
+    when running {
+        when cmd != "run" {
+            when o.seed { give Err("instrumentation requires the native compiler"); }
+            when o.standalone { give Err("instrumentation requires hosted mode"); }
+            o.no_vectorize <- true;
+        }
     }
     when o.standalone {
         bind msg = "--freestanding requires a standalone program without arguments or link inputs";
@@ -250,6 +260,8 @@ task frontend(o: Options, ll: text, internal: bool) -> i64 {
     when o.library { ignored <- h::arg("--lib"); }
     when o.cmd == "check" { give h::diagnose(); }
     ignored <- h::arg("--llvm");
+    when o.cmd == "debug" { ignored <- h::arg("--debug"); }
+    when o.cmd == "coverage" { ignored <- h::arg("--coverage"); }
     when o.target == "x86_64-windows" { ignored <- h::arg("--abi-win64"); }
     when o.target == "aarch64-linux" { ignored <- h::arg("--abi-arm64"); }
     when !o.no_vectorize {
@@ -379,6 +391,8 @@ task hosted(o: Options, links: []text, win: bool) -> i64 {
     ignored <- runtime(local, "std", "string");
     ignored <- runtime(local, "std", "io");
     ignored <- runtime(local, "runtime", "fault");
+    when o.cmd == "debug" { ignored <- runtime(local, "runtime", "debug"); }
+    when o.cmd == "coverage" { ignored <- runtime(local, "runtime", "debug"); }
     give 0;
 }
 
@@ -462,7 +476,7 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
     when h::execute() != 0 { give 1; }
     stamp <- profiler::step(stamp, "native_backend");
     when o.ir { when h::rename(ll, dest + ".ll") != 0 { give fail("cannot save IR"); } }
-    when o.cmd == "run" { ignored <- h::arg(bin); give forward(args, o.first); }
+    when o.cmd != "build" { ignored <- h::arg(bin); give forward(args, o.first); }
     when h::rename(bin, dest + ext) != 0 { give fail("cannot save executable"); }
     give 0;
 }
@@ -692,6 +706,16 @@ task main() -> i64 {
             Err(message) { give fail(message); }
         }
         i <- i + 1;
+    }
+    vary tool = args[0] == "doc";
+    when args[0] == "lint" { tool <- true; }
+    when args[0] == "lsp" { tool <- true; }
+    when tool {
+        ignored <- h::path(h::Python, "");
+        ignored <- h::arg("-I");
+        ignored <- h::path(h::Root, "/scripts/devtools.py");
+        ignored <- h::path(h::Sibling, "larc" + suffix(h::windows(), false));
+        give forward(args[:], 0);
     }
     when args[0] == "publish" {
         ignored <- h::path(h::Python, "");

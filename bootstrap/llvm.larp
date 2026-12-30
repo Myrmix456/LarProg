@@ -880,7 +880,12 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
     give 1;
 }
 
-pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64, standalone: bool, simd_root: i64, vectorize: bool, target: text) -> i64 {
+pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64, standalone: bool, simd_root: i64, vectorize: bool, target: text, lines: []i64, trace: i64) -> i64 {
+    when trace != 0 {
+        show "declare void @lp_debug_start(i64)";
+        show "declare void @lp_debug_line(i64)";
+    }
+    vary previous = 0;
     bind runtime = declarations(standalone);
     vary reduction = simd_root != 0;
     bind layouts = types(s, t);
@@ -900,6 +905,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
         } else {
             show "define i32 @main(i32 %argc, ptr %argv) {";
             show "call void @lp_set_args(i32 %argc, ptr %argv)";
+            when trace != 0 { show "call void @lp_debug_start(i64 " + num(trace) + ")"; }
         }
         show "%status = call i64 @.f" + num(entry) + "()";
         show "%exit = trunc i64 %status to i32\nret i32 %exit\n}";
@@ -913,6 +919,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
     vary steps = heap(len(s));
     cycle i < len(c) {
         when sy::function(c[i].op) {
+            previous <- 0;
             bind selected = storage::classify(s, t[:], c, i, edit(slots), edit(steps));
             when !standalone { reset <- local_text(t[:], c, i); }
             reuse <- loop_heap(s, t[:], c, i);
@@ -928,6 +935,25 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             }
         }
         else {
+            when trace != 0 {
+                bind node = c[i].node;
+                when c[i].op == "label" { previous <- 0; }
+                else {
+                    when c[i].op != "end" {
+                        when node > 0 {
+                            when node < len(s) {
+                                bind pos = s[node].pos;
+                                when pos < len(lines) {
+                                    when lines[pos] != previous {
+                                        previous <- lines[pos];
+                                        show "call void @lp_debug_line(i64 " + num(previous) + ")";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             when reset { when c[i].op == "return" { show "call void @lp_reset(ptr %mark)"; } }
             // Only immutable direct bindings dominate all their loads with
             // the same validated pointer. Recompute on each loop-local init.

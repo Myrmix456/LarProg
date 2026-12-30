@@ -29,7 +29,7 @@ foreach(suite integration/profiling integration/benchmarks integration/vectors i
         integration/futures integration/interfaces integration/record_abi
         integration/growth integration/closures integration/aio integration/loop_control integration/incremental
         integration/scheduling integration/contracts integration/targets integration/publish
-        integration/differential fuzz/smoke)
+        integration/devtools integration/differential fuzz/smoke)
  larprog_test(${suite} "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
 endforeach()
 add_executable(larc_seed src/driver/main.c)
@@ -100,7 +100,7 @@ add_custom_command(OUTPUT "${host_object}"
 # including both parts of the self-hosted compiler.
 set(runtime_objects "")
 foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net std/http
-        std/stream std/aio std/sqlite std/gui runtime/fault runtime/freestanding)
+        std/stream std/aio std/sqlite std/gui runtime/fault runtime/debug runtime/freestanding)
  get_filename_component(name "${unit}" NAME)
  set(obj "${support}/${name}.o")
  set(flags "")

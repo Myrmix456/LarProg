@@ -1,0 +1,40 @@
+{
+  "scopeName": "source.larprog",
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.larprog",
+      "match": "//.*$"
+    },
+    {
+      "name": "string.quoted.double.larprog",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.larprog",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "keyword.control.larprog",
+      "match": "\\b(?:use|pub|give|when|else|match|cycle|break|continue|unsafe|extern|export)\\b"
+    },
+    {
+      "name": "storage.type.larprog",
+      "match": "\\b(?:record|trait|type|choice|task|bind|vary|const|mut)\\b"
+    },
+    {
+      "name": "support.type.larprog",
+      "match": "\\b(?:i64|bool|text|u8|u32|char|byte|usize|f32|f64|Closure|Grow|Result|void)\\b"
+    },
+    {
+      "name": "constant.numeric.larprog",
+      "match": "\\b\\d+(?:\\.\\d+)?\\b"
+    },
+    {
+      "name": "entity.name.function.larprog",
+      "match": "\\b\\w+(?=\\s*\\()"
+    }
+  ]
+}
