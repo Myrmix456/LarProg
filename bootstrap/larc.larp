@@ -7,6 +7,9 @@ use decimal;
 use profiler;
 use host as h;
 
+record Codegen { incremental: bool; lto: bool; cpu: bool; pgo: text; }
+task defaults() -> Codegen { give Codegen(false, false, false, ""); }
+
 record Options {
     cmd: text;
     file: text;
@@ -21,7 +24,7 @@ record Options {
     ir: bool;
     profiling: bool;
     no_vectorize: bool;
-    incremental: bool;
+    flags: Codegen;
     linked: i64;
     first: i64;
 }
@@ -30,6 +33,9 @@ task usage(status: i64) -> i64 {
     show "larc build|run|check|fmt FILE.larp [-O0|-O1|-O2|-O3|-Os]";
     show "  [--compiler=larprog|c] [--profile] [--freestanding] [--emit-obj] [--link FILE]";
     show "  [--emit-ir] [--emit-asm] [--no-vectorize] [--target x86_64-linux|x86_64-windows|aarch64-linux]";
+    show "  [--lto] [--cpu=native] [--pgo-generate | --pgo-use FILE.profdata]";
+    show "  Object-only targets: wasm32-freestanding, aarch64-macos, x86_64-macos,";
+    show "    aarch64-windows, riscv64-linux, aarch64-linux-android, aarch64-ios";
     show "  [--incremental]   cache the LLVM module's native object and relink";
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
@@ -97,6 +103,19 @@ task optimization(a: text) -> bool {
     give a == "-Os";
 }
 
+// Foreign SDK targets currently expose scalar ABI objects. Pass triples
+// appropriate to each backend without consulting an SDK for linking.
+task foreign(target: text) -> text {
+    when target == "wasm32-freestanding" { give "wasm32-unknown-unknown"; }
+    when target == "aarch64-macos" { give "arm64-apple-macos11"; }
+    when target == "x86_64-macos" { give "x86_64-apple-macos11"; }
+    when target == "aarch64-ios" { give "arm64-apple-ios14.0"; }
+    when target == "aarch64-windows" { give "aarch64-windows-gnu"; }
+    when target == "riscv64-linux" { give "riscv64-linux-gnu"; }
+    when target == "aarch64-linux-android" { give "aarch64-linux-android24"; }
+    give "";
+}
+
 task parse(args: []text, links: mut []text) -> Result[Options, text] {
     bind cmd = args[0];
     bind name = stem(args[1]);
@@ -104,7 +123,7 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
     bind building = cmd == "build";
     bind running = cmd == "run";
     when !building { when !running { when cmd != "check" { when cmd != "fmt" { give Err(""); } } } }
-    vary o = Options(cmd, args[1], name, native(), "-O0", false, false, false, false, false, false, false, false, false, 0, len(args));
+    vary o = Options(cmd, args[1], name, native(), "-O0", false, false, false, false, false, false, false, false, defaults(), 0, len(args));
     vary i = 2;
     cycle i < len(args) {
         bind a = args[i];
@@ -118,7 +137,22 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
             known <- false;
             when a == "--compiler=c" { o.seed <- true; known <- true; }
             when a == "--compiler=larprog" { o.seed <- false; known <- true; }
-            when a == "--incremental" { o.incremental <- true; known <- true; }
+            when a == "--lto" { o.flags.lto <- true; known <- true; }
+            when a == "--cpu=native" { o.flags.cpu <- true; known <- true; }
+            when a == "--pgo-generate" {
+                when o.flags.pgo != "" { give Err("choose one PGO mode"); }
+                o.flags.pgo <- "-fprofile-generate";
+                known <- true;
+            }
+            when a == "--pgo-use" {
+                when o.flags.pgo != "" { give Err("choose one PGO mode"); }
+                when i >= len(args) { give Err("expected merged profile"); }
+                when !string::ends_with(args[i], ".profdata") { give Err("expected .profdata file"); }
+                o.flags.pgo <- "-fprofile-use=" + args[i];
+                i <- i + 1;
+                known <- true;
+            }
+            when a == "--incremental" { o.flags.incremental <- true; known <- true; }
             when a == "--profile" { o.profiling <- true; known <- true; }
             when a == "--no-vectorize" { o.no_vectorize <- true; known <- true; }
             when a == "--emit-ir" { o.ir <- true; known <- true; }
@@ -154,12 +188,32 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
         when o.first < len(args) { give Err(msg); }
     }
     when o.object { when o.linked > 0 { give Err(""); } }
-    when o.target != "x86_64-windows" {
-        when o.target != "x86_64-linux" { when o.target != "aarch64-linux" { give Err(""); } }
+    when foreign(o.target) != "" {
+        when !o.object { give Err("target supports --emit-obj only"); }
+        when o.seed { give Err("target requires --compiler=larprog"); }
+    } else {
+        when o.target != "x86_64-windows" {
+            when o.target != "x86_64-linux" { when o.target != "aarch64-linux" { give Err(""); } }
+        }
+    }
+    vary tuned = o.flags.lto;
+    when o.flags.cpu { tuned <- true; }
+    when o.flags.pgo != "" { tuned <- true; }
+    when tuned {
+        when !running { when !building { give Err("code generation flags require build or run"); } }
+        when o.seed { give Err("code generation flags require --compiler=larprog"); }
+        when o.target != native() { give Err("code generation flags require the native target"); }
+        when o.standalone { give Err("code generation flags require hosted mode"); }
+        when o.flags.cpu { when o.flags.incremental { give Err("native CPU tuning requires a fresh object"); } }
+        when o.flags.pgo != "" {
+            when o.flags.incremental { give Err("PGO requires a fresh object"); }
+            when o.object { give Err("PGO requires an executable"); }
+            when h::zig() { give Err("PGO requires a Clang build with the profile runtime"); }
+        }
     }
     when running { when o.target != native() { give Err(""); } }
     when o.profiling { when o.seed { give Err("--profile requires --compiler=larprog"); } }
-    when o.incremental {
+    when o.flags.incremental {
         when o.seed { give Err("--incremental requires --compiler=larprog"); }
         when !building { when !running { give Err("--incremental requires build or run"); } }
     }
@@ -202,17 +256,39 @@ task frontend(o: Options, ll: text, internal: bool) -> i64 {
         when o.opt == "-O3" { ignored <- h::arg("--vectorize"); }
     }
     when o.object { ignored <- h::arg("--object"); }
+    when foreign(o.target) != "" { ignored <- h::arg("--scalar-abi"); }
     give h::capture(ll);
 }
 
 task backend(o: Options, ll: text) -> i64 {
     vary ignored = 0;
     ignored <- h::path(h::Backend, "");
+    bind cross = foreign(o.target);
     when h::zig() {
         ignored <- h::arg("cc");
         ignored <- h::arg("-target");
-        ignored <- h::arg(o.target + "-gnu");
+        vary triple = o.target + "-gnu";
+        when cross != "" {
+            triple <- o.target;
+            when o.target == "aarch64-windows" { triple <- cross; }
+            when o.target == "riscv64-linux" { triple <- cross; }
+        }
+        ignored <- h::arg(triple);
+    } else {
+        when cross != "" {
+            ignored <- h::arg("-target");
+            ignored <- h::arg(cross);
+        }
     }
+    when o.flags.cpu {
+        when h::arm64() { ignored <- h::arg("-mcpu=native"); }
+        else { ignored <- h::arg("-march=native"); }
+    }
+    when o.flags.lto {
+        ignored <- h::arg("-flto=thin");
+        when !o.object { when !h::zig() { ignored <- h::arg("-fuse-ld=lld"); } }
+    }
+    when o.flags.pgo != "" { ignored <- h::arg(o.flags.pgo); }
     ignored <- h::arg(o.opt);
     ignored <- h::arg("-Wno-override-module");
     when ll != "" { ignored <- h::arg(ll); }
@@ -334,7 +410,7 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
         stamp <- profiler::step(stamp, "assembly");
     }
     vary input_file = ll;
-    when o.incremental {
+    when o.flags.incremental {
         input_file <- ll + ".o";
         when o.object { input_file <- bin; }
         ignored <- backend(o, "");
@@ -350,7 +426,25 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
             give 0;
         }
     }
-    ignored <- backend(o, input_file);
+    vary link = o;
+    when h::zig() {
+        when o.flags.lto {
+            when !o.object {
+                // Zig forwards -flto to the bundled CRT as well. Produce
+                // bitcode first and let LLD consume it with the native CRT.
+                when !o.flags.incremental {
+                    ignored <- backend(o, ll);
+                    input_file <- ll + ".o";
+                    ignored <- h::arg("-c");
+                    ignored <- h::arg("-o");
+                    ignored <- h::arg(input_file);
+                    when h::execute() != 0 { give 1; }
+                }
+                link.flags.lto <- false;
+            }
+        }
+    }
+    ignored <- backend(link, input_file);
     when internal { ignored <- reproducible(); }
     when o.object { ignored <- h::arg("-c"); }
     else {
@@ -380,15 +474,15 @@ task dispatch(o: Options, args: []text, links: []text) -> i64 {
     }
     when o.cmd == "fmt" { give frontend(o, "", false); }
     when o.cmd == "check" { give frontend(o, "", false); }
-    when o.target != native() { when !h::zig() { give fail("cross compilation requires Zig"); } }
+    when o.target != native() { when !h::zig() { when foreign(o.target) == "" { give fail("cross compilation requires Zig"); } } }
     bind dir = ".larc-" + decimal::num(h::pid());
     when h::mkdir(dir) != 0 { give fail("cannot create " + dir); }
-    bind ext = suffix(o.target == "x86_64-windows", o.object);
+    bind ext = suffix(string::ends_with(o.target, "-windows"), o.object);
     bind bin = dir + "/program" + ext;
     bind ll = dir + "/unit.ll";
     bind status = build(o, args, links, ll, bin, ext, "./" + o.stem, false);
     ignored <- h::remove(ll);
-    when o.incremental { ignored <- h::remove(ll + ".o"); }
+    ignored <- h::remove(ll + ".o");
     ignored <- h::remove(bin);
     ignored <- h::remove(dir + "/program.pdb");
     when h::rmdir(dir) != 0 { ignored <- io::error_line("cannot remove " + dir); }
@@ -399,7 +493,7 @@ task dispatch(o: Options, args: []text, links: []text) -> i64 {
 // stays runnable if either compilation fails.
 task rebuild(dir: text, source: text, name: text, keep: bool, args: []text) -> i64 {
     bind o = Options("build", "/bootstrap/" + source + ".larp", name, native(), "-O2",
-                    false, false, false, false, false, keep, false, false, false, 0, 0);
+                    false, false, false, false, false, keep, false, false, defaults(), 0, 0);
     bind ext = suffix(h::windows(), false);
     bind ll = dir + "/unit.ll";
     bind bin = dir + "/program" + ext;
@@ -537,7 +631,7 @@ task repl() -> i64 {
     bind dir = ".larc-repl-" + decimal::num(h::pid());
     when h::mkdir(dir) != 0 { give fail("cannot create " + dir); }
     bind file = dir + "/cell.larp";
-    bind o = Options("run", file, "cell", native(), "-O0", false, false, false, false, false, false, false, false, false, 0, 0);
+    bind o = Options("run", file, "cell", native(), "-O0", false, false, false, false, false, false, false, false, defaults(), 0, 0);
     bind args = [""];
     vary top = "";
     vary bindings = "";

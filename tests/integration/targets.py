@@ -1,0 +1,66 @@
+"""Inspect real foreign object formats and native optimization behavior."""
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+larc = Path(sys.argv[1]).resolve()
+
+with tempfile.TemporaryDirectory(dir=".") as scratch:
+    work = Path(scratch).resolve()
+    src = work / "kernel.larp"
+
+    def compile(*args, error=None):
+        p = sp.run([larc, "build", src, *args], cwd=work, text=True,
+                   capture_output=True, timeout=160)
+        if error:
+            assert p.returncode and error in p.stderr, (args, p)
+        else:
+            assert not p.returncode, (args, p)
+
+    src.write_text('export "C" task twice(n: i64) -> i64 { give n * 2; }')
+    for target, magic in {
+        "wasm32-freestanding": b"\x00asm",
+        "x86_64-macos": b"\xcf\xfa\xed\xfe\x07\x00\x00\x01",
+        "aarch64-macos": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",
+        "aarch64-ios": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",
+        "aarch64-windows": b"\x64\xaa",
+        "riscv64-linux": b"\x7fELF",
+        "aarch64-linux-android": b"\x7fELF",
+    }.items():
+        compile("--emit-obj", "--target", target, "-O2")
+        obj = src.with_suffix(".obj" if target.endswith("windows") else ".o")
+        data = obj.read_bytes()
+        assert data.startswith(magic), (target, data[:16])
+        if magic == b"\x7fELF":
+            assert int.from_bytes(data[18:20], "little") == (243 if target.startswith("riscv") else 183)
+        obj.unlink()
+    compile("--target", "riscv64-linux", error="--emit-obj")
+    src.write_text('record P { x:i64; } export "C" task bad(p:P) -> i64 { give p.x; }')
+    compile("--emit-obj", "--target", "aarch64-macos", error="E433")
+    src.write_text("""
+task at(i: u8) -> i64 {
+    bind a = [11, 12, 13, 14];
+    give a[i64(i) % 4];
+}
+task main() -> i64 {
+    vary xs = heap(1027);
+    vary i = 0;
+    cycle i <= 1026 { xs[i] <- i * 2; i <- 1 + i; }
+    show xs[1026] + at(u8(6));
+    give 0;
+}
+""")
+    compile("--emit-ir", "-O3", "--cpu=native")
+    ir = src.with_suffix(".ll").read_text()
+    assert "<4 x i64>" in ir
+    # The array subscript is proven, the heap write and read remain guarded.
+    assert ir.count("call void @lp_bounds") == 2, ir
+    exe = src.with_suffix(".exe" if sys.platform == "win32" else "")
+    assert sp.check_output([exe], cwd=work, text=True, timeout=20).strip() == "2065"
+    compile("--cpu=native", "--incremental", error="fresh object")
+    compile("--pgo-generate", "--pgo-use", "merged.profdata", error="one PGO")
+    src.write_text("task main() -> i64 { bind a = [1,2,3]; show a[read() % 3]; give 0; }")
+    compile("--emit-ir", "-O3")
+    assert "call void @lp_bounds" in src.with_suffix(".ll").read_text()
+    assert sp.run([exe], cwd=work, input=b"-1\n", capture_output=True, timeout=20).returncode

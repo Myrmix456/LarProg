@@ -28,13 +28,16 @@ task scalar(r: mir::Inst, id: i64) -> bool {
     give r.x == id;
 }
 
-// Require the final statement to be exactly i <- i + 1.
+// Allow either operand order for the unit induction step.
 task bump(c: []mir::Inst, p: i64, id: i64) -> bool {
     when c[p].op != "slot" { give false; }
     when c[p].x != id { give false; }
-    when !scalar(c[p + 1], id) { give false; }
-    when c[p + 2].op != "imm" { give false; }
-    when c[p + 2].x != 1 { give false; }
+    vary counter = p + 1;
+    vary one = p + 2;
+    when c[counter].op == "imm" { one <- p + 1; counter <- p + 2; }
+    when !scalar(c[counter], id) { give false; }
+    when c[one].op != "imm" { give false; }
+    when c[one].x != 1 { give false; }
     bind plus = c[p + 3];
     when plus.op != "binary" { give false; }
     when plus.z != 43 { give false; }
@@ -239,6 +242,7 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
     show "br label " + v + "check\n" + key + "check:";
     show v + "begin = load i64, ptr " + slot(id);
     vary limit = num(bound.x);
+    when c[first - 3].z == 264 { limit <- num(bound.x + 1); }
     when bound.op == "len" { limit <- length(t, c[bound.y], v + "limit"); }
     when bound.op == "load" {
         limit <- v + "limit";
@@ -538,7 +542,13 @@ pub task attempt(s: []sy::Info, t: []ty::Type, c: []mir::Inst, start: i64, slots
     }
     bind cmp = c[bound + 1];
     when cmp.op != "binary" { give 0; }
-    when cmp.z != 60 { give 0; }
+    when cmp.z != 60 {
+        // Convert an inclusive immediate endpoint to a half-open vector
+        // prefix only if incrementing it cannot wrap. Keep the scalar tail.
+        when cmp.z != 264 { give 0; }
+        when c[bound].op != "imm" { give 0; }
+        when c[bound].x == 9223372036854775807 { give 0; }
+    }
     when cmp.x != start + 2 { give 0; }
     when cmp.y != bound { give 0; }
     bind branch = c[bound + 2];

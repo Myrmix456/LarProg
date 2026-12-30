@@ -428,6 +428,36 @@ task input_scalar(n: text, dst: text, src: text, index: text, key: text) -> i64 
     give 0;
 }
 
+// An upper bound is also proof of a nonnegative lower bound. Restrict
+// intermediate operands so every folded sum and product fits signed i64.
+// Unknown values, signed remainders and deep expressions retain the guard.
+task upper(c: []mir::Inst, i: i64, depth: i64) -> i64 {
+    when depth > 12 { give -1; }
+    bind r = c[i];
+    when r.id != ty::Int { give -1; }
+    when r.op == "imm" { give r.x; }
+    when r.op == "cast" {
+        when c[r.y].id == numeric::U8 { give 255; }
+        when c[r.y].id == numeric::U32 { give 4294967295; }
+    }
+    when r.op != "binary" { give -1; }
+    bind a = upper(c, r.x, depth + 1);
+    when a < 0 { give -1; }
+    when r.z == 37 {
+        when c[r.y].op == "imm" {
+            when c[r.y].x > 0 { give c[r.y].x - 1; }
+        }
+        give -1;
+    }
+    when a > 2147483647 { give -1; }
+    bind b = upper(c, r.y, depth + 1);
+    when b < 0 { give -1; }
+    when b > 2147483647 { give -1; }
+    when r.z == 43 { give a + b; }
+    when r.z == 42 { give a * b; }
+    give -1;
+}
+
 task sequence(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, flexible: bool) -> i64 {
     bind r = c[i];
     bind n = num(i);
@@ -467,13 +497,18 @@ task sequence(t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, flexible: bo
     }
     when r.op == "len" { show dst + "add i64 0, " + size; give 0; }
     when r.op == "index.ptr" {
-        // Lengths are nonnegative. Unsigned comparison rejects negative
-        // indices too, and exposes the successful edge to LLVM's loop passes.
-        show "%inside" + n + " = icmp ult i64 " + val(r.y) + ", " + size;
-        show "br i1 %inside" + n + ", label %indexed" + n + ", label %outside" + n;
-        show "outside" + n + ":";
-        show "call void @lp_bounds(i64 " + val(r.y) + ", i64 " + size + ")";
-        show "unreachable\nindexed" + n + ":";
+        vary guard = true;
+        when item.tag == ty::Array {
+            bind high = upper(c, r.y, 0);
+            when high >= 0 { when high < item.b { guard <- false; } }
+        }
+        when guard {
+            show "%inside" + n + " = icmp ult i64 " + val(r.y) + ", " + size;
+            show "br i1 %inside" + n + ", label %indexed" + n + ", label %outside" + n;
+            show "outside" + n + ":";
+            show "call void @lp_bounds(i64 " + val(r.y) + ", i64 " + size + ")";
+            show "unreachable\nindexed" + n + ":";
+        }
         when flexible { give 0; }
         show dst + "getelementptr " + kind(t, r.id) + ", ptr " + data + ", i64 " + val(r.y);
         give 0;

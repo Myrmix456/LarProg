@@ -79,6 +79,22 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     bind decoded = constants::decode(data, t, edit(strings));
     bind type_count = types::check(edit(table), edit(pool), edit(strings))?;
     stamp <- profiler::step(stamp, "types_constants");
+    when target == "scalar" {
+        vary p = 1;
+        cycle p < len(table) {
+            when table[p].kind == "export" {
+                vary arg = table[p].child;
+                cycle arg != 0 {
+                    bind id = table[arg].ty;
+                    when id == numeric::Size { give Err(symbols::problem(table[:], arg, 433)); }
+                    when pool[id].tag != types::Int { give Err(symbols::problem(table[:], arg, 433)); }
+                    when table[arg].kind == "parameter" { arg <- table[arg].next; }
+                    else { arg <- 0; }
+                }
+            }
+            p <- p + 1;
+        }
+    }
     bind verified = ownership::check(table[:], pool[:])?;
     stamp <- profiler::step(stamp, "ownership");
     // Even check-only mode must reject illegal concrete instantiations.
@@ -146,6 +162,7 @@ task run() -> Result[i64, text] {
             dir <- os::arg(i)?;
         } else {
             vary recognized = false;
+            when option == "--scalar-abi" { target <- "scalar"; recognized <- true; }
             when option == "--abi-win64" { target <- "x86_64-windows"; recognized <- true; }
             when option == "--abi-arm64" { target <- "aarch64-linux"; recognized <- true; }
             when option == "--profile" { profiling <- true; recognized <- true; }
