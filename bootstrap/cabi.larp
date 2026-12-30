@@ -203,6 +203,7 @@ pub task bridge(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, target: te
         called <- symbol;
     } else {
         bind wrapper = signature(c, shapes[:], i, true, false, "define ", symbol);
+        when target == "wasm" { show "\"wasm-export-name\"=\"" + symbol + "\""; }
     }
     show "{";
     p <- i + 1;

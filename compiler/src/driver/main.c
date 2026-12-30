@@ -29,7 +29,7 @@
 #include "process.h"
 
 typedef struct {
-  bool threads, sync, net, http, sqlite, stream, aio, gui;
+  bool threads, sync, net, http, sqlite, stream, aio, gui, gpu;
 } Imports;
 
 static int compile_larprog(FILE *out, const char *file, bool object,
@@ -60,6 +60,7 @@ static int compile_larprog(FILE *out, const char *file, bool object,
   libs->aio = strstr(header, " aio") != NULL;
   libs->stream = strstr(header, " stream") != NULL;
   libs->gui = strstr(header, " gui") != NULL;
+  libs->gpu = strstr(header, " gpu") != NULL;
   return 0;
 }
 
@@ -325,6 +326,8 @@ int main(int argc, char **argv) {
         libs.aio = true;
       else if (IS(path, ROOT_PATH "/std/stream.larp"))
         libs.stream = true;
+      else if (IS(path, ROOT_PATH "/std/gpu.larp"))
+        libs.gpu = true;
       else if (IS(path, ROOT_PATH "/std/gui.larp"))
         libs.gui = true;
       else
@@ -408,7 +411,8 @@ int main(int argc, char **argv) {
 #endif
       }
     }
-    if ((libs.sqlite || libs.gui) && !win) args[n++] = "-ldl";
+    if (libs.gpu) args[n++] = ROOT_PATH "/std/gpu.c";
+    if ((libs.sqlite || libs.gui || libs.gpu) && !win) args[n++] = "-ldl";
     if ((threads || sync || net || libs.stream || libs.sqlite) && !win)
       args[n++] = "-pthread";
 #if defined(_WIN32) && !defined(USE_ZIG)

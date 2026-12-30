@@ -1,5 +1,6 @@
 """Inspect real foreign object formats and native optimization behavior."""
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -35,6 +36,16 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         if magic == b"\x7fELF":
             assert int.from_bytes(data[18:20], "little") == (243 if target.startswith("riscv") else 183)
         obj.unlink()
+    backend = (larc.parent / "larc.paths").read_text(encoding="utf8").splitlines()[2]
+    if "zig" in Path(backend).stem or shutil.which("wasm-ld"):
+        compile("--target", "wasm32-freestanding", "-O2")
+        assert src.with_suffix(".wasm").read_bytes()[:4] == b"\0asm"
+        if shutil.which("node"):
+            sp.run(["node", "-e", """
+const mod = new WebAssembly.Module(require('fs').readFileSync('kernel.wasm'));
+if (WebAssembly.Module.imports(mod).length) process.exit(1);
+if (new WebAssembly.Instance(mod).exports.twice(21n) !== 42n) process.exit(2);
+"""], cwd=work, check=True, timeout=30)
     compile("--target", "riscv64-linux", error="--emit-obj")
     src.write_text('record P { x:i64; } export "C" task bad(p:P) -> i64 { give p.x; }')
     compile("--emit-obj", "--target", "aarch64-macos", error="E433")

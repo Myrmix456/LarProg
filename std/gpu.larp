@@ -1,0 +1,55 @@
+extern "C" task larstd_gpu_available() -> i64;
+extern "C" task larstd_gpu_start(n: i64) -> i64;
+extern "C" task larstd_gpu_write(i: i64, a: i64, b: i64) -> void;
+extern "C" task larstd_gpu_run(scale: i64, multiply: i64) -> i64;
+extern "C" task larstd_gpu_read(i: i64) -> i64;
+extern "C" task larstd_gpu_finish() -> void;
+
+// Report whether the OpenCL loader found a GPU device.
+pub task available() -> bool {
+    unsafe { give larstd_gpu_available() != 0; }
+}
+
+task transform(dst: mut []i64, a: []i64, b: []i64, scale: i64, product: i64) -> Result[bool, text] {
+    bind n = len(dst);
+    when len(a) != n { give Err("gpu: length mismatch"); }
+    when len(b) != n { give Err("gpu: length mismatch"); }
+    when n == 0 { give Ok(false); }
+    vary i = 0;
+    when !available() {
+        cycle i < n {
+            when product == 1 { dst[i] <- a[i] * b[i]; }
+            else { dst[i] <- a[i] * scale + b[i]; }
+            i <- i + 1;
+        }
+        give Ok(false);
+    }
+    unsafe {
+        when larstd_gpu_start(n) == 0 { give Err("gpu: staging failed"); }
+        cycle i < n {
+            larstd_gpu_write(i, a[i], b[i]);
+            i <- i + 1;
+        }
+        when larstd_gpu_run(scale, product) == 0 {
+            larstd_gpu_finish();
+            give Err("gpu: OpenCL dispatch failed");
+        }
+        i <- 0;
+        cycle i < n {
+            dst[i] <- larstd_gpu_read(i);
+            i <- i + 1;
+        }
+        larstd_gpu_finish();
+    }
+    give Ok(true);
+}
+
+// dst[i] = a[i] * scale + b[i]. True means OpenCL executed the kernel.
+pub task axpy(dst: mut []i64, a: []i64, b: []i64, scale: i64) -> Result[bool, text] {
+    give transform(dst, a, b, scale, 0);
+}
+
+// Pairwise wrapping multiplication. False means a CPU fallback or an empty input.
+pub task multiply(dst: mut []i64, a: []i64, b: []i64) -> Result[bool, text] {
+    give transform(dst, a, b, 0, 1);
+}

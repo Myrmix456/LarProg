@@ -1,0 +1,27 @@
+use std.gpu;
+
+task run() -> Result[i64, text] {
+    bind a = [1, -2, 3];
+    bind b = [4, 5, 6];
+    vary dst = [0, 0, 0];
+    bind accelerated = gpu::axpy(edit(dst), a[:], b[:], 12)?;
+    when accelerated { show "OpenCL GPU"; }
+    else { show "CPU"; }
+    show dst[0];
+    show dst[1];
+    show dst[2];
+    bind product = gpu::multiply(edit(dst), a[:], b[:])?;
+    when product != accelerated { give Err("device changed"); }
+    match gpu::multiply(edit(dst[:1]), a[:], b[:]) {
+        Ok(done) { give Err("accepted unequal lengths"); }
+        Err(msg) {}
+    }
+    give Ok(dst[0] + dst[1] + dst[2]);
+}
+
+task main() -> i64 {
+    match run() {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}

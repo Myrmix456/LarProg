@@ -34,7 +34,8 @@ task usage(status: i64) -> i64 {
     show "  [--compiler=larprog|c] [--profile] [--freestanding] [--emit-obj] [--link FILE]";
     show "  [--emit-ir] [--emit-asm] [--no-vectorize] [--target x86_64-linux|x86_64-windows|aarch64-linux]";
     show "  [--lto] [--cpu=native] [--pgo-generate | --pgo-use FILE.profdata]";
-    show "  Object-only targets: wasm32-freestanding, aarch64-macos, x86_64-macos,";
+    show "  WebAssembly modules: --target wasm32-freestanding";
+    show "  Object-only targets: aarch64-macos, x86_64-macos,";
     show "    aarch64-windows, riscv64-linux, aarch64-linux-android, aarch64-ios";
     show "  [--incremental]   cache the LLVM module's native object and relink";
     show "larc run FILE.larp [options] -- [arguments...]";
@@ -200,7 +201,11 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
     }
     when o.object { when o.linked > 0 { give Err(""); } }
     when foreign(o.target) != "" {
-        when !o.object { give Err("target supports --emit-obj only"); }
+        when o.target == "wasm32-freestanding" {
+            when !building { give Err("WebAssembly requires build"); }
+            when o.standalone { give Err("WebAssembly is already freestanding"); }
+            when o.linked != 0 { give Err("WebAssembly requires self-contained exports"); }
+        } else { when !o.object { give Err("target supports --emit-obj only"); } }
         when o.seed { give Err("target requires --compiler=larprog"); }
     } else {
         when o.target != "x86_64-windows" {
@@ -268,8 +273,13 @@ task frontend(o: Options, ll: text, internal: bool) -> i64 {
         when o.opt == "-O2" { ignored <- h::arg("--vectorize"); }
         when o.opt == "-O3" { ignored <- h::arg("--vectorize"); }
     }
-    when o.object { ignored <- h::arg("--object"); }
-    when foreign(o.target) != "" { ignored <- h::arg("--scalar-abi"); }
+    when o.target == "wasm32-freestanding" {
+        ignored <- h::arg("--object");
+        ignored <- h::arg("--wasm-abi");
+    } else {
+        when o.object { ignored <- h::arg("--object"); }
+        when foreign(o.target) != "" { ignored <- h::arg("--scalar-abi"); }
+    }
     give h::capture(ll);
 }
 
@@ -362,6 +372,10 @@ task hosted(o: Options, links: []text, win: bool) -> i64 {
     when h::line_find(" stream") >= 0 { ignored <- runtime(local, "std", "stream"); }
     when h::line_find(" sqlite") >= 0 {
         ignored <- runtime(local, "std", "sqlite");
+        when !win { ignored <- h::arg("-ldl"); }
+    }
+    when h::line_find(" gpu") >= 0 {
+        ignored <- runtime(local, "std", "gpu");
         when !win { ignored <- h::arg("-ldl"); }
     }
     when h::line_find(" gui") >= 0 {
@@ -468,7 +482,10 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
             when internal {
                 when o.stem == "larc" { ignored <- h::path(h::Support, "/host.o"); }
             }
-            ignored <- hosted(o, links, win);
+            when o.target == "wasm32-freestanding" {
+                ignored <- h::arg("-nostdlib");
+                ignored <- h::arg("-Wl,--no-entry");
+            } else { ignored <- hosted(o, links, win); }
         }
     }
     ignored <- h::arg("-o");
@@ -492,7 +509,8 @@ task dispatch(o: Options, args: []text, links: []text) -> i64 {
     when o.target != native() { when !h::zig() { when foreign(o.target) == "" { give fail("cross compilation requires Zig"); } } }
     bind dir = ".larc-" + decimal::num(h::pid());
     when h::mkdir(dir) != 0 { give fail("cannot create " + dir); }
-    bind ext = suffix(string::ends_with(o.target, "-windows"), o.object);
+    vary ext = suffix(string::ends_with(o.target, "-windows"), o.object);
+    when !o.object { when o.target == "wasm32-freestanding" { ext <- ".wasm"; } }
     bind bin = dir + "/program" + ext;
     bind ll = dir + "/unit.ll";
     bind status = build(o, args, links, ll, bin, ext, "./" + o.stem, false);

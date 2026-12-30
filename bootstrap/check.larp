@@ -30,6 +30,7 @@ task header(units: []modules::Unit, dir: text) -> i64 {
         when path == dir + "/aio.larp" { line <- line + " aio"; }
         when path == dir + "/stream.larp" { line <- line + " stream"; }
         when path == dir + "/gui.larp" { line <- line + " gui"; }
+        when path == dir + "/gpu.larp" { line <- line + " gpu"; }
         i <- i + 1;
     }
     show line;
@@ -79,10 +80,10 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     bind decoded = constants::decode(data, t, edit(strings));
     bind type_count = types::check(edit(table), edit(pool), edit(strings))?;
     stamp <- profiler::step(stamp, "types_constants");
-    when target == "scalar" {
+    when symbols::either(target, "scalar", "wasm") {
         vary p = 1;
         cycle p < len(table) {
-            when table[p].kind == "export" {
+            when symbols::either(table[p].kind, "export", "extern") {
                 vary arg = table[p].child;
                 cycle arg != 0 {
                     bind id = table[arg].ty;
@@ -174,6 +175,7 @@ task run() -> Result[i64, text] {
         } else {
             vary recognized = false;
             when option == "--scalar-abi" { target <- "scalar"; recognized <- true; }
+            when option == "--wasm-abi" { target <- "wasm"; recognized <- true; }
             when option == "--abi-win64" { target <- "x86_64-windows"; recognized <- true; }
             when option == "--abi-arm64" { target <- "aarch64-linux"; recognized <- true; }
             when option == "--debug" { trace <- 1; recognized <- true; }
