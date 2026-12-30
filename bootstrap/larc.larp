@@ -188,6 +188,8 @@ task frontend(o: Options, ll: text, internal: bool) -> i64 {
     when o.library { ignored <- h::arg("--lib"); }
     when o.cmd == "check" { give h::diagnose(); }
     ignored <- h::arg("--llvm");
+    when o.target == "x86_64-windows" { ignored <- h::arg("--abi-win64"); }
+    when o.target == "aarch64-linux" { ignored <- h::arg("--abi-arm64"); }
     when !o.no_vectorize {
         when o.opt == "-O2" { ignored <- h::arg("--vectorize"); }
         when o.opt == "-O3" { ignored <- h::arg("--vectorize"); }

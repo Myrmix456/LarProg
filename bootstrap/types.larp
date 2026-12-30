@@ -314,7 +314,9 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
                     when name[:3] == "lp_" { give Err(lexer::issue(382, pos)); }
                 }
                 when t[result].tag != Int {
-                    when t[result].tag != Pointer { when result != Void { give Err(lexer::issue(383, pos)); } }
+                    when t[result].tag != Record {
+                        when t[result].tag != Pointer { when result != Void { give Err(lexer::issue(383, pos)); } }
+                    }
                 }
             }
             vary prev = 1;
@@ -328,7 +330,9 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
             cycle s[p].kind == "parameter" {
                 bind id = s[p].ty;
                 when id == Bool { give Err(sy::problem(s, p, 384)); }
-                when t[id].tag > Pointer { give Err(sy::problem(s, p, 384)); }
+                when t[id].tag > Pointer {
+                    when t[id].tag != Record { give Err(sy::problem(s, p, 384)); }
+                }
                 p <- s[p].next;
             }
         }
@@ -815,6 +819,19 @@ pub task checked_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) ->
     give Ok(id);
 }
 
+// Wait for all field annotations, including records declared after the
+// foreign task. No implicit ownership or lifetime can cross the C ABI.
+task c_record(s: []sy::Info, t: []Type, id: i64) -> bool {
+    when t[id].tag != Record { give true; }
+    when t[id].b != 0 { give false; }
+    vary field = s[t[id].a].child;
+    cycle field != 0 {
+        when t[s[field].ty].tag != Int { give false; }
+        field <- s[field].next;
+    }
+    give true;
+}
+
 pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, lexer::Issue] {
     vary i = 1;
     cycle i <= Void {
@@ -847,6 +864,14 @@ pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, 
     }
     i <- 1;
     cycle i < len(s) {
+        when sy::either(s[i].kind, "extern", "export") {
+            when !c_record(s[:], t[:], s[i].ty) { give Err(sy::problem(s[:], i, 383)); }
+            vary p = s[i].child;
+            cycle s[p].kind == "parameter" {
+                when !c_record(s[:], t[:], s[p].ty) { give Err(sy::problem(s[:], p, 384)); }
+                p <- s[p].next;
+            }
+        }
         when s[i].kind == "name" {
             bind d = s[i].ref;
             when s[d].known {

@@ -1,0 +1,246 @@
+// Lower ordinary flat C structs at the boundary only. Internal calls keep
+// the exact record type. All conversions are bit-preserving memory copies.
+use symbols as sy;
+use types as ty;
+use numeric;
+use decimal;
+use mir;
+
+task num(n: i64) -> text { give decimal::num(n); }
+task integer(width: i64) -> text { give "i" + num(8 * width); }
+
+record Shape {
+    local: text;
+    native: text;
+    indirect: bool;
+    gp: i64;
+    fp: i64;
+}
+
+task scalar(r: mir::Inst, t: []ty::Type) -> Shape {
+    bind id = r.id;
+    when r.y == 291 { give Shape("i64", "i32", false, 1, 0); }
+    when id == ty::Void { give Shape("void", "void", false, 0, 0); }
+    when id == ty::Text { give Shape("ptr", "ptr", false, 1, 0); }
+    when t[id].tag == ty::Pointer { give Shape("ptr", "ptr", false, 1, 0); }
+    bind name = numeric::native(id);
+    when numeric::real(id) { give Shape(name, name, false, 0, 1); }
+    give Shape(name, name, false, 1, 0);
+}
+
+task indirect(local: text, result: bool, sysv: bool) -> Shape {
+    when result { give Shape(local, "void", true, 1, 0); }
+    when sysv { give Shape(local, "ptr byval(" + local + ") align 8", true, 0, 0); }
+    give Shape(local, "ptr", true, 1, 0);
+}
+
+// AArch64 passes homogeneous aggregates of up to four floats or doubles
+// in FP registers. Other small composites occupy one or two integer slots.
+task arm(s: []sy::Info, item: ty::Type, local: text, result: bool) -> Shape {
+    vary p = s[item.a].child;
+    bind first = s[p].ty;
+    vary homogeneous = numeric::real(first);
+    vary n = 0;
+    cycle p != 0 {
+        when s[p].ty != first { homogeneous <- false; }
+        p <- s[p].next;
+        n <- n + 1;
+    }
+    when homogeneous {
+        when n <= 4 {
+            give Shape(local, "[" + num(n) + " x " + numeric::native(first) + "]", false, 0, n);
+        }
+    }
+    when item.width > 16 { give indirect(local, result, false); }
+    when item.width > 8 { give Shape(local, "[2 x i64]", false, 2, 0); }
+    when result { give Shape(local, integer(item.width), false, 1, 0); }
+    give Shape(local, "i64", false, 1, 0);
+}
+
+// SysV x86-64 merges fields by eightbyte. An integer field overrides the
+// floating class of its slot. Exhaustion of either register bank spills
+// the entire aggregate, without consuming registers for the next argument.
+task sysv(s: []sy::Info, t: []ty::Type, item: ty::Type, local: text, result: bool, gp: i64, fp: i64) -> Shape {
+    when item.width > 16 { give indirect(local, result, true); }
+    vary classes = ["", ""];
+    vary offset = 0;
+    vary p = s[item.a].child;
+    cycle p != 0 {
+        bind id = s[p].ty;
+        bind size = t[id].width;
+        offset <- (offset + size - 1) / size * size;
+        bind j = offset / 8;
+        when numeric::real(id) {
+            when classes[j] == "" { classes[j] <- numeric::native(id); }
+            else {
+                when classes[j] == "float" { classes[j] <- "<2 x float>"; }
+            }
+        } else { classes[j] <- "integer"; }
+        offset <- offset + size;
+        p <- s[p].next;
+    }
+    vary g = 0;
+    vary f = 0;
+    vary k = 0;
+    cycle k * 8 < item.width {
+        when classes[k] == "integer" {
+            vary size = item.width - k * 8;
+            when size > 8 { size <- 8; }
+            classes[k] <- integer(size);
+            g <- g + 1;
+        } else { f <- f + 1; }
+        k <- k + 1;
+    }
+    when gp + g > 6 { give indirect(local, result, true); }
+    when fp + f > 8 { give indirect(local, result, true); }
+    vary native = classes[0];
+    when k == 2 { native <- "{" + native + "," + classes[1] + "}"; }
+    give Shape(local, native, false, g, f);
+}
+
+task classify(s: []sy::Info, t: []ty::Type, r: mir::Inst, target: text, result: bool, gp: i64, fp: i64) -> Shape {
+    bind item = t[r.id];
+    when item.tag != ty::Record { give scalar(r, t); }
+    bind local = "%t" + num(r.id);
+    when target == "aarch64-linux" { give arm(s, item, local, result); }
+    when target == "x86_64-windows" {
+        bind n = item.width;
+        when n == 1 { give Shape(local, "i8", false, 1, 0); }
+        when n == 2 { give Shape(local, "i16", false, 1, 0); }
+        when n == 4 { give Shape(local, "i32", false, 1, 0); }
+        when n == 8 { give Shape(local, "i64", false, 1, 0); }
+        give indirect(local, result, false);
+    }
+    give sysv(s, t, item, local, result, gp, fp);
+}
+
+task signature(c: []mir::Inst, shapes: []Shape, first: i64, external: bool, call: bool, prefix: text, name: text) -> i64 {
+    bind result = shapes[0];
+    vary ret = result.local;
+    when external { ret <- result.native; }
+    show prefix + ret + " @" + name + "(";
+    vary comma = false;
+    when external {
+        when result.indirect {
+            show "ptr sret(" + result.local + ") %out";
+            comma <- true;
+        }
+    }
+    vary j = 1;
+    cycle j < len(shapes) {
+        bind row = c[first + j];
+        bind shape = shapes[j];
+        when comma { show ","; }
+        comma <- true;
+        vary kind = shape.local;
+        when external { kind <- shape.native; }
+        vary reg = "%p";
+        when call { when shape.local != shape.native { reg <- "%n"; } }
+        show kind + " " + reg + num(row.x);
+        j <- j + 1;
+    }
+    show ")";
+    give 0;
+}
+
+// Native representations can include padding (e.g. i64 for three bytes
+// on AArch64). Always allocate whole slots, including the final padding.
+task buffer(width: i64, name: text) -> i64 {
+    bind slots = "[" + num((width + 7) / 8) + " x i64]";
+    show name + " = alloca " + slots + ", align 16";
+    show "store " + slots + " zeroinitializer, ptr " + name;
+    give 0;
+}
+
+task convert(shape: Shape, width: i64, native: bool, src: text, dst: text, key: text) -> i64 {
+    when shape.local == shape.native { give 0; }
+    when shape.local == "i64" {
+        when native { show dst + " = trunc i64 " + src + " to i32"; }
+        else { show dst + " = sext i32 " + src + " to i64"; }
+        give 0;
+    }
+    vary from = shape.native;
+    vary to = shape.local;
+    when native { from <- shape.local; to <- shape.native; }
+    when shape.indirect {
+        when native {
+            bind space = buffer(width, dst);
+            show "store " + from + " " + src + ", ptr " + dst;
+        } else { show dst + " = load " + to + ", ptr " + src; }
+    } else {
+        bind space = buffer(width, key);
+        show "store " + from + " " + src + ", ptr " + key;
+        show dst + " = load " + to + ", ptr " + key;
+    }
+    give 0;
+}
+
+pub task bridge(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, target: text) -> i64 {
+    bind f = c[i];
+    bind importing = f.op == "extern";
+    bind symbol = s[f.node].word;
+    bind local = ".f" + num(f.x);
+    vary end = i + 1;
+    cycle c[end].op == "param" { end <- end + 1; }
+    vary shapes = heap[Shape](end - i, Shape("", "", false, 0, 0));
+    bind ret = classify(s, t, f, target, true, 0, 0);
+    shapes[0] <- ret;
+    vary gp = 0;
+    when ret.indirect { gp <- 1; }
+    vary fp = 0;
+    vary p = i + 1;
+    cycle p < end {
+        bind shape = classify(s, t, c[p], target, false, gp, fp);
+        shapes[p - i] <- shape;
+        gp <- gp + shape.gp;
+        fp <- fp + shape.fp;
+        p <- p + 1;
+    }
+    vary called = local;
+    when importing {
+        bind declared = signature(c, shapes[:], i, true, false, "declare ", symbol);
+        bind wrapper = signature(c, shapes[:], i, false, false, "define internal ", local);
+        called <- symbol;
+    } else {
+        bind wrapper = signature(c, shapes[:], i, true, false, "define ", symbol);
+    }
+    show "{";
+    p <- i + 1;
+    cycle p < end {
+        bind n = num(c[p].x);
+        bind arg = convert(shapes[p - i], t[c[p].id].width, importing, "%p" + n, "%n" + n, "%buf" + n);
+        p <- p + 1;
+    }
+    vary dest = "call ";
+    when f.id != ty::Void { dest <- "%result = call "; }
+    when importing {
+        when ret.indirect {
+            bind temp = buffer(t[f.id].width, "%out");
+            dest <- "call ";
+        }
+    }
+    bind args = signature(c, shapes[:], i, importing, true, dest, called);
+    when f.id == ty::Void { show "ret void"; }
+    else {
+        when ret.indirect {
+            when importing {
+                show "%value = load " + ret.local + ", ptr %out";
+                show "ret " + ret.local + " %value";
+            } else {
+                show "store " + ret.local + " %result, ptr %out";
+                show "ret void";
+            }
+        } else {
+            vary value = "%result";
+            when ret.native != ret.local {
+                bind conv = convert(ret, t[f.id].width, !importing, "%result", "%value", "%tmp");
+                value <- "%value";
+            }
+            vary kind = ret.local;
+            when !importing { kind <- ret.native; }
+            show "ret " + kind + " " + value;
+        }
+    }
+    show "}";
+    give end;
+}

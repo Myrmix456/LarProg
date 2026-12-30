@@ -98,8 +98,8 @@ task explain(code: i64) -> Message {
     when code == 380 { give Message("void has no value", "call it as a statement"); }
     when code == 381 { give Message("unused expression", "bind or handle the result"); }
     when code == 382 { give Message("reserved C symbol", "avoid main and lp_ names"); }
-    when code == 383 { give Message("unsupported C result", "use i64, c_int or imported void"); }
-    when code == 384 { give Message("unsupported C parameter", "use i64, c_int, text or *i64"); }
+    when code == 383 { give Message("unsupported C result", "use a numeric scalar, a flat numeric record or an imported pointer or void"); }
+    when code == 384 { give Message("unsupported C parameter", "use numeric scalars, flat numeric records, text or pointers"); }
     when code == 385 { give Message("duplicate C symbol", "share one declaration through a module"); }
     when code == 386 { give Message("no C exports", "add export task to the object module"); }
     when code == 387 { give Message("freestanding: external import", "remove extern tasks or build without --freestanding"); }

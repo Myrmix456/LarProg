@@ -9,6 +9,7 @@ use autovec;
 use storage;
 use memo;
 use numeric;
+use cabi;
 
 task num(n: i64) -> text { give decimal::num(n); }
 
@@ -110,68 +111,17 @@ task literal(buf: []i64, off: i64, i: i64) -> i64 {
     give 0;
 }
 
-task abi(t: []ty::Type, r: mir::Inst, native: bool) -> text {
-    when native { when r.y == 291 { give "i32"; } }
-    give kind(t, r.id);
-}
-
-task signature(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, native: bool, prefix: text) -> i64 {
+task signature(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     bind f = c[i];
-    vary name = ".f" + num(f.x);
-    when native { name <- s[f.node].word; }
-    show prefix + abi(t, f, native) + " @" + name + "(";
+    show "define internal " + kind(t, f.id) + " @.f" + num(f.x) + "(";
     vary p = i + 1;
     cycle c[p].op == "param" {
         when p > i + 1 { show ","; }
-        show abi(t, c[p], native) + " %p" + num(c[p].x);
+        show kind(t, c[p].id) + " %p" + num(c[p].x);
         p <- p + 1;
     }
     show ")";
     give p;
-}
-
-// Imported and exported functions use a wrapper to adapt c_int.
-task bridge(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
-    bind f = c[i];
-    bind importing = f.op == "extern";
-    vary name = ".f" + num(f.x);
-    vary prefix = "define ";
-    when importing {
-        bind declared = signature(s, t, c, i, true, "declare ");
-        name <- s[f.node].word;
-        prefix <- "define internal ";
-    }
-    bind end = signature(s, t, c, i, !importing, prefix);
-    show "{";
-    vary p = i + 1;
-    cycle p < end {
-        when c[p].y == 291 {
-            bind n = num(c[p].x);
-            when importing { show "%n" + n + " = trunc i64 %p" + n + " to i32"; }
-            else { show "%n" + n + " = sext i32 %p" + n + " to i64"; }
-        }
-        p <- p + 1;
-    }
-    when f.id != ty::Void { show "%result ="; }
-    show "call " + abi(t, f, importing) + " @" + name + "(";
-    p <- i + 1;
-    cycle p < end {
-        when p > i + 1 { show ","; }
-        vary reg = "%p";
-        when c[p].y == 291 { reg <- "%n"; }
-        show abi(t, c[p], importing) + " " + reg + num(c[p].x);
-        p <- p + 1;
-    }
-    show ")";
-    when f.id == ty::Void { show "ret void"; }
-    else {
-        when f.y == 291 {
-            when importing { show "%wide = sext i32 %result to i64\nret i64 %wide"; }
-            else { show "%small = trunc i64 %result to i32\nret i32 %small"; }
-        } else { show "ret " + kind(t, f.id) + " %result"; }
-    }
-    show "}";
-    give end;
 }
 
 // A caller may retain text returned directly, nested in an aggregate,
@@ -230,12 +180,12 @@ task align_loop_task(c: []mir::Inst, body: i64) -> bool {
     give false;
 }
 
-task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool, reuse: bool) -> i64 {
+task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool, reuse: bool, target: text) -> i64 {
     when c[i].op != "task" {
-        bind end = bridge(s, t, c, i);
+        bind end = cabi::bridge(s, t, c, i, target);
         when c[i].op == "extern" { give end + 1; }
     }
-    bind body = signature(s, t, c, i, false, "define internal ");
+    bind body = signature(t, c, i);
     when align_loop_task(c, body) { show "align 64"; }
     show "{";
     when mark { show "%mark = call ptr @lp_mark()"; }
@@ -699,7 +649,7 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
     give 1;
 }
 
-pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64, standalone: bool, simd_root: i64, vectorize: bool) -> i64 {
+pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, entry: i64, standalone: bool, simd_root: i64, vectorize: bool, target: text) -> i64 {
     bind runtime = declarations(standalone);
     vary reduction = simd_root != 0;
     bind layouts = types(s, t);
@@ -733,12 +683,12 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             bind kernel = vectors::kernel(s, t[:], c, i, simd_root);
             cached <- false;
             when kernel != "" {
-                bind args = signature(s, t[:], c, i, false, "define internal ");
+                bind args = signature(t[:], c, i);
                 i <- vectors::emit(c, i, kernel);
             } else {
                 when vectorize { when !standalone { cached <- memo::eligible(c, i); } }
                 when cached { i <- memo::begin(c, i); }
-                else { i <- begin(s, t[:], c, i, reset, reuse); }
+                else { i <- begin(s, t[:], c, i, reset, reuse, target); }
             }
         }
         else {
