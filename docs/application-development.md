@@ -199,6 +199,8 @@ task main() -> i64 {
 
 This prints `14`, `14`, `0`. Both callbacks from the first call see the same mutable cell, including after `counter` returns. Each invocation and each loop-local declaration creates independent state. A `bind` or parameter is captured by value. Copies of the resulting closure share its environment. Captures can include text, records, fixed arrays and other closures. Heap owners, borrowed views, growable handles and raw pointers cannot escape into a closure (`E430`).
 
+When a `vary` array is shared with a closure, finish using any slice of that array before invoking a callback. Put the slice in a separate block. The compiler conservatively rejects calls that could reach borrowed shared data, including calls through fields and higher-order tasks (`E431`).
+
 For partial application, `closure(add, 2)` binds the first argument of a named task by value. Supply more leading arguments to bind more parameters, or use `closure(add)` to turn the entire task into a callable. Arguments and results are checked statically. The compact single-`i64` form remains available to the C seed. Use the self-hosted compiler for anonymous tasks and general signatures.
 
 Environments and shared cells use the current thread's region. They survive their defining stack frame and are reclaimed with the region. Avoid accumulating long-lived captures in a tight loop. Tasks that need an allocated environment require a hosted target. See the [executable examples](../tests/integration/closures.py) for generic factories, chained calls and callbacks stored in vectors.

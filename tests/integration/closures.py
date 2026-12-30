@@ -33,6 +33,14 @@ task nested(prefix: text) -> Closure[Closure[text, text], text] {
 task retain[T](value: T) -> Closure[T] {
     give task() -> T { give value; };
 }
+task previous[T](start: T) -> Closure[T, T] {
+    vary current = start;
+    give task(next: T) -> T {
+        bind old = current;
+        current <- next;
+        give old;
+    };
+}
 task sum(a: i64, b: i64) -> i64 { give a + b; }
 task compute(prefix: text, bias: f64, x: f64, y: f64) -> f64 {
     show prefix;
@@ -65,6 +73,23 @@ task decorated(fn: Closure[text, text], item: text) -> i64 {
     give len(updated);
 }
 task main() -> i64 {
+    vary samples = [4, 8];
+    bind bump_first = task() -> i64 {
+        samples[0] <- samples[0] + 1;
+        give samples[0];
+    };
+    when true {
+        bind view = samples[:];
+        when view[0] != 4 { give 2; }
+    }
+    when bump_first() != 5 { give 3; }
+    when samples[0] != 5 { give 4; }
+    bind color = previous[text]("red");
+    bind fraction = previous[f64](1.25);
+    when color("gr" + "een") != "red" { give 5; }
+    when fraction(2.5) != 1.25 { give 6; }
+    when color("blue") != "green" { give 7; }
+    when fraction(3.75) != 2.5 { give 8; }
     bind a = counter(10);
     bind b = counter(0);
     bind bump = a.bump;
@@ -118,6 +143,10 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     src = work / "callbacks.larp"
     src.write_text(source, encoding="utf8")
     for opt in ("-O0", "-O3"):
+        if opt == "-O3":
+            formatted = sp.check_output([larc, "fmt", src], cwd=work, timeout=30)
+            src.write_bytes(formatted)
+            assert sp.check_output([larc, "fmt", src], cwd=work, timeout=30) == formatted
         p = sp.run([larc, "run", src, opt], cwd=work, text=True, capture_output=True, timeout=100)
         assert not p.returncode and p.stdout.splitlines() == [
             "15", "15", "1", "AB / middle / end", "42", "captured", "8.5",
@@ -137,3 +166,26 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         src.write_text("task main() -> i64 { " + statement + " give 0; }")
         p = sp.run([larc, "check", src], cwd=work, capture_output=True, text=True, timeout=30)
         assert p.returncode == 1 and f"E{error}" in p.stderr, (statement, p)
+
+    loan = """
+record Hooks { run: Closure[i64]; }
+task invoke(xs: []i64, fn: Closure[i64]) -> i64 { give fn(); }
+task combine(xs: []i64, value: i64) -> i64 { give xs[0] + value; }
+task main() -> i64 {
+    vary xs = [1, 2];
+    bind f = task() -> i64 { xs[0] <- 9; give xs[0]; };
+    BODY
+    give 0;
+}
+"""
+    for expr in [
+        "bind view = xs[:]; show f();",
+        "bind view = edit(xs); bind g = f; show g();",
+        "bind view = xs[:]; bind h = Hooks(f); show h.run();",
+        "bind view = edit(xs); bind callbacks = [f]; show callbacks[0]();",
+        "show invoke(xs[:], f);",
+        "show combine(xs[:], f());",
+    ]:
+        src.write_text(loan.replace("BODY", expr))
+        p = sp.run([larc, "check", src], cwd=work, capture_output=True, text=True, timeout=30)
+        assert p.returncode == 1 and "E431" in p.stderr, (expr, p)

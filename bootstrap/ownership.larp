@@ -9,7 +9,7 @@ const Live = 0;
 const Dead = 1;
 const Maybe = 2;
 const Max = 9223372036854775807;
-pub record State { status: i64; origin: i64; access: i64; }
+pub record State { status: i64; origin: i64; access: i64; shared: bool; }
 record Span { lo: i64; hi: i64; }
 
 task root(s: []sy::Info, expr: i64) -> i64 {
@@ -148,12 +148,64 @@ task writable(s: []sy::Info, t: []ty::Type, slot: i64, expr: i64) -> Result[i64,
     give Ok(slot);
 }
 
-// A resize can invalidate every previously computed address. Check the
-// entire expression, including assignment destinations and nested calls.
+// The callee can reach shared cells through a closure, even when it
+// receives the closure inside a record, an array or a slice.
+task may_invoke(s: []sy::Info, t: []ty::Type, i: i64) -> bool {
+    bind k = s[i].kind;
+    when k == "apply" { give true; }
+    when k == "variant" { give t[s[s[i].child].ty].tag == ty::Record; }
+    when k != "call" { give false; }
+    bind target = s[s[i].ref].kind;
+    when sy::local(target) { give true; }
+    when target != "task" { give false; }
+    vary arg = ty::args_start(s, i);
+    cycle arg != 0 {
+        bind item = t[s[arg].ty];
+        when item.contains_fn { give true; }
+        when ty::view(item.tag) { when t[item.a].contains_fn { give true; } }
+        arg <- s[arg].next;
+    }
+    give false;
+}
+
+task callback_loans(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64) -> Result[i64, lexer::Issue] {
+    // Named loans last until the end of their lexical block.
+    when active[0] > 0 {
+        when may_invoke(s, t, i) {
+            vary j = 1;
+            cycle j <= active[0] {
+                bind loan = state[active[j]];
+                when loan.origin != 0 {
+                    when state[loan.origin].shared { give Err(sy::problem(s, i, 431)); }
+                }
+                j <- j + 1;
+            }
+        }
+    }
+    // Temporary views also span evaluation of the remaining arguments
+    // and the call itself, including callbacks passed to another task.
+    when ty::view(t[s[i].ty].tag) {
+        bind owner = root(s, i);
+        when owner != 0 {
+            when state[owner].shared {
+                vary j = i + 1;
+                cycle j <= s[i].parent {
+                    when s[j].fn == s[i].fn {
+                        when may_invoke(s, t, j) { give Err(sy::problem(s, j, 431)); }
+                    }
+                    j <- j + 1;
+                }
+            }
+        }
+    }
+    give Ok(0);
+}
+
 task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64, last: i64) -> Result[i64, lexer::Issue] {
     bind k = s[i].kind;
     bind pos = s[i].pos;
     bind a = s[i].child;
+    when state[0].shared { bind safe = callback_loans(s, t, state, active, i)?; }
     when k == "lambda" {
         vary node = s[i].base;
         cycle node < i {
@@ -274,7 +326,7 @@ task declare(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64
             when state[origin].origin != 0 { origin <- state[origin].origin; }
         }
     }
-    state[i] <- State(Live, origin, init);
+    state[i] <- State(Live, origin, init, false);
     active[0] <- active[0] + 1;
     active[active[0]] <- i;
     give Ok(i);
@@ -358,6 +410,21 @@ task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, b
 }
 
 pub task check_body(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, fn: i64) -> Result[i64, lexer::Issue] {
+    // Resolve shared cells before walking either side of the capture.
+    // Slot zero lets tasks without shared captures skip the extra checks.
+    state[0].shared <- false;
+    vary node = s[fn].base;
+    cycle node < fn {
+        bind owner = s[node].fn;
+        when s[owner].kind == "lambda" {
+            bind slot = sy::captured(s, owner, node);
+            when s[slot].lead == 268 {
+                state[slot].shared <- true;
+                state[0].shared <- true;
+            }
+        }
+        node <- node + 1;
+    }
     vary child = s[fn].base;
     cycle child < fn {
         when s[child].kind == "lambda" {
