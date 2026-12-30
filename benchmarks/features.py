@@ -66,6 +66,44 @@ task main() -> i64 {
 """
 
 
+ASYNC_IO = """
+use std.aio;
+
+task batch() -> Result[i64, text] {
+    vary ids = heap(32);
+    vary i = 0;
+    cycle i < 32 {
+        bind next = aio::read_file("block.txt")?;
+        ids[i] <- next.id;
+        i <- i + 1;
+    }
+    vary checksum = 0;
+    cycle i > 0 {
+        i <- i - 1;
+        bind done = aio::await(aio::Operation(ids[i]))?;
+        when done.code != bytes(done.data) { give Err("incorrect byte count"); }
+        checksum <- checksum + done.code + len(done.data);
+    }
+    give Ok(checksum);
+}
+task run(n: i64) -> Result[i64, text] {
+    vary count = 0;
+    vary checksum = 0;
+    cycle count < n {
+        checksum <- checksum + batch()?;
+        count <- count + 1;
+    }
+    give Ok(checksum);
+}
+task main() -> i64 {
+    match run(read()) {
+        Ok(value) { show value; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}
+"""
+
+
 def measure(driver, work, name, source, data, expected, count):
     src = work / (name + ".larp")
     src.write_text(source, encoding="utf-8")
@@ -103,6 +141,11 @@ def main():
         expected = sum((3 + k) * ((n - k) * (n // 7) - 7 * (n // 7) * (n // 7 - 1) // 2)
                        for k in range(7))
         measure(driver, work, "closures", CLOSURES, f"{n}\n", expected, args.runs)
+        n = 64
+        block = "LP\u03c0" * 1024
+        (work / "block.txt").write_bytes(block.encode())
+        expected = n * 32 * (len(block) + len(block.encode()))
+        measure(driver, work, "async_io", ASYNC_IO, f"{n}\n", expected, args.runs)
 
 
 if __name__ == "__main__":

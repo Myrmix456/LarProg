@@ -1,0 +1,78 @@
+# Asynchronous I/O
+
+Import `std.aio` for operations that can overlap with other work. Each submission
+returns `Result[aio::Operation, text]`. A successful submission reserves a slot.
+I/O errors are reported when the operation is collected.
+
+The [two-file example](../examples/aio.larp) reads two paths from standard input
+and prints their combined byte count. Run it from the repository root.
+
+```sh
+printf 'README.md\nLICENSE\n' | larc run examples/aio.larp -O3
+```
+
+## Submitting operations
+
+| Operation | `Completion.data` | `Completion.code` |
+|---|---|---|
+| `read_file(path)` | Entire UTF-8 file | Byte count |
+| `write_file(path, data)` | Empty | Bytes written after creating or truncating the file |
+| `append_file(path, data)` | Empty | Bytes appended |
+| `get(url)` | UTF-8 response body | HTTP status, including 4xx and 5xx |
+| `receive(sock)` | Empty | TCP byte from 0 to 255, or -1 at EOF |
+
+File reads and HTTP bodies are limited to 4 MiB each. Embedded NULs and invalid
+UTF-8 return errors. Paths use UTF-8, including on Windows. The HTTP operation
+uses the same certificate checks, backend and redirect policy as
+[`std.http`](NETWORK.md). Files use binary mode and preserve line endings.
+A write can partially change its destination on error. Await the preceding
+write before submitting a dependent read or append to the same file.
+
+## Waiting and cancellation
+
+All functions take a live `Operation`. Copies share one underlying slot.
+
+| Call | Result | Effect |
+|---|---|---|
+| `poll(op)` | `Result[bool, text]` | Check readiness with zero timeout. |
+| `wait(op, ms)` | `Result[bool, text]` | Return true if complete and false on timeout. Use -1 to wait indefinitely, or 0 through 2,147,483,647 milliseconds. |
+| `await(op)` | `Result[Completion, text]` | Wait for completion, copy the result into the caller's region and consume the handle, including on I/O failure. |
+| `cancel(op)` | `Result[bool, text]` | Invalidate the handle. Remove queued work or discard the result of work already running. |
+
+Both successful and failed operations become ready. Repeated polls preserve
+the result. A timeout leaves the handle usable. Call `await` or `cancel` once
+on each successful submission, including on early returns. A stale copy
+cannot retrieve or cancel a subsequent operation in the same slot.
+
+```larp
+use std.aio;
+
+task fetch(url: text) -> Result[text, text] {
+    bind request = aio::get(url)?;
+    when !aio::wait(request, 1500)? {
+        bind cancelled = aio::cancel(request)?;
+        give Err("request timed out");
+    }
+    bind response = aio::await(request)?;
+    when response.code != 200 { give Err("unexpected HTTP status"); }
+    give Ok(response.data);
+}
+```
+
+## Runtime limits
+
+* The process has 256 operation slots. Exhaustion returns an error before a
+  write can truncate its file. Collect completed results to release slots.
+* Up to four workers handle regular files and HTTP(S). The runtime copies
+  inputs at submission. Active native calls can finish after cancellation,
+  retaining their slot until completion. Cancellation cannot undo writes.
+  Normal process exit waits for outstanding file and HTTP work.
+* TCP receives reserve a single reader on a connected `net::Socket`.
+  Polling or waiting drives the read with `poll` on Linux and `WSAPoll` on
+  Windows. A pending socket consumes no pool worker. A send may proceed
+  concurrently. A second reader and socket close are rejected until the
+  lease ends. Cancellation during a concurrent wait may race a delivered
+  byte. Allow the waiter to return before reusing that socket.
+* For CPU work in a separate thread, see [thread futures](ASYNC.md).
+  The [integration test](../tests/integration/aio.py) uses a loopback server
+  that waits for two requests before replying to either one.

@@ -706,7 +706,7 @@ Node *analyze_unit(Node *list, bool library) {
       // Only these runtime imports return validated, region-safe text.
       bool arg = named(f->t, "lp_arg") || named(f->t, "lp_rune") ||
                  named(f->t, "lp_udp_receive") || named(f->t, "lp_sqlite_text") ||
-                 named(f->t, "lp_stream_line");
+                 named(f->t, "lp_stream_line") || named(f->t, "lp_aio_take");
       bool input = f->abi == LP_EXTERN && f->type == LP_TEXT &&
                    (arg || named(f->t, "lp_read_text") || named(f->t, "lp_http_get") ||
                     named(f->t, "lp_resolve")) && f->a &&

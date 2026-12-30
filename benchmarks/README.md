@@ -219,3 +219,15 @@ python benchmarks/run.py build/local/compiler/larc.exe --profile --output build/
 LP и C собираются с -O3, Rust с opt-level=3, Zig с ReleaseFast, Go со штатной оптимизацией go build. Для Goose используются генерация C с -O2 --standalone и Zig cc -O3. Размер включает код всех сценариев и подключённые части среды выполнения. Сборка измеряется однократно с текущими кешами. Для Goose она включает трансляцию и сборку среды выполнения, а LP использует готовые объектные файлы. Межъязыковые различия в аллокаторах, сборке мусора, проверках границ и планировщиках сохраняются. Go запускает две горутины. Физические выделения памяти могут устраняться оптимизатором.
 
 JSON содержит входы, контрольные ответы, хеши исходников, команды сборки, версии и сырые отсчёты. Время wall_ms включает запуск, ввод, вывод и завершение, без вычитания startup. cpu_ms — сумма пользовательского и системного процессорного времени, включая потоки. Короткие процессы могут получить нулевой отсчёт. peak_bytes — пиковый рабочий набор процесса по GetProcessMemoryInfo в Windows или ru_maxrss по wait4 в Linux. Сравнивайте измерения одной машины и ОС. Иные платформы не проверены.
+
+## Application workloads
+
+Run `python benchmarks/features.py build/compiler/larc --runs 7` with the self-hosted compiler. On Windows, pass the path to the built `larc.exe`. Each workload builds once at `-O3`, discards one warmup, validates every result and reports median process time and median absolute deviation in milliseconds.
+
+| Workload | Operations per launch | Expected checksum |
+|---|---|---:|
+| `growth` | Insert 50,000 elements each into an initially empty vector, map and set, then verify all entries | 2499950000 |
+| `closures` | Call a returned closure with shared mutable state 7,000,000 times and sum its results | 146999993000000 |
+| `async_io` | Submit 64 batches of 32 reads of a 4 KiB UTF-8 file, summing byte and scalar counts | 14680064 |
+
+The file workload uses a warm filesystem cache and includes pool startup and shutdown. It measures the application path through the I/O API. It does not measure uncached disk throughput.

@@ -1,0 +1,348 @@
+// File and HTTP operations run on a bounded worker pool. TCP leases are
+// driven by readiness in poll/wait, without tying up a worker per socket.
+#ifndef _WIN32
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <errno.h>
+#include <time.h>
+#else
+#include <process.h>
+#endif
+#include "locks.h"
+#include "aio.h"
+#include "../compiler/include/utf8.h"
+#include <stdlib.h>
+#include <string.h>
+
+const char *lp_http_get(const char *, int64_t *);
+const char *lp_concat(const char *, const char *);
+void lp_worker_begin(void);
+void lp_reset(void *);
+
+enum { READ_FILE, WRITE_FILE, APPEND_FILE, HTTP_GET, RECEIVE };
+enum { EMPTY, QUEUED, ACTIVE, LISTENING, POLLING, READY, DISCARDED };
+enum { WORKERS = 4, MAX_BYTES = 4 * 1024 * 1024 };
+
+typedef struct {
+  int64_t id, code;
+  int kind, state;
+  char *path, *input, *output;
+  void *reader;
+} Job;
+static Job jobs[CAPACITY];
+static int started, stopping, registered;
+#ifdef _WIN32
+static HANDLE workers[WORKERS];
+static CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
+static void notify(void) { WakeAllConditionVariable(&changed); }
+static int64_t clock_ms(void) { return (int64_t)GetTickCount64(); }
+static int wait_change(int ms) {
+  return SleepConditionVariableSRW(&changed, &registry, ms < 0 ? INFINITE : (DWORD)ms, 0)
+      || GetLastError() == ERROR_TIMEOUT;
+}
+#else
+static pthread_t workers[WORKERS];
+static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static void notify(void) { pthread_cond_broadcast(&changed); }
+static int64_t clock_ms(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+static int wait_change(int ms) {
+  if (ms < 0)
+    return !pthread_cond_wait(&changed, &registry);
+  struct timespec until;
+  clock_gettime(CLOCK_REALTIME, &until);
+  until.tv_sec += ms / 1000;
+  until.tv_nsec += (ms % 1000) * 1000000L;
+  until.tv_sec += until.tv_nsec / 1000000000L;
+  until.tv_nsec %= 1000000000L;
+  int err = pthread_cond_timedwait(&changed, &registry, &until);
+  return !err || err == ETIMEDOUT;
+}
+#endif
+
+static char *copy_text(const char *s) {
+  size_t size = strlen(s) + 1;
+  char *p = malloc(size);
+  if (p)
+    memcpy(p, s, size);
+  return p;
+}
+
+static int64_t read_text(FILE *f, char **output) {
+  size_t size = 0, cap = 4096;
+  char *buf = NULL;
+  for (;;) {
+    char *next = realloc(buf, cap + 1);
+    if (!next) {
+      free(buf);
+      return -3;
+    }
+    buf = next;
+    size += fread(buf + size, 1, cap - size, f);
+    if (size < cap)
+      break;
+    if (cap == MAX_BYTES) {
+      if (fgetc(f) != EOF) {
+        free(buf);
+        return -4;
+      }
+      break;
+    }
+    cap *= 2;
+  }
+  if (ferror(f) || !feof(f)) {
+    free(buf);
+    return -3;
+  }
+  buf[size] = 0;
+  const char *p = buf;
+  while (p < buf + size) {
+    if (!*p || decode_utf8(&p) < 0) {
+      free(buf);
+      return -5;
+    }
+  }
+  *output = buf;
+  return (int64_t)size;
+}
+
+static int64_t perform(Job *job) {
+  if (job->kind == HTTP_GET) {
+    int64_t status;
+    const char *body = lp_http_get(job->path, &status);
+    if (status < 100)
+      return status == -3 ? -4 : status == -4 ? -5 : -6;
+    job->output = copy_text(body);
+    return job->output ? status : -3;
+  }
+  FILE *file = lp_open_file(job->path, job->kind);
+  if (!file)
+    return -3;
+  int64_t code;
+  if (job->kind == READ_FILE)
+    code = read_text(file, &job->output);
+  else {
+    size_t n = strlen(job->input);
+    code = fwrite(job->input, 1, n, file) == n ? (int64_t)n : -3;
+  }
+  return fclose(file) ? -3 : code;
+}
+
+// The registry owns jobs and their copies. An active worker exclusively
+// owns the buffers until it publishes completion under the registry lock.
+static void recycle(Job *job) {
+  free(job->path);
+  free(job->input);
+  free(job->output);
+  if (job->reader)
+    lp_net_release_reader(job->reader);
+  *job = (Job){0};
+}
+
+#ifdef _WIN32
+static unsigned __stdcall worker(void *unused)
+#else
+static void *worker(void *unused)
+#endif
+{
+  (void)unused;
+  lp_worker_begin();
+  enter();
+  for (;;) {
+    Job *job = NULL;
+    for (int i = 0; i < CAPACITY; ++i)
+      if (jobs[i].state == QUEUED && (!job || jobs[i].id < job->id))
+        job = &jobs[i];
+    if (!job) {
+      if (stopping || !wait_change(-1))
+        break;
+      continue;
+    }
+    job->state = ACTIVE;
+    leave();
+    int64_t result = perform(job);
+    lp_reset(NULL);
+    free(job->path);
+    free(job->input);
+    job->path = job->input = NULL;
+    enter();
+    if (job->state == DISCARDED)
+      recycle(job);
+    else {
+      job->code = result;
+      job->state = READY;
+    }
+    notify();
+  }
+  leave();
+  return 0;
+}
+
+static void shutdown_pool(void) {
+  enter();
+  stopping = 1;
+  notify();
+  leave();
+  for (int i = 0; i < started; ++i) {
+#ifdef _WIN32
+    WaitForSingleObject(workers[i], INFINITE);
+    CloseHandle(workers[i]);
+#else
+    pthread_join(workers[i], NULL);
+#endif
+  }
+  enter();
+  for (int i = 0; i < CAPACITY; ++i)
+    if (jobs[i].state == READY || jobs[i].state == LISTENING)
+      recycle(&jobs[i]);
+  leave();
+}
+
+static int start_pool(void) {
+  while (started < WORKERS) {
+#ifdef _WIN32
+    workers[started] = (HANDLE)_beginthreadex(NULL, 0, worker, NULL, 0, NULL);
+    if (!workers[started])
+      break;
+#else
+    if (pthread_create(&workers[started], NULL, worker, NULL))
+      break;
+#endif
+    ++started;
+  }
+  return started != 0;
+}
+
+static Job *lookup(int64_t id) {
+  if (id <= 0)
+    return NULL;
+  Job *job = &jobs[id % CAPACITY];
+  return job->id == id && job->state != DISCARDED ? job : NULL;
+}
+
+int64_t larstd_aio_submit(int64_t kind, const char *path, const char *input, int64_t socket_id) {
+  if (kind < READ_FILE || kind > RECEIVE)
+    return 0;
+  Job job = {.kind = (int)kind, .state = QUEUED};
+  if (kind == RECEIVE) {
+    job.reader = lp_net_reader(socket_id);
+    if (!job.reader)
+      return 0;
+    job.state = LISTENING;
+  } else {
+    job.path = copy_text(path);
+    job.input = copy_text(input);
+    if (!job.path || !job.input) {
+      recycle(&job);
+      return 0;
+    }
+  }
+
+  enter();
+  if (!registered && !stopping)
+    registered = atexit(shutdown_pool) == 0;
+  int i = 0;
+  while (i < CAPACITY && jobs[i].state != EMPTY)
+    ++i;
+  if (registered && !stopping && i < CAPACITY && serial < INT64_MAX / CAPACITY &&
+      (kind == RECEIVE || start_pool())) {
+    job.id = next_id() * CAPACITY + i;
+    jobs[i] = job;
+    if (kind != RECEIVE)
+      notify();
+  }
+  leave();
+  if (!job.id)
+    recycle(&job);
+  return job.id;
+}
+
+int64_t larstd_aio_cancel(int64_t id) {
+  enter();
+  Job *job = lookup(id);
+  if (job) {
+    if (job->state == ACTIVE || job->state == POLLING)
+      job->state = DISCARDED;
+    else
+      recycle(job);
+    notify();
+  }
+  leave();
+  return job != NULL;
+}
+
+// Only a poller may touch a leased socket. A second waiter sleeps until
+// that poller publishes a byte or returns the lease to LISTENING.
+int64_t larstd_aio_wait(int64_t id, int64_t timeout_ms) {
+  if (timeout_ms < -1 || timeout_ms > INT32_MAX)
+    return -1;
+  int64_t end = clock_ms() + timeout_ms;
+  int64_t result = -1;
+  int first = 1;
+  enter();
+  for (;;) {
+    Job *job = lookup(id);
+    if (!job)
+      break;
+    if (job->state == READY) {
+      result = 1;
+      break;
+    }
+    int64_t remaining = timeout_ms < 0 ? -1 : end - clock_ms();
+    if (timeout_ms >= 0 && remaining <= 0) {
+      if (!first || job->state != LISTENING) {
+        result = 0;
+        break;
+      }
+      remaining = 0;
+    }
+    first = 0;
+    if (job->state == LISTENING) {
+      job->state = POLLING;
+      leave();
+      // Limit cancellation latency when another thread is in await().
+      int ms = remaining < 0 || remaining > 50 ? 50 : (int)remaining;
+      int code = lp_net_poll_byte(job->reader, ms);
+      enter();
+      if (job->state == DISCARDED) {
+        recycle(job);
+        notify();
+        break;
+      }
+      if (code == -3)
+        job->state = LISTENING;
+      else {
+        lp_net_release_reader(job->reader);
+        job->reader = NULL;
+        job->code = code;
+        job->state = READY;
+      }
+      notify();
+    } else if (!wait_change((int)remaining))
+      break;
+  }
+  leave();
+  return result;
+}
+
+const char *lp_aio_take(int64_t id, int64_t *code) {
+  *code = -7;
+  enter();
+  Job *job = lookup(id);
+  char *data = NULL;
+  if (job && job->state == READY) {
+    *code = job->code;
+    data = job->output;
+    job->output = NULL;
+    recycle(job);
+    notify();
+  }
+  leave();
+  const char *result = data && *code >= 0 ? lp_concat(data, "") : "";
+  free(data);
+  return result;
+}

@@ -29,7 +29,7 @@
 #include "process.h"
 
 typedef struct {
-  bool threads, sync, net, http, sqlite, stream, gui;
+  bool threads, sync, net, http, sqlite, stream, aio, gui;
 } Imports;
 
 static int compile_larprog(FILE *out, const char *file, bool object,
@@ -57,6 +57,7 @@ static int compile_larprog(FILE *out, const char *file, bool object,
   libs->net = strstr(header, " net") != NULL;
   libs->http = strstr(header, " http") != NULL;
   libs->sqlite = strstr(header, " sqlite") != NULL;
+  libs->aio = strstr(header, " aio") != NULL;
   libs->stream = strstr(header, " stream") != NULL;
   libs->gui = strstr(header, " gui") != NULL;
   return 0;
@@ -320,6 +321,8 @@ int main(int argc, char **argv) {
         libs.http = true;
       else if (IS(path, ROOT_PATH "/std/sqlite.larp"))
         libs.sqlite = true;
+      else if (IS(path, ROOT_PATH "/std/aio.larp"))
+        libs.aio = true;
       else if (IS(path, ROOT_PATH "/std/stream.larp"))
         libs.stream = true;
       else if (IS(path, ROOT_PATH "/std/gui.larp"))
@@ -391,6 +394,7 @@ int main(int argc, char **argv) {
       } else
         args[n++] = "-ldl";
     }
+    if (libs.aio) args[n++] = ROOT_PATH "/std/aio.c";
     if (libs.stream) args[n++] = ROOT_PATH "/std/stream.c";
     if (libs.sqlite) args[n++] = ROOT_PATH "/std/sqlite.c";
     if (libs.gui) {

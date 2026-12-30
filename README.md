@@ -101,7 +101,7 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | Ownership analysis | Compile-time validation of supported ownership operations |
 | Mutable access | Exclusive access through `edit` |
 | Generics | Parameterized functions and records, structural trait bounds on tasks |
-| Callables | Receiver syntax and closures with a captured integer |
+| Callables | Receiver syntax, typed anonymous tasks, shared mutable captures and partial application |
 | Constants | Compile-time constant evaluation |
 | Choice types | Algebraic variants with associated payloads |
 | Pattern matching | Structured and exhaustive variant analysis |
@@ -111,7 +111,7 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | Modules | Multi-file programs and namespace-based imports |
 | UTF-8 text | Text processing with byte and character-length operations |
 | C interoperability | Imports and exports, typed pointers, native floats and numeric records |
-| Concurrency | Native threads, mutexes and pollable futures |
+| Concurrency | Native threads, mutexes, pollable futures and asynchronous I/O |
 | Networking | DNS, TCP and UDP over IPv4 and IPv6, HTTP and HTTPS GET |
 | Projects | Local path dependencies, lockfiles, project templates and a REPL |
 | Freestanding mode | Restricted native compilation without the standard CRT |
@@ -430,12 +430,14 @@ Import a module with `use std.string;` and call a public task with `string::pars
 | [std.thread](std/thread.larp) | Spawn and join workers |
 | [std.sync](std/sync.larp) | Synchronize access to a shared integer |
 | [std.vec](std/vec.larp) and [std.maps](std/maps.larp) | Vectors, text-keyed hash maps, sets and cursor iteration with explicit storage |
+| [std.dynamic](docs/application-development.md#vectors-maps-and-sets) | Grow a vector or rehash a map or set through an exclusive borrow of its backing buffer |
 | [std.strings](std/strings.larp) | Immutable String values, split, find, replace, join and format |
 | [std.json](std/json.larp) and [std.csv](std/csv.larp) | Validate JSON, select values, quote strings and process CSV records |
 | [std.regex](std/regex.larp) | Match and search a documented subset of regular expressions |
 | [std.random](std/random.larp) and [std.hash](std/hash.larp) | Deterministic pseudo-random numbers and non-cryptographic hashing |
 | [std.stream](std/stream.larp) | Read and write files incrementally by byte or line |
 | [std.async](std/ASYNC.md) | Poll a worker and await its result |
+| [std.aio](std/AIO.md) | Submit file operations and HTTP(S) requests, wait for a TCP byte, poll, set timeouts or cancel |
 | [std.net](std/NETWORK.md) and [std.http](std/http.larp) | Resolve names, open TCP and UDP sockets and retrieve HTTP or HTTPS resources |
 | [std.sqlite](std/SQLITE.md) | Work with SQLite databases and prepared statements |
 | [std.gui](examples/gui.larp) | Draw on a native Win32 or SDL2 canvas |
@@ -954,6 +956,12 @@ The threading implementation supports native execution threads and retrieval of 
 
 Collect a worker's result once with `thread::join` or wrap its handle in a [future](std/ASYNC.md) and use `async::poll` and `async::await`.
 
+For asynchronous I/O, [`std.aio`](std/AIO.md) schedules file operations and HTTP(S) requests on up to four workers. TCP receives use socket readiness. The [two-file example](examples/aio.larp) submits both reads before waiting and handles partial submission failure.
+
+```sh
+printf 'README.md\nLICENSE\n' | larc run examples/aio.larp -O3
+```
+
 See [`examples/threads.larp`](examples/threads.larp).
 
 ### Synchronization
@@ -1234,10 +1242,11 @@ These limits apply to the current toolchain.
 | Diagnostics | Source offsets are measured in bytes |
 | Target architectures | x86-64 on both systems, ARM64 on Linux |
 | Target operating systems | Windows and Linux |
-| Networking | Blocking sockets and HTTP GET, UTF-8 response bodies |
+| Networking | Asynchronous TCP byte reads and HTTP(S) GET via `std.aio`. HTTP bodies are UTF-8 text up to 4 MiB |
 | Thread management | Futures use OS threads. Each worker needs one `join` or `await` |
-| Collections | Explicit capacity and growth, text keys for maps and sets |
-| Closures | One captured `i64`, one `i64` argument and an `i64` result |
+| Collections | Fixed capacity with `edit` or automatic growth with `grow`. Maps and sets use text keys |
+| Closures | Up to seven arguments. Captures cannot include raw pointers, heap owners or borrowed views |
+| Asynchronous I/O | 256 live operations. Cancelling an in-flight write discards its result and can leave file changes |
 | Resource management | Explicit closure of sockets and mutexes |
 | Freestanding mode | Restricted functionality on supported operating systems |
 | Self-hosting | Initial build with C17, hosted C runtime and external LLVM toolchain |

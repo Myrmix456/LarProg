@@ -9,6 +9,7 @@ This guide covers the self-hosted compiler and its hosted standard library on x8
 | Work with numeric data | [Scalar types and record receivers](#scalar-types-and-record-receivers) |
 | Require record fields or methods in a generic task | [Structural traits](#structural-traits) |
 | Return a callable with a captured value | [Closures](#closures) |
+| Overlap disk reads, HTTP requests and TCP receives | [Asynchronous I/O](#asynchronous-io) |
 | Run work on a separate thread | [Thread-backed futures](#thread-backed-futures) |
 | Call a native library | [C interoperability](#c-interoperability) |
 | Store and traverse data | [Vectors, maps and sets](#vectors-maps-and-sets) |
@@ -231,6 +232,16 @@ This prints `25`. Use `async::poll(job)` when you have other work to do between 
 
 Await each successful spawn exactly once, including on error paths. Calling `thread::join` on the original thread also consumes its result. Copies share the same handle, so polling or awaiting a consumed future returns `Err`. Up to 256 workers can remain unjoined per process. Each worker uses a native thread. The API has no coroutine scheduler or cancellation. See the [future guide](../std/ASYNC.md) and [lifetime tests](../tests/integration/futures.py).
 
+## Asynchronous I/O
+
+[`std.aio`](../std/AIO.md) submits UTF-8 file reads, writes, appends, HTTP(S) GET requests and TCP byte receives. Use `aio::poll(op)` to check readiness or `aio::wait(op, milliseconds)` to limit the wait. A timeout preserves the operation. Collect each result once via `aio::await(op)` or discard it via `aio::cancel(op)`.
+
+The [two-file example](../examples/aio.larp) reads two paths from standard input. It starts both operations before waiting and collects the second result even if the first read fails. To run it from PowerShell in the repository root, use the following command.
+
+```powershell
+"README.md", "LICENSE" | larc run examples/aio.larp -O3
+```
+
 ## C interoperability
 
 Save this Windows or Linux example as `pixels.larp`. It passes a record by address, receives a double and exports a callback that C calls with a single-precision argument.
@@ -300,22 +311,27 @@ Keep external calls, address-taking and dereferences inside `unsafe`. Pass addre
 
 ## Vectors, maps and sets
 
-The caller owns storage. Allocate `capacity + 1` cells because cell zero stores metadata. Pass `edit(buffer)` to mutating operations and `buffer[:]` for reads. The [word-count example](../examples/containers.larp) combines the three collection types.
+The caller owns a buffer. Cell zero stores metadata, so a one-cell buffer starts with room for zero elements. The [fixed-capacity example](../examples/containers.larp) uses `edit(buffer)` to keep that limit explicit. With `std.dynamic`, a call may replace the backing allocation while the owner stays in scope.
 
 ```larp
+use std.dynamic;
 use std.vec;
+use std.maps;
 
 task names() -> Result[i64, text] {
-    vary items = heap[vec::Vec[text]](3, vec::empty[text](""));
-    bind first = vec::push[text](edit(items), "apple")?;
-    bind second = vec::push[text](edit(items), "pear")?;
-    vary larger = heap[vec::Vec[text]](9, vec::empty[text](""));
-    bind copied = vec::copy[text](edit(larger), items[:])?;
-    give vec::push[text](edit(larger), "plum");
+    vary items = heap[vec::Vec[text]](1, vec::empty[text](""));
+    vary prices = heap[maps::HashMap[i64]](1, maps::empty[i64](0));
+    vary tags = heap[maps::HashSet](1, maps::empty_set());
+    bind first = dynamic::push[text](grow(items), "pear")?;
+    bind size = dynamic::put[i64](grow(prices), "pear", 3)?;
+    bind added = dynamic::add(grow(tags), "fruit")?;
+    give maps::get[i64](prices[:], "pear");
 }
 ```
 
-The task returns `Ok(3)`. Insertion into a full buffer returns an error. Growth is explicit, so the caller chooses when to allocate a larger buffer. To grow a map, iterate over the original keys and insert each pair into a new table.
+The task returns `Ok(3)`. The first expansion provides at least eight slots. Vectors double when full. Maps and sets rehash before a new key would take the load above 75%. Updating an existing key preserves capacity. Restart iteration after mutation.
+
+Only a mutable heap owner can be passed as `grow(owner)`. The compiler rejects outstanding views and other uses of the same buffer in the expression. A task taking `Grow[T]` can exchange two such buffers with `swap_storage`. Ordinary scope cleanup frees the old allocation. The fixed-capacity functions return `Err` on overflow and work with the C seed.
 
 | Collection | Operations |
 |---|---|

@@ -1,6 +1,7 @@
 // Blocking binary-mode files. A claim excludes concurrent operations,
 // including close, without holding the registry lock across filesystem I/O.
 #include "locks.h"
+#include "aio.h"
 #include "../compiler/include/utf8.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +18,7 @@ typedef struct {
 static Stream streams[CAPACITY];
 enum { LINE_MAX_BYTES = 1024 * 1024 };
 
-static FILE *open_file(const char *path, int64_t mode) {
+FILE *lp_open_file(const char *path, int64_t mode) {
 #ifdef _WIN32
   int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
   if (!count)
@@ -54,7 +55,7 @@ int64_t larstd_stream_open(const char *path, int64_t mode) {
   leave();
   if (!slot)
     return 0;
-  FILE *file = open_file(path, mode);
+  FILE *file = lp_open_file(path, mode);
   enter();
   if (!file)
     slot->id = 0;

@@ -17,9 +17,11 @@
 | [thread](thread.larp) | spawn и join запускают задачу и получают её результат. |
 | [sync](sync.larp) | Мьютекс с общим значением i64 и атомарными операциями. |
 | [async](ASYNC.md) | Фьючерсы поверх системных потоков, опрос готовности и получение результата. |
+| [aio](AIO.md) | Асинхронное чтение и запись файлов, HTTP(S) GET и приём байта TCP с ожиданием, тайм-аутом и отменой. |
 | [net](NETWORK.md) | DNS, TCP и UDP по IPv4 и IPv6. |
 | [http](http.larp) | HTTP и HTTPS GET с проверкой сертификата. Возвращает статус и текст до 4 МиБ. |
 | [vec](vec.larp), [maps](maps.larp) | [Векторы, хеш-таблицы и множества](CONTAINERS.md) с явным управлением ёмкостью. |
+| [dynamic](dynamic.larp) | [Автоматическое расширение](CONTAINERS.md) векторов, таблиц и множеств через исключительное заимствование `grow`. |
 | [strings](strings.larp) | String, итерация по Unicode, find, split, replace, join и format. |
 | [json](json.larp), [csv](csv.larp), [regex](regex.larp) | Разбор данных и поиск по регулярным выражениям. [Примеры и ограничения](../docs/application-development.md#text-json-csv-and-regular-expressions). |
 | [hash](hash.larp), [random](random.larp) | Некриптографическое хеширование и воспроизводимые псевдослучайные числа. |

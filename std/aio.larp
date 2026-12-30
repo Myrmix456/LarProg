@@ -1,0 +1,77 @@
+use std.net;
+use std.http;
+use std.stream;
+
+extern "C" task larstd_aio_submit(kind: i64, path: text, input: text, socket_id: i64) -> i64;
+extern "C" task larstd_aio_cancel(id: i64) -> i64;
+extern "C" task larstd_aio_wait(id: i64, timeout_ms: i64) -> i64;
+extern "C" task lp_aio_take(id: i64, code: *i64) -> text;
+
+pub record Operation { id: i64; }
+pub record Completion { data: text; code: i64; }
+
+task submit(kind: i64, path: text, input: text, socket_id: i64) -> Result[Operation, text] {
+    unsafe {
+        bind id = larstd_aio_submit(kind, path, input, socket_id);
+        when id == 0 { give Err("aio: queue full or resource unavailable"); }
+        give Ok(Operation(id));
+    }
+}
+
+pub task read_file(path: text) -> Result[Operation, text] {
+    give submit(0, path, "", 0);
+}
+
+pub task write_file(path: text, data: text) -> Result[Operation, text] {
+    give submit(1, path, data, 0);
+}
+
+pub task append_file(path: text, data: text) -> Result[Operation, text] {
+    give submit(2, path, data, 0);
+}
+
+pub task get(url: text) -> Result[Operation, text] {
+    give submit(3, url, "", 0);
+}
+
+pub task receive(sock: net::Socket) -> Result[Operation, text] {
+    give submit(4, "", "", sock.id);
+}
+
+// A timeout leaves the operation available for another poll or await.
+pub task wait(op: Operation, timeout_ms: i64) -> Result[bool, text] {
+    when timeout_ms < -1 { give Err("aio: invalid timeout"); }
+    when timeout_ms > 2147483647 { give Err("aio: invalid timeout"); }
+    unsafe {
+        bind ready = larstd_aio_wait(op.id, timeout_ms);
+        when ready < 0 { give Err("aio: stale operation or wait failure"); }
+        give Ok(ready == 1);
+    }
+}
+
+pub task poll(op: Operation) -> Result[bool, text] {
+    give wait(op, 0);
+}
+
+pub task cancel(op: Operation) -> Result[bool, text] {
+    unsafe {
+        when larstd_aio_cancel(op.id) == 0 { give Err("aio: stale operation"); }
+        give Ok(true);
+    }
+}
+
+// Completion.code holds a file byte count, HTTP status or TCP byte (-1 at EOF).
+pub task await(op: Operation) -> Result[Completion, text] {
+    bind ready = wait(op, -1)?;
+    vary code = 0;
+    unsafe {
+        bind data = lp_aio_take(op.id, &code);
+        when code == -2 { give Err("aio: TCP receive failed"); }
+        when code == -3 { give Err("aio: file or allocation failure"); }
+        when code == -4 { give Err("aio: response exceeds 4 MiB"); }
+        when code == -5 { give Err("aio: invalid UTF-8 or embedded NUL"); }
+        when code == -6 { give Err("aio: HTTP or TLS failure"); }
+        when code < -6 { give Err("aio: stale operation"); }
+        give Ok(Completion(data, code));
+    }
+}

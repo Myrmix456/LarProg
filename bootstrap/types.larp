@@ -258,7 +258,7 @@ task text_import(s: []sy::Info, i: i64, result: i64) -> bool {
     when sy::either(s[i].word, "lp_arg", "lp_rune") { give s[s[a].child].op == 277; }
     when s[i].word == "lp_udp_receive" { give s[s[a].child].op == 277; }
     when s[i].word == "lp_sqlite_text" { give s[s[a].child].op == 277; }
-    when s[i].word == "lp_stream_line" { give s[s[a].child].op == 277; }
+    when sy::either(s[i].word, "lp_stream_line", "lp_aio_take") { give s[s[a].child].op == 277; }
     when sy::either(s[i].word, "lp_http_get", "lp_resolve") { give s[a].ty == Text; }
     when s[i].word == "lp_read_text" { give s[a].ty == Text; }
     give false;

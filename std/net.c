@@ -14,6 +14,7 @@ typedef int AddressSize;
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int Socket;
@@ -22,6 +23,7 @@ typedef socklen_t AddressSize;
 #define discard close
 #endif
 #include "locks.h"
+#include "aio.h"
 #include "../compiler/include/utf8.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -293,6 +295,42 @@ int64_t larstd_recv(int64_t id) {
 #endif
   release(e, READING);
   return n > 0 ? (int)b : n == 0 ? -1 : -2;
+}
+
+void *lp_net_reader(int64_t id) {
+  return claim(id, STREAM, READING);
+}
+void lp_net_release_reader(void *reader) {
+  release(reader, READING);
+}
+
+// Returns a byte, EOF (-1), failure (-2), or pending (-3). There is only
+// one reader, so no concurrent receive can drain the signalled byte.
+int lp_net_poll_byte(void *reader, int timeout_ms) {
+  Entry *e = reader;
+  unsigned char byte;
+#ifdef _WIN32
+  WSAPOLLFD fd = {e->fd, POLLRDNORM, 0};
+  int ready = WSAPoll(&fd, 1, timeout_ms);
+  if (!ready)
+    return -3;
+  if (ready < 0 || !(fd.revents & (POLLRDNORM | POLLHUP)))
+    return -2;
+  int n = recv(e->fd, (char *)&byte, 1, 0);
+  if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK)
+    return -3;
+#else
+  struct pollfd fd = {e->fd, POLLIN, 0};
+  int ready = poll(&fd, 1, timeout_ms);
+  if (!ready || (ready < 0 && errno == EINTR))
+    return -3;
+  if (ready < 0 || !(fd.revents & (POLLIN | POLLHUP)))
+    return -2;
+  ssize_t n = recv(e->fd, &byte, 1, MSG_DONTWAIT);
+  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+    return -3;
+#endif
+  return n > 0 ? (int)byte : n == 0 ? -1 : -2;
 }
 
 int64_t larstd_disconnect(int64_t id) {

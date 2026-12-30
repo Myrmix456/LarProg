@@ -1,0 +1,28 @@
+use std.aio;
+
+// Start both reads before waiting. Collect both results even if one fails.
+task total_bytes(left: text, right: text) -> Result[i64, text] {
+    bind first = aio::read_file(left)?;
+    match aio::read_file(right) {
+        Ok(second) {
+            bind a = aio::await(first);
+            bind b = aio::await(second);
+            bind one = a?;
+            bind two = b?;
+            give Ok(one.code + two.code);
+        }
+        Err(msg) {
+            bind dropped = aio::cancel(first)?;
+            give Err(msg);
+        }
+    }
+}
+
+task main() -> i64 {
+    bind left = input();
+    bind right = input();
+    match total_bytes(left, right) {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}

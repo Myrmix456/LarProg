@@ -27,7 +27,7 @@ foreach(suite integration/profiling integration/benchmarks integration/vectors i
         integration/containers integration/web_client integration/packages integration/regex
         integration/stream integration/sqlite integration/gui integration/run integration/concurrency
         integration/futures integration/interfaces integration/record_abi
-        integration/growth integration/closures
+        integration/growth integration/closures integration/aio
         integration/differential fuzz/smoke)
  larprog_test(${suite} "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
 endforeach()
@@ -98,7 +98,7 @@ add_custom_command(OUTPUT "${host_object}"
 # including both parts of the self-hosted compiler.
 set(runtime_objects "")
 foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net std/http
-        std/stream std/sqlite std/gui runtime/fault runtime/freestanding)
+        std/stream std/aio std/sqlite std/gui runtime/fault runtime/freestanding)
  get_filename_component(name "${unit}" NAME)
  set(obj "${support}/${name}.o")
  set(flags "")
@@ -107,7 +107,7 @@ foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net 
  endif()
  add_custom_command(OUTPUT "${obj}"
     COMMAND ${tool} -O2 -g0 ${flags} -c "${PROJECT_SOURCE_DIR}/${unit}.c" -o "${obj}"
-    DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h VERBATIM)
+    DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h ../std/locks.h ../std/aio.h VERBATIM)
  list(APPEND runtime_objects "${obj}")
 endforeach()
 set(driver_source "${PROJECT_SOURCE_DIR}/bootstrap/larc.larp")

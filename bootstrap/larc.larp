@@ -262,6 +262,7 @@ task hosted(o: Options, links: []text, win: bool) -> i64 {
     }
     when h::line_find(" thread") >= 0 { ignored <- runtime(local, "std", "thread"); }
     when h::line_find(" sync") >= 0 { ignored <- runtime(local, "std", "sync"); }
+    when h::line_find(" aio") >= 0 { ignored <- runtime(local, "std", "aio"); }
     when h::line_find(" stream") >= 0 { ignored <- runtime(local, "std", "stream"); }
     when h::line_find(" sqlite") >= 0 {
         ignored <- runtime(local, "std", "sqlite");
