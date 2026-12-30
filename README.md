@@ -1277,8 +1277,8 @@ the toolchain in place or switching build environments.
 | Target operating systems | Windows and Linux |
 | Networking | Asynchronous TCP byte reads and HTTP(S) requests via `std.aio`. HTTP bodies are UTF-8 text up to 4 MiB |
 | Thread management | Four pooled workers for `async::spawn`, dedicated threads for `thread::spawn`. Collect each result once. [Channels and futures](std/ASYNC.md) |
-| Collections | Fixed capacity with `edit` or automatic growth with `grow`. Maps and sets use text keys |
-| Closures | Up to seven arguments. Captures cannot include raw pointers, heap owners or borrowed views |
+| Collections | Fixed capacity with `edit` or automatic growth with `grow`. [Custom key maps](std/keyed.larp) use typed hash and equality callbacks |
+| Closures | Up to 31 arguments. Captures cannot include raw pointers, heap owners or borrowed views |
 | Asynchronous I/O | Dynamically allocated operations, four file and HTTP workers, TCP readiness via IOCP or epoll. Cancellation cannot undo writes |
 | Resource management | Explicit closure of sockets and mutexes |
 | Freestanding mode | Restricted functionality on supported operating systems |

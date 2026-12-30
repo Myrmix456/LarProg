@@ -444,9 +444,16 @@ task declaration(t: []lexer::Token, src: []i64, out: mut []Event, i: i64, depth:
             bind before = out[0].base;
             when t[j].kind == Colon {
                 when k != Task { give Err(lexer::issue(425, t[j].pos)); }
-                bind start = j + 1;
-                j <- name_end(t, start)?;
-                j <- emit(out, "constraint", start, j - 1, j, before);
+                vary another = true;
+                cycle another {
+                    bind start = j + 1;
+                    bind saved = out[0].base;
+                    j <- name_end(t, start)?;
+                    bind key = j - 1;
+                    when t[j].kind == Open { j <- type_args(t, out, j, depth + 1)?; }
+                    j <- emit(out, "constraint", start, key, j, saved);
+                    another <- t[j].kind == 43;
+                }
             }
             j <- emit(out, "generic", formal, formal, j, before);
             more <- t[j].kind == Comma;
@@ -484,6 +491,25 @@ task declaration(t: []lexer::Token, src: []i64, out: mut []Event, i: i64, depth:
         give Ok(emit(out, "task", i, pivot, j, base));
     }
     j <- need(t, j, Begin)?;
+    // Associated slots precede the requirements and are substituted in
+    // declaration order by the type list on each use of the trait.
+    when interface {
+        vary slot = true;
+        cycle slot {
+            slot <- false;
+            when t[j].kind == Id {
+                when lexer::same_word(src, t[j].pos, t[j].size, "type") {
+                    when t[j + 1].kind == Id {
+                        bind before = out[0].base;
+                        bind key = j + 1;
+                        j <- need(t, j + 2, Semi)?;
+                        j <- emit(out, "generic", key, key, j, before);
+                        slot <- true;
+                    }
+                }
+            }
+        }
+    }
     when t[j].kind == Finish { give Err(lexer::issue(202, t[j].pos)); }
     cycle t[j].kind != Finish {
         bind member = j;

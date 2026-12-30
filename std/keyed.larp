@@ -1,0 +1,90 @@
+// The same operations must be used for every access to a table. Equal
+// keys must hash alike. Bucket zero holds the number of live entries.
+pub record Ops[K] { hash: Closure[i64, K]; equal: Closure[bool, K, K]; }
+pub record Entry[K, V] { used: i64; hash: i64; key: K; value: V; }
+
+pub task empty[K, V](k: K, v: V) -> Entry[K, V] {
+    give Entry[K, V](0, 0, k, v);
+}
+
+task home(hash: i64, capacity: i64) -> i64 {
+    vary index = hash % capacity;
+    when index < 0 { index <- index + capacity; }
+    give index + 1;
+}
+
+// A removed slot cannot terminate the search for an existing key.
+task find[K, V](xs: []Entry[K, V], ops: Ops[K], key: K, hash: i64) -> i64 {
+    bind n = len(xs) - 1;
+    when n <= 0 { give 0; }
+    vary p = home(hash, n);
+    vary hole = 0;
+    vary i = 0;
+    cycle i < n {
+        when xs[p].used == 0 {
+            when hole != 0 { give hole; }
+            give p;
+        }
+        when xs[p].used < 0 {
+            when hole == 0 { hole <- p; }
+        } else {
+            when xs[p].hash == hash {
+                when ops.equal(xs[p].key, key) { give p; }
+            }
+        }
+        p <- p % n + 1;
+        i <- i + 1;
+    }
+    give hole;
+}
+
+pub task get[K, V](xs: []Entry[K, V], ops: Ops[K], key: K) -> Result[V, text] {
+    bind p = find[K, V](xs, ops, key, ops.hash(key));
+    when p > 0 { when xs[p].used > 0 { give Ok(xs[p].value); } }
+    give Err("key not found");
+}
+
+pub task remove[K, V](xs: mut []Entry[K, V], ops: Ops[K], key: K) -> bool {
+    bind p = find[K, V](xs[:], ops, key, ops.hash(key));
+    when p == 0 { give false; }
+    when xs[p].used < 1 { give false; }
+    xs[p].used <- -1;
+    xs[0].used <- xs[0].used - 1;
+    give true;
+}
+
+pub task put[K, V](xs: Grow[Entry[K, V]], ops: Ops[K], key: K, value: V) -> Result[i64, text] {
+    bind hash = ops.hash(key);
+    vary p = find[K, V](xs[:], ops, key, hash);
+    when p != 0 {
+        when xs[p].used > 0 {
+            xs[p].value <- value;
+            give Ok(xs[0].used);
+        }
+    }
+    bind old = len(xs) - 1;
+    vary resize = old < 1;
+    when !resize { resize <- xs[0].used + 1 > old - (old + 3) / 4; }
+    when resize {
+        when old > 4611686018427387902 { give Err("table capacity overflow"); }
+        vary n = old * 2;
+        when n < 8 { n <- 8; }
+        vary fresh = heap[Entry[K, V]](n + 1, empty[K, V](key, value));
+        vary i = 1;
+        cycle i < len(xs) {
+            when xs[i].used > 0 {
+                vary dest = home(xs[i].hash, n);
+                cycle fresh[dest].used != 0 { dest <- dest % n + 1; }
+                fresh[dest] <- xs[i];
+                fresh[0].used <- fresh[0].used + 1;
+            }
+            i <- i + 1;
+        }
+        bind swapped = swap_storage(xs, grow(fresh));
+        p <- find[K, V](xs[:], ops, key, hash);
+    }
+    when p == 0 { give Err("table full"); }
+    xs[p] <- Entry[K, V](1, hash, key, value);
+    xs[0].used <- xs[0].used + 1;
+    give Ok(xs[0].used);
+}
