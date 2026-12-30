@@ -28,7 +28,9 @@ pub const Lease = 18;
 // Fixed type ID, distinct from the storage class tags above.
 pub const FnPair = 12;
 
-pub record Type { tag: i64; a: i64; b: i64; width: i64; strings: bool; alignment: i64; }
+// Propagate both text lifetime information and the need for an explicit
+// initializer through aggregates. A zero code address is not a closure.
+pub record Type { tag: i64; a: i64; b: i64; width: i64; strings: bool; alignment: i64; needs_init: bool; }
 
 // Limit expansion of shared subtrees, e.g. Pair[T,T] nested many times.
 task describe(s: []sy::Info, t: []Type, id: i64, budget: i64) -> text {
@@ -80,7 +82,7 @@ task intern(t: mut []Type, tag: i64, a: i64, b: i64) -> i64 {
         i <- i + 1;
     }
     when i >= len(t) { t[0].b <- 1; give 0; }
-    t[i] <- Type(tag, a, b, 0, false, 8);
+    t[i] <- Type(tag, a, b, 0, false, 8, false);
     t[0].a <- i;
     give i;
 }
@@ -144,6 +146,7 @@ pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> 
     vary width = 8;
     vary align = 8;
     vary strings = id == Text;
+    vary needs_init = strings;
     when item.tag == Array {
         bind n = layout(s, t, item.a, pos, depth + 1)?;
         when n == 0 { give Err(lexer::issue(315, pos)); }
@@ -151,6 +154,7 @@ pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> 
         width <- n * item.b;
         align <- t[item.a].alignment;
         strings <- t[item.a].strings;
+        needs_init <- t[item.a].needs_init;
     }
     when item.tag == Outcome {
         bind ok = layout(s, t, item.a, pos, depth + 1)?;
@@ -159,6 +163,8 @@ pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> 
         when err > ok { width <- err + 8; }
         strings <- t[item.a].strings;
         when t[item.b].strings { strings <- true; }
+        needs_init <- t[item.a].needs_init;
+        when t[item.b].needs_init { needs_init <- true; }
         when width > 65536 { give Err(lexer::issue(352, pos)); }
     }
     when item.tag == Record { width <- 0; align <- 1; }
@@ -169,6 +175,7 @@ pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> 
                 bind field = substitute(t, s[member].ty, item.b);
                 bind n = layout(s, t, field, pos, depth + 1)?;
                 when t[field].strings { strings <- true; }
+                when t[field].needs_init { needs_init <- true; }
                 when item.tag == Record {
                     bind field_align = t[field].alignment;
                     when field_align > align { align <- field_align; }
@@ -186,6 +193,7 @@ pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> 
     t[id].alignment <- align;
     t[id].width <- width;
     t[id].strings <- strings;
+    t[id].needs_init <- needs_init;
     give Ok(width);
 }
 
@@ -448,7 +456,7 @@ task storage(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Result[
         when c != 0 {
             when s[c].next != 0 { give Err(lexer::issue(308, pos)); }
             when s[c].ty != owner.a { give Err(mismatch(s, t[:], pos, owner.a, s[c].ty)); }
-        } else { when t[owner.a].strings { give Err(lexer::issue(349, pos)); } }
+        } else { when t[owner.a].needs_init { give Err(lexer::issue(349, pos)); } }
         when owner.tag == Pool { give Ok(intern(t, Lease, owner.a, 0)); }
         give Ok(intern(t, Region, owner.a, 0));
     }
@@ -480,7 +488,7 @@ task storage(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Result[
     when c != 0 { give Err(lexer::issue(308, pos)); }
     when b != 0 {
         when s[b].ty != elem { give Err(mismatch(s, t[:], pos, elem, s[b].ty)); }
-    } else { when t[elem].strings { give Err(lexer::issue(349, pos)); } }
+    } else { when t[elem].needs_init { give Err(lexer::issue(349, pos)); } }
     give Ok(intern(t, Heap, elem, 0));
 }
 
@@ -835,16 +843,16 @@ task c_record(s: []sy::Info, t: []Type, id: i64) -> bool {
 pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, lexer::Issue] {
     vary i = 1;
     cycle i <= Void {
-        t[i] <- Type(i, 0, 0, 8, i == Text, 8);
+        t[i] <- Type(i, 0, 0, 8, i == Text, 8, i == Text);
         i <- i + 1;
     }
     t[Pointer].a <- Int;
     cycle i <= numeric::Char {
         bind width = numeric::width(i);
-        t[i] <- Type(Int, 0, 0, width, false, width);
+        t[i] <- Type(Int, 0, 0, width, false, width, false);
         i <- i + 1;
     }
-    t[FnPair] <- Type(Param, 0, 0, 16, false, 8);
+    t[FnPair] <- Type(Param, 0, 0, 16, false, 8, true);
     t[0].a <- FnPair;
     i <- 1;
     cycle i < len(s) {

@@ -54,3 +54,6 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     reject(source.replace("closure(add, seed)", "closure(add, true)"), 427)
     reject(source.replace("inc(3)", "inc(3.0)"), 301)
     reject(source.replace("inc(3)", "inc(1, 2)"), 308)
+    reject("task main() -> i64 { vary xs = heap[Closure](2); give 0; }", 349)
+    reject("record Data { op: Closure; } task main() -> i64 { "
+           "vary a = arena[Data](2); vary xs = alloc(a, 2); give 0; }", 349)

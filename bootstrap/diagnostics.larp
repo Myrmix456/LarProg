@@ -65,7 +65,7 @@ task explain(code: i64) -> Message {
     when code == 346 { give Message("edit needs one source", "use edit(array) or edit(array[start:end])"); }
     when code == 347 { give Message("out of compiler memory", "reduce nesting"); }
     when code == 348 { give Message("invalid storage specialization", "provide exactly one element type"); }
-    when code == 349 { give Message("missing initializer", "provide an initial value for elements containing text"); }
+    when code == 349 { give Message("missing initializer", "provide an initial value for elements containing text or closures"); }
     when code == 350 { give Message("duplicate variant", "choose distinct variant names"); }
     when code == 351 { give Message("reserved pattern", "use a named variant"); }
     when code == 352 { give Message("choice too large", "reduce the largest payload"); }
@@ -134,6 +134,7 @@ task explain(code: i64) -> Message {
     when code == 425 { give Message("invalid trait constraint", "use a declared trait on a generic task parameter"); }
     when code == 426 { give Message("trait requirements not met", "check the record fields and receiver task signatures"); }
     when code == 427 { give Message("invalid closure", "capture an i64 with a task accepting two i64 values and returning i64"); }
+    when code == 428 { give Message("freestanding: unsupported output type", "show i64, bool or text, or use a hosted build"); }
     when code == 501 { give Message("cyclic import", "remove the dependency cycle"); }
     when code == 502 { give Message("module limit", "use fewer than 128 dependencies"); }
     when code == 503 { give Message("cannot read module", "check the file path and read permissions"); }

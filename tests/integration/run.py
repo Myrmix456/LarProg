@@ -286,6 +286,7 @@ task main() -> i64 {
         tmp.write_text("extern task roundtrip(n: i64) -> i64; task main() -> i64 { unsafe { show roundtrip(41); } give 0; }")
         obj = "library.obj" if os.name == "nt" else "library.o"
         assert run("run", tmp, "--link", obj, "--link", "caller.c").stdout == "42\n"
-        assert not list(Path(".").glob(".larc-*"))
+        leftovers = list(Path(".").glob(".larc-*"))
+        assert not leftovers, [(p, list(p.iterdir()) if p.is_dir() else None) for p in leftovers]
     finally:
         os.chdir("..")

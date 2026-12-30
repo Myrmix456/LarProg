@@ -75,3 +75,6 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         path.write_text("task main() -> i64 { " + bad + " give 0; }", encoding="utf8")
         p = sp.run([larc, "check", path], cwd=work, capture_output=True, timeout=20)
         assert p.returncode == 1 and b": E" in p.stderr, (bad, p)
+    path.write_text("task main() -> i64 { show 1.0; give 0; }", encoding="utf8")
+    p = sp.run([larc, "check", path, "--freestanding"], cwd=work, capture_output=True, timeout=20)
+    assert p.returncode == 1 and b"E428" in p.stderr, p

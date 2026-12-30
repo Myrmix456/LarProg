@@ -169,7 +169,22 @@ int64_t larhost_arm64(void) {
 int64_t larhost_windows(void) { return 1; }
 int64_t larhost_pid(void) { return _getpid(); }
 int64_t larhost_mkdir(const char *path) { load_paths(); return _mkdir(path); }
-int64_t larhost_rmdir(const char *path) { return _rmdir(path); }
+// An executable can remain mapped briefly after the process has exited.
+// Retry just the named entry, never enumerate or delete unknown children.
+static int cleanup_entry(const char *path, int directory) {
+  for (DWORD delay = 1; ; delay *= 2) {
+    if (directory ? RemoveDirectoryA(path) : DeleteFileA(path))
+      return 0;
+    DWORD error = GetLastError();
+    if (delay > 128 ||
+        (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED &&
+         !(directory && error == ERROR_DIR_NOT_EMPTY)))
+      return -1;
+    Sleep(delay);
+  }
+}
+int64_t larhost_remove(const char *path) { return cleanup_entry(path, 0); }
+int64_t larhost_rmdir(const char *path) { return cleanup_entry(path, 1); }
 int64_t larhost_rename(const char *src, const char *dst) {
   return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
 }
@@ -179,5 +194,5 @@ int64_t larhost_pid(void) { return getpid(); }
 int64_t larhost_mkdir(const char *path) { load_paths(); return mkdir(path, 0700); }
 int64_t larhost_rmdir(const char *path) { return rmdir(path); }
 int64_t larhost_rename(const char *src, const char *dst) { return rename(src, dst); }
-#endif
 int64_t larhost_remove(const char *path) { return remove(path); }
+#endif

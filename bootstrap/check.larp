@@ -5,6 +5,7 @@ use modules;
 use symbols;
 use semantic;
 use types;
+use numeric;
 use constants;
 use ownership;
 use mir;
@@ -45,6 +46,9 @@ task freestanding(s: []symbols::Info, code: []mir::Inst) -> Result[i64, lexer::I
         when symbols::either(k, "heap", "arena") { give Err(symbols::problem(s, row.node, 388)); }
         when symbols::either(k, "alloc", "allocator") { give Err(symbols::problem(s, row.node, 388)); }
         when symbols::either(k, "read", "input") { give Err(symbols::problem(s, row.node, 389)); }
+        when k == "show" {
+            when numeric::extra(row.id) { give Err(symbols::problem(s, row.node, 428)); }
+        }
         when row.id == types::Text {
             when symbols::either(k, "binary", "slice") { give Err(symbols::problem(s, row.node, 390)); }
         }
