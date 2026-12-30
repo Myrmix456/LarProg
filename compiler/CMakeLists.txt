@@ -28,7 +28,8 @@ foreach(suite integration/profiling integration/benchmarks integration/vectors i
         integration/stream integration/sqlite integration/gui integration/run integration/concurrency
         integration/futures integration/interfaces integration/record_abi
         integration/growth integration/closures integration/aio integration/loop_control integration/incremental
-        integration/scheduling integration/contracts integration/targets integration/differential fuzz/smoke)
+        integration/scheduling integration/contracts integration/targets integration/publish
+        integration/differential fuzz/smoke)
  larprog_test(${suite} "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
 endforeach()
 add_executable(larc_seed src/driver/main.c)
@@ -89,6 +90,7 @@ ${CMAKE_CTEST_COMMAND}
 ${PROJECT_BINARY_DIR}
 $<CONFIG>
 ${support}
+${Python3_EXECUTABLE}
 " NEWLINE_STYLE UNIX)
 set(host_object "${support}/host.o")
 add_custom_command(OUTPUT "${host_object}"

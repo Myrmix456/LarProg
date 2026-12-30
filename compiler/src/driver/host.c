@@ -88,7 +88,7 @@ static const char *binary_dir(void) {
 
 // Load only the configuration beside the running executable. Never look
 // in the caller's working directory for tool paths.
-static char paths[8][32768];
+static char paths[9][32768];
 
 static int absolute(const char *s) {
 #ifdef _WIN32
@@ -109,7 +109,7 @@ static void load_paths(void) {
   FILE *in = fopen(file, "rb");
   if (!in)
     fail("cannot open larc.paths beside the driver");
-  for (int i = 0; i < 8; ++i) {
+  for (int i = 0; i < 9; ++i) {
     char *line = paths[i];
     if (!fgets(line, sizeof paths[i], in) || !strchr(line, '\n'))
       fail("incomplete larc.paths");
@@ -127,7 +127,7 @@ int64_t larhost_save_paths(const char *file) {
   FILE *out = fopen(file, "wb");
   if (!out)
     return -1;
-  for (int i = 0; i < 8; ++i)
+  for (int i = 0; i < 9; ++i)
     fprintf(out, "%s\n", paths[i]);
   int bad = ferror(out);
   return fclose(out) || bad ? -1 : 0;
@@ -135,11 +135,11 @@ int64_t larhost_save_paths(const char *file) {
 
 // Keep slots synchronized with bootstrap/host.larp.
 void larhost_arg(int64_t slot, const char *value) {
-  if (slot < 0 || slot > 8)
+  if (slot < 0 || slot > 9)
     fail("invalid path slot");
-  if (slot > 0 && slot < 8)
+  if (slot > 0 && slot < 9)
     load_paths();
-  const char *prefix = slot == 8 ? binary_dir() : slot ? paths[slot] : "";
+  const char *prefix = slot == 9 ? binary_dir() : slot ? paths[slot] : "";
   if (count + 1 >= capacity) {
     capacity = capacity ? capacity * 2 : 32;
     argv_buf = realloc(argv_buf, capacity * sizeof *argv_buf);

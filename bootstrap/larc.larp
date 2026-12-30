@@ -42,6 +42,7 @@ task usage(status: i64) -> i64 {
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
     show "larc new DIRECTORY [--lib] | add ALIAS PATH | add NAME@RANGE | lock | update";
     show "larc build|run|check [.] [--locked] [--offline] [options]   (use Lar.toml)";
+    show "larc publish DIRECTORY|HTTPS_URL [--dry-run]";
     show "larc repl   (one line per entry, :reset or :quit)";
     show "larc test | --version | --help";
     show "fmt writes to stdout. build writes to the current directory.";
@@ -691,6 +692,13 @@ task main() -> i64 {
             Err(message) { give fail(message); }
         }
         i <- i + 1;
+    }
+    when args[0] == "publish" {
+        ignored <- h::path(h::Python, "");
+        ignored <- h::arg("-I");
+        ignored <- h::path(h::Root, "/scripts/publish.py");
+        ignored <- h::path(h::Sibling, "larc" + suffix(h::windows(), false));
+        give forward(args[:], 1);
     }
     when args[0] == "selfhost" { give selfhost(args[:]); }
     when args[0] == "new" {

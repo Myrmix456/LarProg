@@ -7,7 +7,8 @@ pub const Ctest = 4;
 pub const Build = 5;
 pub const Config = 6;
 pub const Support = 7;
-pub const Sibling = 8;
+pub const Python = 8;
+pub const Sibling = 9;
 
 extern "C" task larhost_save_paths(file: text) -> i64;
 extern "C" task larhost_arg(slot: i64, value: text) -> void;
