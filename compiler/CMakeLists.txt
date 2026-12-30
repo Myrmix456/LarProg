@@ -24,7 +24,7 @@ set(driver "${bin_dir}/larc${CMAKE_EXECUTABLE_SUFFIX}")
 set(checker "${bin_dir}/larc-check${CMAKE_EXECUTABLE_SUFFIX}")
 foreach(suite integration/profiling integration/benchmarks integration/vectors integration/autovec
         integration/sparse integration/adaptive integration/abi_bridge integration/numeric_abi
-        integration/containers integration/web_client integration/http_bodies integration/packages integration/regex
+        integration/containers integration/web_client integration/http_bodies integration/packages integration/registry integration/regex
         integration/stream integration/sqlite integration/gui integration/run integration/concurrency
         integration/futures integration/interfaces integration/record_abi
         integration/growth integration/closures integration/aio

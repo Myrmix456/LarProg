@@ -113,7 +113,7 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | C interoperability | Imports and exports, typed pointers, native floats and numeric records |
 | Concurrency | Native threads, mutexes, pollable futures and asynchronous I/O |
 | Networking | DNS, TCP and UDP over IPv4 and IPv6, HTTP(S) requests with UTF-8 bodies |
-| Projects | Local path dependencies, lockfiles, project templates and a REPL |
+| Projects | Local and registry dependencies, version resolution, lockfiles and a REPL |
 | Freestanding mode | Restricted native compilation without the standard CRT |
 | Code formatting | Built-in source-code formatter |
 | Cross-compilation | Windows x86-64 and Linux x86-64 or ARM64 through Zig |
@@ -626,6 +626,8 @@ Source files can use either `.larp` or `.lar`. In the commands below, replace `l
 | `larc --version` | Display compiler version information |
 | `larc new <directory> [--lib]` | Create an application or library |
 | `larc add <alias> <path>` | Add a local library dependency |
+| `larc add name@^1.2.0` | Add a versioned library from the configured registry |
+| `larc update` | Re-evaluate the package graph using current registry indexes |
 | `larc lock` | Refresh the resolved graph in `Lar.lock` |
 | `larc run --locked` | Run the current project with its existing lockfile |
 | `larc repl` | Start an interactive session |
@@ -648,7 +650,7 @@ larc check --locked
 larc run --locked
 ```
 
-Import `helper` in `src/main.larp` to call the library. The [project walkthrough](docs/application-development.md#packages-and-lockfiles) shows how the driver resolves dependencies, detects cycles and handles stale locks. Dependencies currently use local paths.
+Import `helper` in `src/main.larp` to call the library. The [project walkthrough](docs/application-development.md#packages-and-lockfiles) shows how the driver resolves dependencies, detects cycles and handles stale locks. For versioned dependencies, set `registry` in the root manifest. The [registry guide](docs/registry.md) covers the directory layout, version ranges, SHA-256 verification and `--locked --offline` builds.
 
 For a complete application, try [readings](docs/samples/readings). It fetches a JSON document over HTTP or HTTPS, validates three readings and uses a local library to compute their mean with `Vec[f64]`.
 
@@ -1280,7 +1282,7 @@ The compiler currently supports the following features.
 - [x] Native threads and synchronization.
 - [x] DNS, TCP, UDP and HTTP/HTTPS requests with bodies.
 - [x] Numeric and character types, structural trait bounds, closures and by-value C records.
-- [x] Local package graphs, lockfiles, interactive sessions and application libraries.
+- [x] Local and registry package graphs, lockfiles, interactive sessions and application libraries.
 - [x] Restricted freestanding compilation.
 - [x] Bootstrap parser written in LarProg.
 - [x] Bootstrap module loader.

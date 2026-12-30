@@ -5,6 +5,56 @@
 #endif
 #include "process.h"
 #include <string.h>
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
+// Verify a registry artifact using the host crypto provider. Lazy loading
+// keeps local-only projects independent of the registry backend.
+static int sha256(const char *data, unsigned char digest[32]) {
+#ifdef _WIN32
+  typedef LONG (WINAPI *Open)(void **, LPCWSTR, LPCWSTR, ULONG);
+  typedef LONG (WINAPI *Hash)(void *, PUCHAR, ULONG, PUCHAR, ULONG, PUCHAR, ULONG);
+  typedef LONG (WINAPI *Close)(void *, ULONG);
+  static HMODULE lib;
+  if (!lib)
+    lib = LoadLibraryExW(L"bcrypt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!lib)
+    return 0;
+  Open open_alg = (Open)GetProcAddress(lib, "BCryptOpenAlgorithmProvider");
+  Hash hash = (Hash)GetProcAddress(lib, "BCryptHash");
+  Close close_alg = (Close)GetProcAddress(lib, "BCryptCloseAlgorithmProvider");
+  void *provider = NULL;
+  if (!open_alg || !hash || !close_alg || open_alg(&provider, L"SHA256", NULL, 0) < 0)
+    return 0;
+  LONG status = hash(provider, NULL, 0, (PUCHAR)data, (ULONG)strlen(data), digest, 32);
+  close_alg(provider, 0);
+  return status >= 0;
+#else
+  static void *lib;
+  if (!lib)
+    lib = dlopen("libcrypto.so.3", RTLD_NOW | RTLD_LOCAL);
+  if (!lib)
+    lib = dlopen("libcrypto.so.1.1", RTLD_NOW | RTLD_LOCAL);
+  if (!lib)
+    return 0;
+  unsigned char *(*hash)(const unsigned char *, size_t, unsigned char *) = dlsym(lib, "SHA256");
+  return hash && hash((const unsigned char *)data, strlen(data), digest);
+#endif
+}
+
+int64_t larhost_verify(const char *data, const char *expected) {
+  unsigned char digest[32];
+  const char hex[] = "0123456789abcdef";
+  if (strlen(expected) != 64 || strlen(data) > 4 * 1024 * 1024)
+    return 0;
+  if (!sha256(data, digest))
+    return -1;
+  for (size_t i = 0; i < sizeof digest; ++i)
+    if (expected[2 * i] != hex[digest[i] >> 4] || expected[2 * i + 1] != hex[digest[i] & 15])
+      return 0;
+  return 1;
+}
 
 static const char **argv_buf;
 static size_t count, capacity;

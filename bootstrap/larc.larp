@@ -32,8 +32,8 @@ task usage(status: i64) -> i64 {
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
-    show "larc new DIRECTORY [--lib] | add ALIAS PATH | lock";
-    show "larc build|run|check [.] [--locked] [options]   (use Lar.toml)";
+    show "larc new DIRECTORY [--lib] | add ALIAS PATH | add NAME@RANGE | lock | update";
+    show "larc build|run|check [.] [--locked] [--offline] [options]   (use Lar.toml)";
     show "larc repl   (one line per entry, :reset or :quit)";
     show "larc test | --version | --help";
     show "fmt writes to stdout. build writes to the current directory.";
@@ -413,16 +413,30 @@ task project(args: []text) -> i64 {
     vary units = heap[pkg::Unit](pkg::Limit, pkg::empty());
     vary update = args[0] == "add";
     when args[0] == "lock" { update <- true; }
+    when args[0] == "update" { update <- true; }
     when update {
         vary alias = "";
         vary path = "";
         when args[0] == "add" {
-            when len(args) != 3 { give usage(1); }
-            alias <- args[1];
-            path <- args[2];
+            when len(args) == 2 {
+                bind spec = args[1];
+                vary at = 0;
+                cycle at < len(spec) {
+                    when spec[at] == 64 {
+                        alias <- spec[:at];
+                        path <- spec[at + 1:];
+                        at <- len(spec);
+                    }
+                    at <- at + 1;
+                }
+            } else {
+                when len(args) != 3 { give usage(1); }
+                alias <- args[1];
+                path <- args[2];
+            }
             when alias == "" { give fail("empty dependency alias"); }
         } else { when len(args) != 1 { give usage(1); } }
-        match pkg::resolve(edit(units), false, alias, path) {
+        match pkg::resolve(edit(units), false, false, args[0] == "update", alias, path) {
             Err(msg) { give fail(msg); }
             Ok(plan) { give 0; }
         }
@@ -433,6 +447,7 @@ task project(args: []text) -> i64 {
     expanded[0] <- args[0];
     expanded[1] <- "project.larp";
     vary locked = false;
+    vary offline = false;
     vary options = true;
     vary i = 1;
     when len(args) > 1 { when args[1] == "." { i <- 2; } }
@@ -442,6 +457,7 @@ task project(args: []text) -> i64 {
         when a == "--" { options <- false; }
         vary keep = true;
         when options {
+            when a == "--offline" { offline <- true; keep <- false; }
             when a == "--locked" {
                 locked <- true;
                 keep <- false;
@@ -461,7 +477,7 @@ task project(args: []text) -> i64 {
         }
         Ok(parsed) {
             when parsed.seed { give fail("packages require --compiler=larprog"); }
-            match pkg::resolve(edit(units), locked, "", "") {
+            match pkg::resolve(edit(units), locked, offline, false, "", "") {
                 Err(msg) { give fail(msg); }
                 Ok(plan) {
                     vary o = parsed;
@@ -569,6 +585,7 @@ task main() -> i64 {
     }
     when args[0] == "repl" { when n != 1 { give usage(1); } give repl(); }
     when args[0] == "lock" { give project(args[:]); }
+    when args[0] == "update" { give project(args[:]); }
     when args[0] == "add" { give project(args[:]); }
     vary can_package = args[0] == "build";
     when args[0] == "check" { can_package <- true; }

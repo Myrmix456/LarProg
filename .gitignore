@@ -9,3 +9,4 @@
 *.s
 __pycache__/
 .larc-*/
+.lar-cache/

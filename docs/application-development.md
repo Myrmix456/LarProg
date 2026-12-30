@@ -4,7 +4,7 @@ This guide covers the self-hosted compiler and its hosted standard library on x8
 
 | Goal | Start here |
 |---|---|
-| Build an application from local libraries | [Packages and lockfiles](#packages-and-lockfiles) |
+| Build an application from local or versioned libraries | [Packages and lockfiles](#packages-and-lockfiles) |
 | Try an expression | [Interactive sessions](#interactive-sessions) |
 | Work with numeric data | [Scalar types and record receivers](#scalar-types-and-record-receivers) |
 | Require record fields or methods in a generic task | [Structural traits](#structural-traits) |
@@ -76,19 +76,21 @@ helper = "../common"
 ```
 
 - `kind` is `"bin"` or `"lib"`. The version has three numeric components. Package names may contain hyphens after the first character. Use ASCII identifiers for aliases and leave `std` reserved.
-- Dependencies resolve offline from paths relative to the declaring manifest. Use forward slashes even on Windows. The path can point to a library directory or one `.larp` source file, for example `larc add rates ./vendor/rates.larp`.
+- Local dependencies resolve offline from paths relative to the declaring manifest. Use forward slashes even on Windows. The path can point to a library directory or one `.larp` source file, for example `larc add rates ./vendor/rates.larp`.
 - Each library contributes its `src/lib.larp` entry module. List other modules as dependencies. The resolver stages the entry and dependency sources by alias in a temporary directory. It does not copy an entire source tree.
 - All aliases share one namespace, including transitive dependencies. Reusing an alias for the same normalized path shares the module. Cycles, conflicting aliases and binary packages used as libraries are errors. The current limits are 127 dependencies and 16 KiB per manifest.
 
 ### Reproducible local builds
 
-Commit `Lar.toml` and `Lar.lock` together and keep the referenced sources available at the same relative paths. The lockfile records aliases in sorted order, normalized paths, library names and versions, and a fingerprint of each dependency's source. The fingerprint detects local edits. It provides no authenticity guarantee. The resolver has no network registry, downloads or version solver.
+Commit `Lar.toml` and `Lar.lock` together and keep the referenced sources available at the same relative paths. The lockfile records aliases in sorted order, normalized paths, library names and versions, and a fingerprint of each dependency's source. The fingerprint detects local edits. It provides no authenticity guarantee. For registry releases, the lock records SHA-256 digests of the manifest and source. See [versioned packages](registry.md) to create a registry, choose compatible releases or build from a cached lock.
 
 | Command | Behavior |
 |---|---|
 | `larc add ALIAS PATH` | Validates the dependency graph and updates the manifest and lockfile. |
+| `larc add name@^1.2.0` | Add a compatible stable release from the root package's registry. |
+| `larc update` | Refresh version selections against the latest registry indexes. |
 | `larc lock` | Regenerates the lockfile after intentional dependency edits. |
-| `larc check`, `larc build`, `larc run` | Resolves local paths and refreshes a missing or stale lockfile. |
+| `larc check`, `larc build`, `larc run` | Resolves paths and versioned dependencies and refreshes a missing or stale lockfile. |
 | Add `--locked` to any of those three commands | Fails if the existing lockfile differs or is missing. Use this in CI. |
 
 See the [resolver](../bootstrap/packages.larp) and [package integration tests](../tests/integration/packages.py) for conflict handling, lock invalidation and argument forwarding.

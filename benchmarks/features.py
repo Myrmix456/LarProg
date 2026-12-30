@@ -1,5 +1,6 @@
 """Checked end-to-end workloads for the application libraries and compiler."""
 import argparse
+import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import statistics
@@ -162,6 +163,39 @@ def measure(driver, work, name, source, data, expected, count):
     print(f"| {name} | {count} | {median:.3f} | {mad:.3f} | {expected} |")
 
 
+def registry(driver, work, count):
+    """Resolve a chain with 24 libraries and 3 candidates per package."""
+    root = work / "packages"
+    root.mkdir()
+    (root / "Lar.toml").write_text(
+        '[package]\nname = "app"\nversion = "1.0.0"\nkind = "bin"\n'
+        'registry = "repo"\n[dependencies]\nlib0 = "^1.0.0"\n', encoding="utf8")
+    for i in range(24):
+        dep = f'lib{i+1} = "^1.0.0"\n' if i < 23 else ""
+        folder = root / "repo" / f"lib{i}"
+        rows = []
+        for version in ("1.1.0", "2.0.0", "1.10.0"):
+            directory = folder / version
+            (directory / "src").mkdir(parents=True)
+            manifest = (f'[package]\nname = "lib{i}"\nversion = "{version}"\nkind = "lib"\n'
+                        f'[dependencies]\n{dep}').encode()
+            source = f"pub task n() -> i64 {{ give {i}; }}".encode()
+            (directory / "Lar.toml").write_bytes(manifest)
+            (directory / "src/lib.larp").write_bytes(source)
+            rows.append(f"{version} {hashlib.sha256(manifest).hexdigest()} {hashlib.sha256(source).hexdigest()}\n")
+        (folder / "index.txt").write_bytes("".join(rows).encode())
+    samples = []
+    for _ in range(count + 1):
+        start = time.perf_counter_ns()
+        sp.run([driver, "update"], cwd=root, check=True, timeout=90)
+        samples.append((time.perf_counter_ns() - start) / 1e6)
+        if (root / "Lar.lock").read_bytes().count(b"@1.10.0|") != 24:
+            raise ValueError("unexpected registry selection")
+    median = statistics.median(samples[1:])
+    mad = statistics.median(abs(x - median) for x in samples[1:])
+    print(f"| registry | {count} | {median:.3f} | {mad:.3f} | 24 |")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("driver", type=Path)
@@ -193,6 +227,7 @@ def main():
                 measure(driver, work, "upload", UPLOAD, url, 32 * len(block.encode()), args.runs)
             finally:
                 server.shutdown()
+        registry(driver, work, args.runs)
 
 
 if __name__ == "__main__":

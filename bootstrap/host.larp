@@ -22,6 +22,11 @@ extern "C" task larhost_mkdir(path: text) -> i64;
 extern "C" task larhost_rmdir(path: text) -> i64;
 extern "C" task larhost_remove(path: text) -> i64;
 extern "C" task larhost_rename(src: text, dst: text) -> i64;
+extern "C" task larhost_verify(data: text, expected: text) -> i64;
+
+pub task verify(data: text, expected: text) -> i64 {
+    unsafe { give larhost_verify(data, expected); }
+}
 
 pub task save_paths(file: text) -> i64 { unsafe { give larhost_save_paths(file); } }
 pub task path(slot: i64, suffix: text) -> i64 {

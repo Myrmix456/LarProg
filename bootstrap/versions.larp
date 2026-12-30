@@ -1,0 +1,98 @@
+// Stable releases have three numeric components. Parse once for comparison,
+// so 1.10.0 sorts after 1.9.9 on every host.
+pub record Version { major: i64; minor: i64; patch: i64; }
+
+pub task parse(value: text) -> Result[Version, text] {
+    vary parts = [0, 0, 0];
+    vary part = 0;
+    vary digits = 0;
+    vary i = 0;
+    bind error = "invalid stable version " + value;
+    cycle i < len(value) {
+        bind c = value[i];
+        when c == 46 {
+            when part == 2 { give Err(error); }
+            when digits == 0 { give Err(error); }
+            digits <- 0;
+            part <- part + 1;
+        } else {
+            when c < 48 { give Err(error); }
+            when c > 57 { give Err(error); }
+            when digits > 0 { when parts[part] == 0 { give Err(error); } }
+            parts[part] <- parts[part] * 10 + c - 48;
+            when parts[part] > 2147483647 { give Err(error); }
+            digits <- digits + 1;
+        }
+        i <- i + 1;
+    }
+    when part != 2 { give Err(error); }
+    when digits == 0 { give Err(error); }
+    give Ok(Version(parts[0], parts[1], parts[2]));
+}
+
+pub task compare(a: Version, b: Version) -> i64 {
+    when a.major != b.major { give a.major - b.major; }
+    when a.minor != b.minor { give a.minor - b.minor; }
+    give a.patch - b.patch;
+}
+
+task clause(v: Version, spec: text) -> Result[bool, text] {
+    when spec == "*" { give Ok(true); }
+    vary n = 0;
+    bind c = spec[0];
+    when c == 61 { n <- 1; }
+    when c == 94 { n <- 1; }
+    when c == 126 { n <- 1; }
+    when c == 60 { n <- 1; }
+    when c == 62 { n <- 1; }
+    when n == 1 {
+        when len(spec) > 1 {
+            when spec[1] == 61 {
+                when c == 60 { n <- 2; }
+                when c == 62 { n <- 2; }
+            }
+        }
+    }
+    bind base = parse(spec[n:])?;
+    bind diff = compare(v, base);
+    when c == 60 { when n == 2 { give Ok(diff <= 0); } give Ok(diff < 0); }
+    when c == 62 { when n == 2 { give Ok(diff >= 0); } give Ok(diff > 0); }
+    when diff < 0 { give Ok(false); }
+    when c == 94 {
+        when base.major > 0 { give Ok(v.major == base.major); }
+        when v.major != 0 { give Ok(false); }
+        when base.minor > 0 { give Ok(v.minor == base.minor); }
+    }
+    when c == 126 {
+        when v.major != base.major { give Ok(false); }
+        give Ok(v.minor == base.minor);
+    }
+    give Ok(diff == 0);
+}
+
+// Intersect space-separated comparisons. Validate every part even if
+// an earlier comparison already ruled out this version.
+pub task matches(v: Version, range: text) -> Result[bool, text] {
+    vary i = 0;
+    vary any = false;
+    vary ok = true;
+    cycle i < len(range) {
+        when range[i] == 32 { i <- i + 1; }
+        else {
+            vary j = i;
+            vary more = true;
+            cycle more {
+                when j == len(range) { more <- false; }
+                else {
+                    when range[j] == 32 { more <- false; }
+                    else { j <- j + 1; }
+                }
+            }
+            when !clause(v, range[i:j])? { ok <- false; }
+            any <- true;
+            i <- j;
+        }
+    }
+    when !any { give Err("missing version requirement"); }
+    give Ok(ok);
+}

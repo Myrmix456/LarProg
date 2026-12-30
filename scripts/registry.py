@@ -1,0 +1,61 @@
+"""Build a static LarProg registry from NAME/VERSION/{Lar.toml,src/lib.larp}."""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import tempfile
+
+
+def artifact(path, limit):
+    data = path.read_bytes()
+    if len(data) > limit or b"\0" in data:
+        raise ValueError(f"{path}: oversized artifact or embedded NUL")
+    data.decode("utf8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def index(folder):
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]{0,79}", folder.name):
+        raise ValueError(f"{folder}: invalid package name")
+    releases = []
+    for path in folder.iterdir():
+        if not path.is_dir() or path.name.startswith("."):
+            continue
+        if not re.fullmatch(r"(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,9})){2}", path.name):
+            raise ValueError(f"{path}: invalid stable version")
+        version = tuple(map(int, path.name.split(".")))
+        if max(version) > 2147483647:
+            raise ValueError(f"{path}: version component overflow")
+        manifest = artifact(path / "Lar.toml", 16384)
+        source = artifact(path / "src/lib.larp", 4 * 1024 * 1024)
+        releases.append((version, f"{path.name} {manifest} {source}\n"))
+    if not 1 <= len(releases) <= 256:
+        raise ValueError(f"{folder}: expected 1 to 256 releases")
+    return "".join(row for _, row in sorted(releases, reverse=True)).encode()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--check", action="store_true", help="compare indexes without writing")
+    args = parser.parse_args()
+    try:
+        indexes = {p / "index.txt": index(p) for p in sorted(args.root.iterdir())
+                   if p.is_dir() and not p.name.startswith(".")}
+        if not indexes:
+            parser.error("no packages found")
+        for path, data in indexes.items():
+            if args.check:
+                if not path.is_file() or path.read_bytes() != data:
+                    parser.error(f"{path}: stale index")
+            else:
+                with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+                    staged = Path(temp) / "index.txt"
+                    staged.write_bytes(data)
+                    staged.replace(path)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()
