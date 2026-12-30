@@ -31,9 +31,21 @@ task link(s: []sy::Info, i: i64) -> Result[i64, lexer::Issue] {
     bind name = s[i].word;
     bind d = lookup(s, i);
     bind target = s[d].kind;
+    when k == "constraint" {
+        when target != "trait" { give Err(sy::problem(s, i, 425)); }
+        give Ok(d);
+    }
     when k == "call" {
         when d == 0 {
             when sy::builtin(name) { give Ok(0); }
+            // Ordinary tasks keep their namespace. Only fall back to a
+            // local function value when no named task was visible.
+            vary scope = s[i].scope;
+            cycle scope > 0 {
+                bind local = sy::find(s, scope, name);
+                when sy::local(s[local].kind) { when local < i { give Ok(local); } }
+                scope <- s[scope].scope;
+            }
             give Err(sy::problem(s, i, 307));
         }
         when target == "record" { give Ok(d); }
@@ -47,7 +59,7 @@ task link(s: []sy::Info, i: i64) -> Result[i64, lexer::Issue] {
     when k == "type" {
         when numeric::lookup(name) != 0 { give Ok(0); }
         when s[i].op != lexer::Identifier { give Ok(0); }
-        when name == "Result" { give Ok(0); }
+        when sy::either(name, "Result", "Closure") { give Ok(0); }
         when sy::either(target, "record", "choice") { give Ok(d); }
         when target == "generic" { give Ok(d); }
         give Err(sy::problem(s, i, 318));
@@ -60,6 +72,9 @@ task link(s: []sy::Info, i: i64) -> Result[i64, lexer::Issue] {
         when name == "Result" { give Ok(0); }
     }
     when s[p].kind == "call" {
+        when s[p].word == "closure" {
+            when s[p].child == i { when target == "task" { give Ok(d); } }
+        }
         when sy::either(s[p].word, "allocator", "spawn") {
             when sy::function(target) { give Ok(d); }
         }
@@ -159,6 +174,7 @@ pub task analyze(s: mut []sy::Info, root: i64, library: bool) -> Result[i64, lex
             }
         }
         vary use_name = sy::either(k, "type", "call");
+        when k == "constraint" { use_name <- true; }
         when sy::either(k, "name", "address") { use_name <- true; }
         when use_name {
             bind target = link(s[:], i)?;

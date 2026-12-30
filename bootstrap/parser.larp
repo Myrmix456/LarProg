@@ -398,17 +398,28 @@ task declaration(t: []lexer::Token, src: []i64, out: mut []Event, i: i64, depth:
         when t[j].kind != Task { give Err(lexer::issue(515, t[j].pos)); }
     }
     bind k = t[j].kind;
-    when !one(k, Task, Record, Choice) { give Err(lexer::issue(508, t[j].pos)); }
+    bind interface = lexer::same_word(src, t[j].pos, t[j].size, "trait");
+    when !interface {
+        when !one(k, Task, Record, Choice) { give Err(lexer::issue(508, t[j].pos)); }
+    }
     bind pivot = j + 1;
     j <- need(t, pivot, Id)?;
     when t[j].kind == Open {
+        when interface { give Err(lexer::issue(425, t[j].pos)); }
         when abi != k { give Err(lexer::issue(379, t[j].pos)); }
         j <- j + 1;
         vary more = true;
         cycle more {
+            bind formal = j;
             j <- need(t, j, Id)?;
             bind before = out[0].base;
-            j <- emit(out, "generic", j - 1, j - 1, j, before);
+            when t[j].kind == Colon {
+                when k != Task { give Err(lexer::issue(425, t[j].pos)); }
+                bind start = j + 1;
+                j <- name_end(t, start)?;
+                j <- emit(out, "constraint", start, j - 1, j, before);
+            }
+            j <- emit(out, "generic", formal, formal, j, before);
             more <- t[j].kind == Comma;
             when more { j <- j + 1; }
         }
@@ -448,20 +459,36 @@ task declaration(t: []lexer::Token, src: []i64, out: mut []Event, i: i64, depth:
     cycle t[j].kind != Finish {
         bind member = j;
         bind before = out[0].base;
+        // A trait method has an implicit receiver. The remaining positional
+        // types are followed by its result in the member's child list.
+        when interface { when t[j].kind == Task { j <- j + 1; } }
+        bind key = j;
         j <- need(t, j, Id)?;
-        when k == Record {
-            j <- need(t, j, Colon)?;
+        when member != key {
+            j <- need(t, j, Left)?;
+            when t[j].kind != Right {
+                j <- typ(t, out, j, depth + 1)?;
+                cycle t[j].kind == Comma { j <- typ(t, out, j + 1, depth + 1)?; }
+            }
+            j <- need(t, j, Right)?;
+            j <- need(t, j, Arrow)?;
             j <- typ(t, out, j, depth + 1)?;
         } else {
-            when t[j].kind == Left {
-                j <- j + 1;
+            when k != Choice {
+                j <- need(t, j, Colon)?;
                 j <- typ(t, out, j, depth + 1)?;
-                j <- need(t, j, Right)?;
+            } else {
+                when t[j].kind == Left {
+                    j <- j + 1;
+                    j <- typ(t, out, j, depth + 1)?;
+                    j <- need(t, j, Right)?;
+                }
             }
         }
         j <- need(t, j, Semi)?;
-        j <- emit(out, "member", member, member, j, before);
+        j <- emit(out, "member", member, key, j, before);
     }
+    when interface { give Ok(emit(out, "trait", i, pivot, j + 1, base)); }
     when k == Record { give Ok(emit(out, "record", i, pivot, j + 1, base)); }
     give Ok(emit(out, "choice", i, pivot, j + 1, base));
 }

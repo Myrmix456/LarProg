@@ -1,4 +1,5 @@
 extern "C" task larstd_spawn(worker: i64, argument: i64) -> i64;
+extern "C" task larstd_ready(id: i64) -> i64;
 extern "C" task larstd_join(id: i64, result: *i64) -> i64;
 
 pub record Thread { id: i64; }
@@ -9,6 +10,14 @@ pub task spawn(worker: i64, argument: i64) -> Result[Thread, text] {
         bind id = larstd_spawn(worker, argument);
         when id == 0 { give Err("cannot start thread"); }
         give Ok(Thread(id));
+    }
+}
+
+pub task ready(handle: Thread) -> Result[bool, text] {
+    unsafe {
+        bind status = larstd_ready(handle.id);
+        when status < 0 { give Err("cannot poll thread"); }
+        give Ok(status == 1);
     }
 }
 

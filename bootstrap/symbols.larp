@@ -49,6 +49,7 @@ pub task function(k: text) -> bool {
 
 pub task global(k: text) -> bool {
     when function(k) { give true; }
+    when k == "trait" { give true; }
     when k == "constant" { give true; }
     give either(k, "record", "choice");
 }
@@ -77,7 +78,7 @@ pub task find(s: []Info, scope: i64, name: text) -> i64 {
 pub task builtin(name: text) -> bool {
     when numeric::lookup(name) != 0 { give true; }
     bind names = ["heap", "arena", "allocator", "alloc", "borrow", "move", "edit",
-                  "input", "read", "len", "bytes", "tag", "Ok", "Err", "Result"];
+                  "input", "read", "len", "bytes", "tag", "Ok", "Err", "Result", "Closure", "closure"];
     vary i = 0;
     cycle i < len(names) {
         when names[i] == name { give true; }

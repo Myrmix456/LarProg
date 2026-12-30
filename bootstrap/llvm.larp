@@ -16,6 +16,7 @@ task val(i: i64) -> text { give "%v" + num(i); }
 task slot(i: i64) -> text { give "%a" + num(i); }
 
 task kind(t: []ty::Type, id: i64) -> text {
+    when id == ty::FnPair { give "{i64,i64}"; }
     when numeric::extra(id) { give numeric::native(id); }
     bind tag = t[id].tag;
     when tag == ty::Void { give "void"; }
@@ -610,6 +611,14 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
     when op == "cast" { give numeric::cast(dst, b, c[r.y].id, r.id); }
     when op == "string" { show dst + "getelementptr i8, ptr @s" + n + ", i64 0"; give 0; }
     when op == "function" { show dst + "ptrtoint ptr @.f" + x + " to i64"; give 0; }
+    when op == "closure" { give product(t, c, i); }
+    when op == "apply" {
+        show "%callee" + n + " = extractvalue {i64,i64} " + a + ", 0";
+        show "%capture" + n + " = extractvalue {i64,i64} " + a + ", 1";
+        show "%target" + n + " = inttoptr i64 %callee" + n + " to ptr";
+        show dst + "call i64 %target" + n + "(i64 %capture" + n + ", i64 " + b + ")";
+        give 0;
+    }
     when op == "call" { give invoke(t, c, i); }
     when op == "load" { show dst + "load " + name + ", ptr " + slot(r.x); give 0; }
     when sy::either(op, "slot", "address") { show dst + "getelementptr i8, ptr " + slot(r.x) + ", i64 0"; give 0; }

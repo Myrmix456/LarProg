@@ -1,4 +1,5 @@
 #include "locks.h"
+#include <stdatomic.h>
 #ifdef _WIN32
 #include <process.h>
 #endif
@@ -7,6 +8,7 @@ void lp_reset(void *);
 typedef struct {
   int64_t id, argument, result;
   int busy;
+  atomic_int ready;
   int64_t (*worker)(int64_t);
 #ifdef _WIN32
   HANDLE handle;
@@ -37,6 +39,7 @@ static void *run_job(void *ptr)
   lp_worker_begin();
   job->result = job->worker(job->argument);
   lp_reset(NULL);
+  atomic_store_explicit(&job->ready, 1, memory_order_release);
   return 0;
 }
 
@@ -51,6 +54,7 @@ int64_t larstd_spawn(int64_t fn, int64_t argument) {
   int64_t id = next_id() * CAPACITY + index;
   job->id = id;
   job->busy = 1;
+  atomic_store_explicit(&job->ready, 0, memory_order_relaxed);
   leave();
 
   job->argument = argument;
@@ -67,6 +71,20 @@ int64_t larstd_spawn(int64_t fn, int64_t argument) {
     recycle(job);
   leave();
   return ok ? id : 0;
+}
+
+// Validate the generation under the registry lock. A poll never claims
+// the handle, and workers can publish completion without taking the lock.
+int64_t larstd_ready(int64_t id) {
+  if (id <= 0)
+    return -1;
+  Job *job = jobs + id % CAPACITY;
+  enter();
+  int ready = -1;
+  if (job->id == id && !job->busy && current != job)
+    ready = atomic_load_explicit(&job->ready, memory_order_acquire);
+  leave();
+  return ready;
 }
 
 int64_t larstd_join(int64_t id, int64_t *result) {

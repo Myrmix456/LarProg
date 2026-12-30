@@ -218,6 +218,7 @@ task qualified(n: ast::Node) -> bool {
     when n.pivot != n.first + 3 { give false; }
     when n.kind == "name" { give true; }
     when n.kind == "call" { give true; }
+    when n.kind == "constraint" { give true; }
     give n.kind == "type";
 }
 

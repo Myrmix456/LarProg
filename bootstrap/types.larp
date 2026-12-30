@@ -25,6 +25,8 @@ pub const Arena = 15;
 pub const Pool = 16;
 pub const Region = 17;
 pub const Lease = 18;
+// Fixed type ID, distinct from the storage class tags above.
+pub const FnPair = 12;
 
 pub record Type { tag: i64; a: i64; b: i64; width: i64; strings: bool; alignment: i64; }
 
@@ -35,6 +37,7 @@ task describe(s: []sy::Info, t: []Type, id: i64, budget: i64) -> text {
     when id <= Text { give constants::scalar_name(id); }
     when id == Pointer { give "*i64"; }
     when id == Void { give "void"; }
+    when id == FnPair { give "Closure"; }
     when numeric::extra(id) { give numeric::spelling(id); }
     bind item = t[id];
     bind tag = item.tag;
@@ -69,7 +72,7 @@ task mismatch(s: []sy::Info, t: []Type, pos: i64, expected: i64, actual: i64) ->
 }
 
 task intern(t: mut []Type, tag: i64, a: i64, b: i64) -> i64 {
-    vary i = numeric::Char + 1;
+    vary i = FnPair + 1;
     cycle i <= t[0].a {
         when t[i].tag == tag {
             when t[i].a == a { when t[i].b == b { give i; } }
@@ -113,7 +116,7 @@ task element(t: []Type, args: i64, index: i64) -> i64 {
 
 // Substitute only the formal parameters of the declaration being accessed.
 pub task substitute(t: mut []Type, id: i64, args: i64) -> i64 {
-    when id <= numeric::Char { give id; }
+    when id <= FnPair { give id; }
     when args == 0 { give id; }
     bind item = t[id];
     when item.tag == Param { give element(t[:], args, item.a); }
@@ -251,7 +254,8 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
     bind a = s[i].child;
     bind pos = s[i].pos;
     when k == "type" {
-        bind scalar = numeric::lookup(s[i].word);
+        vary scalar = numeric::lookup(s[i].word);
+        when s[i].word == "Closure" { scalar <- FnPair; }
         when scalar != 0 {
             when a != 0 { give Err(lexer::issue(341, pos)); }
             give Ok(scalar);
@@ -481,6 +485,24 @@ task intrinsic(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Resul
     bind pos = s[i].pos;
     bind ty = s[a].ty;
     bind item = t[ty];
+    when name == "closure" {
+        bind fn = s[a].ref;
+        bind capture = s[a].next;
+        when args != 0 { give Err(lexer::issue(427, pos)); }
+        when s[a].kind != "name" { give Err(lexer::issue(427, pos)); }
+        when s[fn].kind != "task" { give Err(lexer::issue(427, pos)); }
+        when s[fn].ty != Int { give Err(lexer::issue(427, pos)); }
+        when s[capture].ty != Int { give Err(lexer::issue(427, pos)); }
+        when s[capture].next != 0 { give Err(lexer::issue(427, pos)); }
+        bind first = s[fn].child;
+        bind second = s[first].next;
+        when s[first].kind != "parameter" { give Err(lexer::issue(427, pos)); }
+        when s[second].kind != "parameter" { give Err(lexer::issue(427, pos)); }
+        when s[first].ty != Int { give Err(lexer::issue(427, pos)); }
+        when s[second].ty != Int { give Err(lexer::issue(427, pos)); }
+        when s[s[second].next].kind == "parameter" { give Err(lexer::issue(427, pos)); }
+        give Ok(FnPair);
+    }
     when sy::either(name, "read", "input") {
         when a != 0 { give Err(lexer::issue(306, pos)); }
         when name == "read" { give Ok(Int); }
@@ -530,6 +552,40 @@ task intrinsic(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Resul
     give Ok(intern(t, Slice, item.a, 0));
 }
 
+// A method is resolved in the same module as the constrained task, just
+// like receiver calls inside its body. Check even unused requirements.
+task satisfies(s: []sy::Info, t: mut []Type, scope: i64, id: i64, contract: i64) -> bool {
+    bind item = t[id];
+    when item.tag != Record { give false; }
+    vary member = s[contract].child;
+    cycle member != 0 {
+        bind name = s[member].word;
+        when s[member].lead == 266 {
+            bind method = sy::find(s, scope, name);
+            when s[method].kind != "task" { give false; }
+            bind receiver = s[method].child;
+            when s[receiver].kind != "parameter" { give false; }
+            when s[receiver].ty != id { give false; }
+            vary actual = s[receiver].next;
+            vary expected = s[member].child;
+            cycle s[expected].next != 0 {
+                when s[actual].kind != "parameter" { give false; }
+                when s[actual].ty != s[expected].ty { give false; }
+                expected <- s[expected].next;
+                actual <- s[actual].next;
+            }
+            when s[actual].kind == "parameter" { give false; }
+            when s[method].ty != s[expected].ty { give false; }
+        } else {
+            bind field = sy::find(s, item.a, name);
+            when s[field].kind != "member" { give false; }
+            when substitute(t, s[field].ty, item.b) != s[member].ty { give false; }
+        }
+        member <- s[member].next;
+    }
+    give true;
+}
+
 task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
     bind pos = s[i].pos;
     bind d = s[i].ref;
@@ -537,6 +593,14 @@ task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result
     vary args = 0;
     when actual != s[i].child { args <- s[s[i].child].ty; }
     when d == 0 { give intrinsic(s, t, i, args, actual); }
+    when sy::local(s[d].kind) {
+        when s[d].ty != FnPair { give Err(lexer::issue(307, pos)); }
+        when args != 0 { give Err(lexer::issue(343, pos)); }
+        when actual == 0 { give Err(lexer::issue(308, pos)); }
+        when s[actual].next != 0 { give Err(lexer::issue(308, pos)); }
+        when s[actual].ty != Int { give Err(mismatch(s, t[:], pos, Int, s[actual].ty)); }
+        give Ok(Int);
+    }
     when s[d].word == "spawn" {
         when sy::find(s, s[d].scope, "larstd_spawn") != 0 {
             bind worker = s[actual].ref;
@@ -554,7 +618,17 @@ task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result
         when ctor { give Err(lexer::issue(341, pos)); }
         give Err(lexer::issue(343, pos));
     }
-    vary p = semantic::skip(s, s[d].child, "generic");
+    vary p = s[d].child;
+    vary list = args;
+    cycle s[p].kind == "generic" {
+        bind bound = s[p].child;
+        when bound != 0 {
+            bind id = t[list].a;
+            when !satisfies(defs, t, s[d].scope, id, s[bound].ref) { give Err(lexer::issue(426, pos)); }
+        }
+        list <- t[list].b;
+        p <- s[p].next;
+    }
     vary arg = actual;
     cycle sy::either(s[p].kind, "member", "parameter") {
         when arg == 0 {
@@ -753,7 +827,8 @@ pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, 
         t[i] <- Type(Int, 0, 0, width, false, width);
         i <- i + 1;
     }
-    t[0].a <- numeric::Char;
+    t[FnPair] <- Type(Param, 0, 0, 16, false, 8);
+    t[0].a <- FnPair;
     i <- 1;
     cycle i < len(s) {
         bind k = s[i].kind;

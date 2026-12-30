@@ -1,0 +1,16 @@
+use std.thread;
+
+// A Future and the Thread it wraps refer to one result. Await it once.
+pub record Future { worker: thread::Thread; }
+
+pub task future(worker: thread::Thread) -> Future {
+    give Future(worker);
+}
+
+pub task poll(job: Future) -> Result[bool, text] {
+    give thread::ready(job.worker);
+}
+
+pub task await(job: Future) -> Result[i64, text] {
+    give thread::join(job.worker);
+}

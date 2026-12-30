@@ -80,6 +80,8 @@ static int fetch(const char *url, Body *body) {
   DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES |
                   WINHTTP_DISABLE_AUTHENTICATION;
   DWORD status = 0, size = sizeof status;
+  DWORD length = 0;
+  int has_length = 0;
   if (!WinHttpSetTimeouts(session, 5000, 5000, 15000, 15000))
     goto done;
   connection = WinHttpConnect(session, host, parts.nPort, 0);
@@ -93,6 +95,15 @@ static int fetch(const char *url, Body *body) {
       !WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                            NULL, &status, &size, NULL))
     goto done;
+  // An early socket close can look like EOF to WinHttpReadData. A 304
+  // advertises the representation length even though it has no body.
+  if (status != 304 && status != 204) {
+    size = sizeof length;
+    has_length = WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH |
+                                      WINHTTP_QUERY_FLAG_NUMBER, NULL, &length, &size, NULL);
+    if (!has_length && GetLastError() != ERROR_WINHTTP_HEADER_NOT_FOUND)
+      goto done;
+  }
   for (;;) {
     char chunk[8192];
     DWORD bytes = 0;
@@ -103,7 +114,8 @@ static int fetch(const char *url, Body *body) {
     if (!append(chunk, 1, bytes, body))
       goto done;
   }
-  code = (int)status;
+  if (!has_length || length == body->size)
+    code = (int)status;
 done:
   if (request) WinHttpCloseHandle(request);
   if (connection) WinHttpCloseHandle(connection);
@@ -168,6 +180,41 @@ static int fetch(const char *url, Body *body) {
 }
 #endif
 
+// Reject an empty host, credentials, unbracketed IPv6 and invalid ports
+// before the platform URL parser has a chance to reinterpret them.
+static int valid_authority(const char *host, size_t n) {
+  if (!n || memchr(host, '@', n))
+    return 0;
+  size_t end = 0;
+  if (*host == '[') {
+    const char *close = memchr(host, ']', n);
+    if (!close || !memchr(host, ':', (size_t)(close - host)))
+      return 0;
+    end = (size_t)(close - host) + 1;
+  } else {
+    while (end < n && host[end] != ':') {
+      if (host[end] == '[' || host[end] == ']')
+        return 0;
+      ++end;
+    }
+    if (!end)
+      return 0;
+  }
+  if (end == n)
+    return 1;
+  if (host[end++] != ':')
+    return 0;
+  unsigned port = 0;
+  for (; end < n; ++end) {
+    if (host[end] < '0' || host[end] > '9')
+      return 0;
+    port = port * 10 + (unsigned)(host[end] - '0');
+    if (port > 65535)
+      return 0;
+  }
+  return port != 0;
+}
+
 const char *lp_http_get(const char *url, int64_t *status) {
   *status = -1;
   const char *host;
@@ -175,7 +222,7 @@ const char *lp_http_get(const char *url, int64_t *status) {
   else if (!strncmp(url, "https://", 8)) host = url + 8;
   else return "";
   size_t authority = strcspn(host, "/?#");
-  if (!authority || memchr(host, '@', authority))
+  if (!valid_authority(host, authority))
     return "";
   size_t length = strcspn(url, "#");
   if (length > MAX_URL)
