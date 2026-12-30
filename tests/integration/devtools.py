@@ -21,6 +21,11 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
 
     doc = run("doc", dep).stdout
     assert b"Return the answer." in doc and b"answer()" in doc and b"secret" not in doc
+    abi = work / "abi.larp"
+    abi.write_text('export "C" task twice(n: i64) -> i64 { give n * 2; }\n'
+                   '// pub task hidden() -> i64\nconst Header = "pub task fake()";\n')
+    doc = run("doc", abi).stdout
+    assert b'export "C" task twice' in doc and b"hidden" not in doc and b"fake" not in doc
     run("lint", src)
     unused = work / "unused.larp"
     unused.write_text("task main() -> i64 { bind unused = 42; give 0; }")
@@ -78,4 +83,4 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     assert error["code"] == "E302", error
     assert error["range"]["start"]["character"] == len(line.split("missing")[0].encode("utf-16-le")) // 2, error
     assert src.read_text() == source
-    assert len(list(work.glob("*.larp"))) == 3
+    assert set(work.glob("*.larp")) == {src, dep, unused, abi}

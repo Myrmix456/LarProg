@@ -25,6 +25,11 @@ extern "C" task larhost_remove(path: text) -> i64;
 extern "C" task larhost_rename(src: text, dst: text) -> i64;
 extern "C" task larhost_verify(data: text, expected: text) -> i64;
 extern "C" task larhost_object(ir: text, file: text) -> i64;
+extern "C" task larhost_incremental(ir: text, inputs: text) -> i64;
+
+pub task incremental(ir: text) -> i64 {
+    unsafe { give larhost_incremental(ir, ir + ".inputs"); }
+}
 
 pub task object(ir: text, file: text) -> i64 {
     unsafe { give larhost_object(ir, file); }

@@ -255,8 +255,8 @@ static unsigned char *read_blob(const char *path, size_t *size) {
   if (!in) return NULL;
   long n = fseek(in, 0, SEEK_END) ? -1 : ftell(in);
   unsigned char *buf = NULL;
-  if (n > 0 && n <= 256 * 1024 * 1024 && !fseek(in, 0, SEEK_SET)) {
-    buf = malloc((size_t)n);
+  if (n >= 0 && n <= 256 * 1024 * 1024 && !fseek(in, 0, SEEK_SET)) {
+    buf = malloc(n ? (size_t)n : 1);
     if (buf && fread(buf, 1, (size_t)n, in) != (size_t)n) {
       free(buf);
       buf = NULL;
@@ -267,59 +267,186 @@ static unsigned char *read_blob(const char *path, size_t *size) {
   return buf;
 }
 
-static int object_key(const char *ir, char path[96]) {
+static int cache_key(const char *input, char path[96], const char *prefix, size_t stage) {
   struct stat st;
   size_t size;
   if (!count || stat(argv_buf[0], &st)) return 0;
-  unsigned char *data = read_blob(ir, &size), hash[32];
-  int ok = data && sha256(data, size, hash);
+  unsigned char *data = read_blob(input, &size), hash[32];
+  int ok = data && size && sha256(data, size, hash);
   free(data);
   if (!ok) return 0;
   size_t n = 0;
   for (size_t i = 0; i < count; ++i) n += strlen(argv_buf[i]) + 1;
   char *key = malloc(n + 160);
   if (!key) return 0;
-  int off = snprintf(key, 128, "larc-obj-v1:%lld:%lld:", (long long)st.st_size,
+  int off = snprintf(key, 128, "larc-%s-v1:%lld:%lld:", prefix, (long long)st.st_size,
                      (long long)st.st_mtime);
   memcpy(key + off, hash, 32);
   size_t pos = off + 32;
   for (size_t i = 0; i < count; ++i) {
-    size_t len = strlen(argv_buf[i]) + 1;
-    memcpy(key + pos, argv_buf[i], len);
+    const char *arg = argv_buf[i] + (i == 1 ? stage : 0);
+    size_t len = strlen(arg) + 1;
+    memcpy(key + pos, arg, len);
     pos += len;
   }
   ok = sha256(key, pos, hash);
   free(key);
   if (!ok) return 0;
-  strcpy(path, ".lar-cache/obj-");
-  size_t prefix = strlen(path);
+  size_t base = (size_t)snprintf(path, 96, ".lar-cache/%s-", prefix);
   for (int i = 0; i < 32; ++i)
-    snprintf(path + prefix + 2*i, 3, "%02x", hash[i]);
+    snprintf(path + base + 2*i, 3, "%02x", hash[i]);
   return 1;
+}
+
+// An IR entry contains a checksum over its key, dependency list and LLVM
+// bytes. Each dependency is a tag, a NUL-terminated path and a SHA-256.
+// The package resolver stages its inputs under a new directory each time.
+// Only paths inside that directory are relative to the current stage.
+static int restore_graph(const char *path, const char *ir, const char *stage) {
+  size_t length = 0, key = strlen(path) + 1;
+  unsigned char hash[32], *buf = read_blob(path, &length);
+  int ok = 0;
+  if (!buf || length <= 32 + key || memcmp(buf + 32, path, key)
+      || !sha256(buf + 32, length - 32, hash) || memcmp(buf, hash, 32))
+    goto done;
+  size_t p = 32 + key, files = 0;
+  while (p < length && buf[p]) {
+    unsigned tag = buf[p++];
+    if (++files > 16384 || (tag != 'F' && tag != 'S')) goto done;
+    const unsigned char *end = memchr(buf + p, 0, length - p);
+    if (!end || end == buf + p || end - (buf + p) > 1024) goto done;
+    const char *name = (const char *)buf + p;
+    char joined[1152];
+    if (tag == 'S') {
+      if (!*stage || strchr(name, '/') || strchr(name, '\\')) goto done;
+      snprintf(joined, sizeof joined, "%s%s", stage, name);
+      name = joined;
+    }
+    p = (size_t)(end - buf) + 1;
+    if (length - p < 32) goto done;
+    size_t size = 0;
+    unsigned char *source = read_blob(name, &size);
+    int match = source && sha256(source, size, hash) && !memcmp(buf + p, hash, 32);
+    free(source);
+    if (!match) goto done;
+    p += 32;
+  }
+  if (!files || p + 1 >= length) goto done;
+  ++p;
+  FILE *out = fopen(ir, "w+b");
+  if (!out) goto done;
+  ok = fwrite(buf + p, 1, length - p, out) == length - p;
+  if (ok) capture_header(out);
+  if (fclose(out) || !*first_line) ok = 0;
+done:
+  free(buf);
+  return ok;
+}
+
+static void save_graph(const char *path, const char *ir, const char *inputs, const char *stage) {
+  FILE *in = fopen(inputs, "rb");
+  if (!in) return;
+  unsigned files;
+  size_t size = 0, key = strlen(path) + 1, prefix = strlen(stage);
+  unsigned char *buf = NULL, *src = NULL, *code = NULL;
+  if (fscanf(in, "%5u", &files) != 1 || fgetc(in) != '\n' || !files || files > 16384) goto done;
+  code = read_blob(ir, &size);
+  if (!code || !size) goto done;
+  buf = malloc(32 + key + files * (1 + 1025 + 32) + 1 + size);
+  if (!buf) goto done;
+  memcpy(buf + 32, path, key);
+  size_t p = 32 + key;
+  for (unsigned i = 0; i < files; ++i) {
+    unsigned len, bytes;
+    char file[1025];
+    if (fscanf(in, "%4u %8u", &len, &bytes) != 2 || fgetc(in) != '\n'
+        || !len || len > 1024 || bytes > 67108864 || fread(file, 1, len, in) != len)
+      goto done;
+    file[len] = 0;
+    size_t skip = prefix && !strncmp(file, stage, prefix) ? prefix : 0;
+    buf[p++] = skip ? 'S' : 'F';
+    memcpy(buf + p, file + skip, len + 1 - skip);
+    p += len + 1 - skip;
+    src = malloc(bytes ? bytes : 1);
+    if (!src || fread(src, 1, bytes, in) != bytes || !sha256(src, bytes, buf + p)) goto done;
+    free(src);
+    src = NULL;
+    p += 32;
+  }
+  if (fgetc(in) != EOF || ferror(in)) goto done;
+  buf[p++] = 0;
+  if (p + size > 256 * 1024 * 1024) goto done;
+  memcpy(buf + p, code, size);
+  free(code);
+  code = NULL;
+  p += size;
+  if (!sha256(buf + 32, p - 32, buf)) goto done;
+  fclose(in);
+  in = NULL;
+  FILE *out = fopen(inputs, "wb");
+  if (out) {
+    int ok = fwrite(buf, 1, p, out) == p;
+    if (!fclose(out) && ok) {
+      larhost_mkdir(".lar-cache");
+      larhost_rename(inputs, path);
+    }
+  }
+done:
+  if (in) fclose(in);
+  free(buf);
+  free(src);
+  free(code);
+}
+
+int64_t larhost_incremental(const char *ir, const char *inputs) {
+  char path[96], stage[64] = "";
+  if (count < 2) return -1;
+  snprintf(stage, sizeof stage, ".larc-src-%lld/", (long long)larhost_pid());
+  size_t prefix = strlen(stage);
+  if (strncmp(argv_buf[1], stage, prefix) || strcmp(argv_buf[1] + prefix, ".entry.larp"))
+    stage[0] = 0;
+  if (!cache_key(argv_buf[0], path, *stage ? "ir-pkg" : "ir", strlen(stage)))
+    return larhost_exec(2, ir) ? -1 : 0;
+  if (restore_graph(path, ir, stage)) {
+    while (count) free((void *)argv_buf[--count]);
+    return 1;
+  }
+  larhost_arg(0, "--snapshot");
+  larhost_arg(0, inputs);
+  int status = larhost_exec(2, ir);
+  if (!status) save_graph(path, ir, inputs, stage);
+  larhost_remove(inputs);
+  return status ? -1 : 0;
 }
 
 // The checksum and payload share an atomic rename, including when two
 // builds finish concurrently. A truncated entry falls back to compilation.
-static int transfer_object(const char *from, const char *to, int save) {
+static int transfer_object(const char *from, const char *to, const char *key, int save) {
   size_t size = 0;
-  unsigned char *buf = read_blob(from, &size), hash[32];
+  unsigned char *buf = read_blob(from, &size), hash[32], identity[32 + 96] = {0};
   size_t skip = save ? 0 : 32;
-  int ok = size > skip && sha256(buf + skip, size - skip, hash)
+  // Bind the checksum to both the expected compiler input and the payload.
+  // Copying a valid object from another entry must also cause a miss.
+  memcpy(identity + 32, key, strlen(key));
+  int ok = size > skip && sha256(buf + skip, size - skip, identity)
+      && sha256(identity, sizeof identity, hash)
       && (save || !memcmp(buf, hash, 32));
   FILE *out = ok ? fopen(to, "wb") : NULL;
-  if (out) {
-    ok = (!save || fwrite(hash, 1, 32, out) == 32)
-      && fwrite(buf + skip, 1, size - skip, out) == size - skip;
-    if (fclose(out)) ok = 0;
+  if (!out) {
+    free(buf);
+    return 0;
   }
+  ok = (!save || fwrite(hash, 1, 32, out) == 32)
+    && fwrite(buf + skip, 1, size - skip, out) == size - skip;
+  if (fclose(out)) ok = 0;
   free(buf);
-  return out && ok;
+  return ok;
 }
 
 int64_t larhost_object(const char *ir, const char *obj) {
   char path[96];
-  int cacheable = object_key(ir, path);
-  if (cacheable && transfer_object(path, obj, 0)) {
+  int cacheable = cache_key(ir, path, "obj", 0);
+  if (cacheable && transfer_object(path, obj, path, 0)) {
     while (count) free((void *)argv_buf[--count]);
     return 1;
   }
@@ -332,7 +459,7 @@ int64_t larhost_object(const char *ir, const char *obj) {
     char tmp[256];
     larhost_mkdir(".lar-cache");
     if (snprintf(tmp, sizeof tmp, "%s.entry", obj) < (int)sizeof tmp) {
-      if (!transfer_object(obj, tmp, 1) || larhost_rename(tmp, path))
+      if (!transfer_object(obj, tmp, path, 1) || larhost_rename(tmp, path))
         larhost_remove(tmp);
     }
   }

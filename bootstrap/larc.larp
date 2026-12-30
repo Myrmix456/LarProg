@@ -37,7 +37,7 @@ task usage(status: i64) -> i64 {
     show "  WebAssembly modules: --target wasm32-freestanding";
     show "  Object-only targets: aarch64-macos, x86_64-macos,";
     show "    aarch64-windows, riscv64-linux, aarch64-linux-android, aarch64-ios";
-    show "  [--incremental]   cache the LLVM module's native object and relink";
+    show "  [--incremental]   reuse checked IR and native objects, then relink";
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
@@ -279,6 +279,14 @@ task frontend(o: Options, ll: text, internal: bool) -> i64 {
     } else {
         when o.object { ignored <- h::arg("--object"); }
         when foreign(o.target) != "" { ignored <- h::arg("--scalar-abi"); }
+    }
+    when o.flags.incremental {
+        bind start = profiler::start(o.profiling);
+        bind cached = h::incremental(ll);
+        when cached < 0 { give 1; }
+        when cached == 1 { ignored <- profiler::step(start, "frontend_cache_hit"); }
+        else { ignored <- profiler::step(start, "frontend_cache_miss"); }
+        give 0;
     }
     give h::capture(ll);
 }

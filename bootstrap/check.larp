@@ -1,4 +1,6 @@
 use std.os;
+use std.fs;
+use decimal;
 use lexer;
 use ast;
 use modules;
@@ -151,9 +153,26 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     give Ok(0);
 }
 
+// A miss hands the driver the exact inputs used for code generation.
+// Reopening files after compilation could cache a result for a newer edit.
+// The driver keeps only paths and digests, and removes this private file.
+task snapshot(file: text, units: []modules::Unit) -> Result[i64, text] {
+    bind count = fs::write(file, decimal::num(len(units) - 1) + "\n")?;
+    vary i = 1;
+    cycle i < len(units) {
+        bind path = units[i].path;
+        bind src = units[i].contents;
+        bind header = decimal::num(bytes(path)) + " " + decimal::num(bytes(src)) + "\n";
+        bind written = fs::append(file, header + path + src)?;
+        i <- i + 1;
+    }
+    give Ok(i);
+}
+
 task run() -> Result[i64, text] {
     bind entry = os::arg(0)?;
     vary dir = "std";
+    vary inputs = "";
     vary target = "x86_64-linux";
     vary pretty = false;
     vary profiling = false;
@@ -174,6 +193,11 @@ task run() -> Result[i64, text] {
             dir <- os::arg(i)?;
         } else {
             vary recognized = false;
+            when option == "--snapshot" {
+                i <- i + 1;
+                inputs <- os::arg(i)?;
+                recognized <- true;
+            }
             when option == "--scalar-abi" { target <- "scalar"; recognized <- true; }
             when option == "--wasm-abi" { target <- "wasm"; recognized <- true; }
             when option == "--abi-win64" { target <- "x86_64-windows"; recognized <- true; }
@@ -233,7 +257,17 @@ task run() -> Result[i64, text] {
                     give Ok(formatted);
                 }
                 match analyze(nodes[:size.nodes + 1], tokens[:size.tokens], data[:size.bytes_used], units[:size.files + 1], dump, library, ir, backend, object, dir, standalone, pretty, profiling, vectorize, target, trace) {
-                    Ok(status) { give Ok(status); }
+                    Ok(status) {
+                        when status == 0 {
+                            when inputs != "" {
+                                match snapshot(inputs, units[:size.files + 1]) {
+                                    Ok(n) {}
+                                    Err(msg) {}
+                                }
+                            }
+                        }
+                        give Ok(status);
+                    }
                     Err(problem) {
                         vary file = size.files;
                         cycle units[file].raw > problem.pos { file <- file - 1; }

@@ -11,7 +11,8 @@ from urllib.request import url2pathname
 DRIVER = Path(sys.argv[1])
 LIB = Path(__file__).resolve().parents[1] / "std"
 KEYWORDS = "task pub bind vary give show when else cycle break continue match choice record trait unsafe use const".split()
-DECL = re.compile(r'\b(?:(pub|export\s+"C")\s+)?(task|record|choice|trait|const|bind|vary)\s+([A-Za-z_]\w*)')
+# String literals (including the C ABI marker) are blanked before matching.
+DECL = re.compile(r'\b(?:(pub|export)\s+)?(task|record|choice|trait|const|bind|vary)\s+([A-Za-z_]\w*)')
 HIDE = re.compile(r"""//[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""")
 IMPORT = re.compile(r"\buse\s+(\w+(?:\.\w+)*)(?:\s+as\s+(\w+))?\s*;")
 DIAG = re.compile(r"^(.+):(\d+):(\d+): (E\d+) (.+)$")
@@ -75,10 +76,11 @@ def diagnostics(path, text):
     # The temporary sibling keeps relative imports intact without writing
     # changes into the editor's file. Only check, never execute a workspace.
     with tempfile.TemporaryDirectory() as work:
-        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".larp", delete=False) as copy:
-            source = Path(copy.name)
-            copy.write(text.encode("utf8"))
+        copy = tempfile.NamedTemporaryFile(dir=path.parent, suffix=".larp", delete=False)
+        source = Path(copy.name)
         try:
+            with copy:
+                copy.write(text.encode("utf8"))
             flags = [] if re.search(r"\btask\s+main\s*\(", mask(text)) else ["--lib"]
             result = sp.run([DRIVER, "check", source, *flags], cwd=work,
                             capture_output=True, timeout=30)
