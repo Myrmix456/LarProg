@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         reject(source, 426)
     module.write_text(trait, encoding="utf8")
     reject(source.replace("shapes::Scalable", "Point"), 425)
-    reject(source.replace("closure(add, seed)", "closure(offset_by, seed)"), 427)
+    reject(source.replace("closure(add, seed)", "closure(offset_by, seed, seed)"), 427)
     reject(source.replace("closure(add, seed)", "closure(add, true)"), 427)
     reject(source.replace("inc(3)", "inc(3.0)"), 301)
     reject(source.replace("inc(3)", "inc(1, 2)"), 308)

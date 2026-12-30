@@ -17,7 +17,7 @@ task val(i: i64) -> text { give "%v" + num(i); }
 task slot(i: i64) -> text { give "%a" + num(i); }
 
 task kind(t: []ty::Type, id: i64) -> text {
-    when id == ty::FnPair { give "{i64,i64}"; }
+    when t[id].tag == ty::Callable { give "{ptr,ptr}"; }
     when numeric::extra(id) { give numeric::native(id); }
     bind tag = t[id].tag;
     when tag == ty::Void { give "void"; }
@@ -90,6 +90,7 @@ task declarations(standalone: bool) -> i64 {
     show "declare ptr @lp_alloc_typed(ptr,i64,ptr)";
     show "declare void @lp_free(ptr)";
     show "declare ptr @lp_mark()";
+    show "declare ptr @lp_env(i64)";
     show "declare void @lp_reset(ptr)";
     show "declare ptr @lp_input()";
     show "declare ptr @lp_concat(ptr,ptr)";
@@ -114,7 +115,13 @@ task literal(buf: []i64, off: i64, i: i64) -> i64 {
 
 task signature(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     bind f = c[i];
-    show "define internal " + kind(t, f.id) + " @.f" + num(f.x) + "(";
+    vary name = "@.f" + num(f.x);
+    when f.z == -1 { name <- "@.lambda" + num(i); }
+    show "define internal " + kind(t, f.id) + " " + name + "(";
+    when f.z == -1 {
+        show "ptr %environment";
+        when c[i + 1].op == "param" { show ","; }
+    }
     vary p = i + 1;
     cycle c[p].op == "param" {
         when p > i + 1 { show ","; }
@@ -132,15 +139,23 @@ task local_text(t: []ty::Type, c: []mir::Inst, i: i64) -> bool {
     vary p = i + 1;
     cycle c[p].op == "param" {
         bind item = t[c[p].id];
+        when item.contains_fn { give false; }
         when ty::view(item.tag) {
+            when t[item.a].contains_fn { give false; }
             when item.tag != ty::Slice { when t[item.a].strings { give false; } }
         }
+        p <- p + 1;
+    }
+    cycle c[p].op == "capture" {
+        when t[c[p].id].strings { give false; }
         p <- p + 1;
     }
     // Scalar-only exports must remain linkable without the text runtime.
     cycle c[p].op != "end" {
         bind row = c[p];
         when row.op == "input" { give true; }
+        when sy::either(row.op, "close", "closure") { give true; }
+        when sy::either(row.op, "apply", "apply.field") { when t[row.id].strings { give true; } }
         when sy::either(row.op, "call", "binary") {
             when t[row.id].strings { give true; }
         }
@@ -187,7 +202,7 @@ task align_loop_task(c: []mir::Inst, body: i64) -> bool {
     give false;
 }
 
-task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool, reuse: bool, target: text) -> i64 {
+task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool, reuse: bool, target: text, boxed: []i64) -> i64 {
     when c[i].op != "task" {
         bind end = cabi::bridge(s, t, c, i, target);
         when c[i].op == "extern" { give end + 1; }
@@ -206,7 +221,9 @@ task begin(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, mark: bool, reu
         bind r = c[p];
         bind k = r.op;
         bind name = kind(t, r.id);
-        when sy::either(k, "param", "init") { show slot(r.x) + " = alloca " + name; }
+        when sy::either(k, "param", "init") {
+            when boxed[r.x] == 0 { show slot(r.x) + " = alloca " + name; }
+        }
         when k == "materialize" { show val(p) + " = alloca " + name; }
         when k == "pack" { show "%u" + num(p) + " = alloca " + name; }
         when k == "unpack" { show "%u" + num(p) + " = alloca " + kind(t, c[r.x].id); }
@@ -557,6 +574,146 @@ task release(t: []ty::Type, r: mir::Inst, n: text, reuse: bool) -> i64 {
     give 0;
 }
 
+// A real anonymous task takes an environment pointer followed by its
+// declared parameters. Immutable captures are stored inline. Mutable
+// bindings have one cell per execution of their declaration, shared by
+// the enclosing task and every closure that references the binding.
+task captures(c: []mir::Inst, start: i64) -> i64 {
+    vary p = start + 1;
+    cycle c[p].op == "param" { p <- p + 1; }
+    give p;
+}
+
+task environment(s: []sy::Info, t: []ty::Type, c: []mir::Inst, start: i64, boxed: mut []i64) -> i64 {
+    bind first = captures(c, start);
+    show "%env" + num(start) + " = type {";
+    vary p = first;
+    cycle c[p].op == "capture" {
+        when p != first { show ","; }
+        bind d = c[p].x;
+        when s[d].lead == 268 {
+            boxed[d] <- 1;
+            show "ptr";
+        } else { show kind(t, c[p].id); }
+        p <- p + 1;
+    }
+    show "}";
+    give 0;
+}
+
+// Partial application of a named task uses the same indirect-call ABI.
+// The original one-i64 environment stays allocation-free.
+task inline_word(c: []mir::Inst, p: i64) -> bool {
+    when c[p].next != 0 { give false; }
+    give c[p].id == ty::Int;
+}
+
+task partial(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind r = c[i];
+    bind n = num(i);
+    bind first = c[r.y].next;
+    vary p = first;
+    show "%env" + n + " = type {";
+    cycle p != 0 {
+        when p != first { show ","; }
+        show kind(t, c[p].id);
+        p <- c[p].next;
+    }
+    show "}";
+    bind signature = t[r.id];
+    bind result = kind(t, signature.a);
+    show "define internal " + result + " @.partial" + n + "(ptr %environment";
+    vary list = signature.b;
+    cycle list != 0 {
+        show "," + kind(t, t[list].a) + " %arg" + num(list);
+        list <- t[list].b;
+    }
+    show ") {";
+    p <- first;
+    vary j = 0;
+    cycle p != 0 {
+        bind value = "%bound" + num(p);
+        when inline_word(c, first) {
+            show value + " = ptrtoint ptr %environment to i64";
+        } else {
+            show "%field" + num(p) + " = getelementptr %env" + n + ", ptr %environment, i64 0, i32 " + num(j);
+            show value + " = load " + kind(t, c[p].id) + ", ptr %field" + num(p);
+        }
+        j <- j + 1;
+        p <- c[p].next;
+    }
+    show "%res = call " + result + " @.f" + num(c[r.y].x) + "(";
+    p <- first;
+    cycle p != 0 {
+        show kind(t, c[p].id) + " %bound" + num(p);
+        p <- c[p].next;
+        when p != 0 { show ","; }
+    }
+    list <- signature.b;
+    cycle list != 0 {
+        when j > 0 { show ","; }
+        show kind(t, t[list].a) + " %arg" + num(list);
+        j <- j + 1;
+        list <- t[list].b;
+    }
+    show ")";
+    show "ret " + result + " %res";
+    show "}";
+    give 0;
+}
+
+task capture_value(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
+    bind r = c[i];
+    bind n = num(i);
+    bind lexical = r.op == "close";
+    vary code = "@.partial" + n;
+    vary env = "%env" + n;
+    vary p = c[r.y].next;
+    when lexical {
+        code <- "@.lambda" + num(r.x);
+        env <- "%env" + num(r.x);
+        p <- captures(c, r.x);
+        when c[p].op != "capture" { p <- 0; }
+    }
+    vary ptr = "null";
+    when p != 0 {
+        ptr <- "%ctx" + n;
+        when !lexical {
+            when inline_word(c, p) {
+                show ptr + " = inttoptr i64 " + val(p) + " to ptr";
+                p <- 0;
+            }
+        }
+        when p != 0 {
+            show ptr + " = call ptr @lp_env(i64 ptrtoint (ptr getelementptr (" + env + ", ptr null, i64 1) to i64))";
+        }
+    }
+    vary j = 0;
+    cycle p != 0 {
+        bind key = n + "_" + num(j);
+        bind field = "%member" + key;
+        show field + " = getelementptr " + env + ", ptr " + ptr + ", i64 0, i32 " + num(j);
+        when lexical {
+            bind d = c[p].x;
+            when s[d].lead == 268 { show "store ptr " + slot(d) + ", ptr " + field; }
+            else {
+                bind name = kind(t, c[p].id);
+                show "%held" + key + " = load " + name + ", ptr " + slot(d);
+                show "store " + name + " %held" + key + ", ptr " + field;
+            }
+            p <- p + 1;
+            when c[p].op != "capture" { p <- 0; }
+        } else {
+            show "store " + operand(t, c, p) + ", ptr " + field;
+            p <- c[p].next;
+        }
+        j <- j + 1;
+    }
+    show "%fn" + n + " = insertvalue {ptr,ptr} poison, ptr " + code + ", 0";
+    show val(i) + " = insertvalue {ptr,ptr} %fn" + n + ", ptr " + ptr + ", 1";
+    give 0;
+}
+
 task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: []i64, reuse: bool, slots: []i64) -> i64 {
     bind r = c[i];
     bind op = r.op;
@@ -573,7 +730,15 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
     when op == "cast" { give numeric::cast(dst, b, c[r.y].id, r.id); }
     when op == "string" { show dst + "getelementptr i8, ptr @s" + n + ", i64 0"; give 0; }
     when op == "function" { show dst + "ptrtoint ptr @.f" + x + " to i64"; give 0; }
-    when op == "closure" { give product(t, c, i); }
+    when sy::either(op, "close", "closure") { give capture_value(s, t, c, i); }
+    when op == "capture" {
+        bind ptr = "getelementptr %env" + num(r.z) + ", ptr %environment, i64 0, i32 " + num(r.y);
+        when s[r.x].lead == 268 {
+            show "%cell" + n + " = " + ptr;
+            show slot(r.x) + " = load ptr, ptr %cell" + n;
+        } else { show slot(r.x) + " = " + ptr; }
+        give 0;
+    }
     when op == "swap_storage" {
         bind other = val(c[r.y].next);
         show "%left" + n + " = load {ptr,i64}, ptr " + b;
@@ -583,11 +748,21 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
         show dst + "extractvalue {ptr,i64} %right" + n + ", 1";
         give 0;
     }
-    when op == "apply" {
-        show "%callee" + n + " = extractvalue {i64,i64} " + a + ", 0";
-        show "%capture" + n + " = extractvalue {i64,i64} " + a + ", 1";
-        show "%target" + n + " = inttoptr i64 %callee" + n + " to ptr";
-        show dst + "call i64 %target" + n + "(i64 %capture" + n + ", i64 " + b + ")";
+    when sy::either(op, "apply", "apply.field") {
+        vary pair = a;
+        when op == "apply.field" {
+            pair <- "%callback" + n;
+            show pair + " = extractvalue " + operand(t, c, r.x) + ", " + num(r.z);
+        }
+        show "%callee" + n + " = extractvalue {ptr,ptr} " + pair + ", 0";
+        show "%capture" + n + " = extractvalue {ptr,ptr} " + pair + ", 1";
+        show dst + "call " + name + " %callee" + n + "(ptr %capture" + n;
+        vary p = r.y;
+        cycle p != 0 {
+            show ", " + operand(t, c, p);
+            p <- c[p].next;
+        }
+        show ")";
         give 0;
     }
     when op == "call" { give invoke(t, c, i); }
@@ -674,8 +849,13 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
     bind runtime = declarations(standalone);
     vary reduction = simd_root != 0;
     bind layouts = types(s, t);
+    vary boxed = heap(len(s));
     vary i = 1;
     cycle i < len(c) {
+        when c[i].op == "task" {
+            when c[i].z == -1 { bind layout = environment(s, t[:], c, i, edit(boxed)); }
+        }
+        when c[i].op == "closure" { bind adapter = partial(t[:], c, i); }
         when c[i].op == "string" { bind done = literal(buf, c[i].x, i); }
         i <- i + 1;
     }
@@ -709,7 +889,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             } else {
                 when vectorize { when !standalone { cached <- memo::eligible(c, i); } }
                 when cached { i <- memo::begin(c, i); }
-                else { i <- begin(s, t[:], c, i, reset, reuse, target); }
+                else { i <- begin(s, t[:], c, i, reset, reuse, target, boxed[:]); }
             }
         }
         else {
@@ -718,6 +898,10 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             // the same validated pointer. Recompute on each loop-local init.
             when c[i].op == "init" {
                 bind place = c[i].x;
+                when boxed[place] != 0 {
+                    bind bytes_needed = num(t[c[i].id].width);
+                    show slot(place) + " = call ptr @lp_env(i64 " + bytes_needed + ")";
+                }
                 inputs[place] <- 0;
                 when s[place].lead == 267 {
                     when c[c[i].y].op == "input" {

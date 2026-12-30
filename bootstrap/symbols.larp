@@ -55,6 +55,7 @@ pub task global(k: text) -> bool {
 }
 
 task opens(k: text) -> bool {
+    when k == "lambda" { give true; }
     when either(k, "block", "arm") { give true; }
     when k == "module" { give true; }
     when k == "constant" { give false; }
@@ -243,6 +244,9 @@ pub task index_tree(nodes: []ast::Node, tokens: []lexer::Token, data: []i64, s: 
         s[i].fn <- s[p].fn;
         when function(s[i].kind) { s[i].fn <- i; }
         s[i].raw <- s[p].raw;
+        // The expression belongs to its enclosing function. Its parameters
+        // and body have a fresh return target and their own unsafe blocks.
+        when s[p].kind == "lambda" { s[i].fn <- p; s[i].raw <- false; }
         when s[p].kind == "control" {
             when s[p].op == 273 { s[i].raw <- true; }
         }
@@ -254,6 +258,22 @@ pub task index_tree(nodes: []ast::Node, tokens: []lexer::Token, data: []i64, s: 
         i <- i + 1;
     }
     give Ok(count);
+}
+
+pub task outer(s: []Info, node: i64) -> i64 {
+    vary fn = s[node].fn;
+    cycle s[fn].kind == "lambda" { fn <- s[fn].fn; }
+    give fn;
+}
+
+// Include transitive captures used only by nested anonymous tasks. A
+// declaration inside the subtree already has a slot in the callee.
+pub task captured(s: []Info, fn: i64, i: i64) -> i64 {
+    bind d = s[i].ref;
+    when d >= s[fn].base { give 0; }
+    when !local(s[d].kind) { give 0; }
+    when s[d].lead == 287 { give 0; }
+    give d;
 }
 
 pub task dump(s: []Info) -> i64 {

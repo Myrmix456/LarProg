@@ -43,6 +43,29 @@ task main() -> i64 {
 """
 
 
+CLOSURES = """
+task accumulator(step: i64) -> Closure {
+    vary state = 0;
+    give task(x: i64) -> i64 {
+        state <- state + step + x;
+        give state;
+    };
+}
+task main() -> i64 {
+    bind n = read();
+    bind next = accumulator(3);
+    vary i = 0;
+    vary checksum = 0;
+    cycle i < n {
+        checksum <- checksum + next(i % 7);
+        i <- i + 1;
+    }
+    show checksum;
+    give 0;
+}
+"""
+
+
 def measure(driver, work, name, source, data, expected, count):
     src = work / (name + ".larp")
     src.write_text(source, encoding="utf-8")
@@ -75,6 +98,11 @@ def main():
         work = Path(scratch).resolve()
         n = 50000
         measure(driver, work, "growth", GROWTH, f"{n}\n", n * (n - 1), args.runs)
+        n = 7000000
+        # Each step contributes to the current sum and every subsequent sum.
+        expected = sum((3 + k) * ((n - k) * (n // 7) - 7 * (n // 7) * (n // 7 - 1) // 2)
+                       for k in range(7))
+        measure(driver, work, "closures", CLOSURES, f"{n}\n", expected, args.runs)
 
 
 if __name__ == "__main__":

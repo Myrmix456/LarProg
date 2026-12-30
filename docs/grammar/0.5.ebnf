@@ -21,7 +21,7 @@ pointer = "*", ("void" | type) ;
 type_params = "[", id, {",", id}, "]" ;
 type_args = "[", type, {",", type}, "]" ;
 param = id, ":", type ;
-type = number_type | "bool" | "text" | "Closure" | pointer | name, [type_args]
+type = number_type | "bool" | "text" | "Closure", [type_args] | pointer | name, [type_args]
      | "[", type, ";", expr, "]" | ["mut"], "[", "]", type ;
 block = "{", {statement}, "}" ;
 statement = constant | name, "(", [args], ")", ";"
@@ -36,8 +36,9 @@ expr = sum, [ ("==" | "!=" | "<" | ">" | "<=" | ">="), sum ] ;
 sum = product, { ("+" | "-"), product } ;
 product = unary, { ("*" | "/" | "%"), unary } ;
 unary = ("-" | "!" | "*"), unary | "&", id | atom, {selector | "?"} ;
-selector = ".", id, ["(", [args], ")"] | "[", (expr, [":", [expr]] | ":", [expr]), "]" ;
-atom = integer | real | rune | string | "true" | "false" | "(", expr, ")"
+selector = ".", id | "(", [args], ")" | "[", (expr, [":", [expr]] | ":", [expr]), "]" ;
+lambda = "task", "(", [param, {",", param}], ")", "->", type, block ;
+atom = lambda | integer | real | rune | string | "true" | "false" | "(", expr, ")"
      | name, [[type_args], "(", [args], ")"]
  | choice_name, [type_args], ".", id, ["(", [expr], ")"]
  | "[", args, "]" ;

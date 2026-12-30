@@ -172,24 +172,35 @@ The compiler checks every requirement, including those unused in the task body. 
 
 ## Closures
 
-`closure(task_name, value)` stores a named task together with a copy of one `i64` value. The task takes two `i64` parameters and returns `i64`. The first parameter receives the capture and the second receives the argument supplied at the call site.
+An anonymous `task` is a value. Its type is `Closure[ReturnType, Arg1, ...]`, with zero to seven arguments. `Closure[i64]` takes no arguments. Plain `Closure` abbreviates `Closure[i64, i64]`.
 
 ```larp
-task add(offset: i64, v: i64) -> i64 { give offset + v; }
-task offset_by(n: i64) -> Closure { give closure(add, n); }
-task repeat(f: Closure, n: i64) -> i64 { give f(f(n)); }
+record Counter { bump: Closure; read_now: Closure[i64]; }
 
+task counter(start: i64) -> Counter {
+    vary state = start;
+    bind bump = task(delta: i64) -> i64 {
+        state <- state + delta;
+        give state;
+    };
+    bind read_now = task() -> i64 { give state; };
+    give Counter(bump, read_now);
+}
 task main() -> i64 {
-    vary seed = 7;
-    bind inc = closure(add, seed);
-    seed <- 99;
-    show inc(3);
-    show repeat(offset_by(-2), 14);
+    bind a = counter(10);
+    bind b = counter(0);
+    show a.bump(4);
+    show a.read_now();
+    show b.read_now();
     give 0;
 }
 ```
 
-Both calls print `10`. The first uses the original value of `seed`. The second calls a returned closure twice after `offset_by` has exited. Use a local binding or a parameter to invoke a `Closure`. Choose a name distinct from any visible task, since named tasks take precedence. The compiler rejects incompatible capture types and task signatures with `E427`. The current interface supports one by-value capture and one call argument.
+This prints `14`, `14`, `0`. Both callbacks from the first call see the same mutable cell, including after `counter` returns. Each invocation and each loop-local declaration creates independent state. A `bind` or parameter is captured by value. Copies of the resulting closure share its environment. Captures can include text, records, fixed arrays and other closures. Heap owners, borrowed views, growable handles and raw pointers cannot escape into a closure (`E430`).
+
+For partial application, `closure(add, 2)` binds the first argument of a named task by value. Supply more leading arguments to bind more parameters, or use `closure(add)` to turn the entire task into a callable. Arguments and results are checked statically. The compact single-`i64` form remains available to the C seed. Use the self-hosted compiler for anonymous tasks and general signatures.
+
+Environments and shared cells use the current thread's region. They survive their defining stack frame and are reclaimed with the region. Avoid accumulating long-lived captures in a tight loop. Tasks that need an allocated environment require a hosted target. See the [executable examples](../tests/integration/closures.py) for generic factories, chained calls and callbacks stored in vectors.
 
 ## Thread-backed futures
 

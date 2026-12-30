@@ -43,6 +43,14 @@ task freestanding(s: []symbols::Info, code: []mir::Inst) -> Result[i64, lexer::I
         bind row = code[i];
         bind k = row.op;
         when k == "extern" { give Err(symbols::problem(s, row.node, 387)); }
+        when k == "capture" { give Err(symbols::problem(s, row.node, 388)); }
+        when k == "closure" {
+            bind first = code[row.y].next;
+            when first != 0 {
+                when code[first].next != 0 { give Err(symbols::problem(s, row.node, 388)); }
+                when code[first].id != types::Int { give Err(symbols::problem(s, row.node, 388)); }
+            }
+        }
         when symbols::either(k, "heap", "arena") { give Err(symbols::problem(s, row.node, 388)); }
         when symbols::either(k, "alloc", "allocator") { give Err(symbols::problem(s, row.node, 388)); }
         when symbols::either(k, "read", "input") { give Err(symbols::problem(s, row.node, 389)); }

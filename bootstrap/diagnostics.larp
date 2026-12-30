@@ -133,7 +133,8 @@ task explain(code: i64) -> Message {
     when code == 424 { give Message("foreign call outside unsafe", "verify the C contract and use an unsafe block"); }
     when code == 425 { give Message("invalid trait constraint", "use a declared trait on a generic task parameter"); }
     when code == 426 { give Message("trait requirements not met", "check the record fields and receiver task signatures"); }
-    when code == 427 { give Message("invalid closure", "capture an i64 with a task accepting two i64 values and returning i64"); }
+    when code == 427 { give Message("invalid closure", "check the task signature and the types of its bound arguments"); }
+    when code == 430 { give Message("capture would escape local storage", "capture an owned value, not a pointer, heap owner or borrowed view"); }
     when code == 428 { give Message("freestanding: unsupported output type", "show i64, bool or text, or use a hosted build"); }
     when code == 429 { give Message("invalid growable borrow", "pass grow(owner) for a mutable heap binding to a Grow[T] parameter"); }
     when code == 501 { give Message("cyclic import", "remove the dependency cycle"); }

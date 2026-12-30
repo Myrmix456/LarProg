@@ -154,6 +154,19 @@ task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64
     bind k = s[i].kind;
     bind pos = s[i].pos;
     bind a = s[i].child;
+    when k == "lambda" {
+        vary node = s[i].base;
+        cycle node < i {
+            bind slot = sy::captured(s, i, node);
+            when slot != 0 {
+                bind tag = t[s[slot].ty].tag;
+                when tag >= ty::Slice { give Err(sy::problem(s, node, 430)); }
+                when tag == ty::Pointer { give Err(sy::problem(s, node, 430)); }
+                bind ok = access(s, t, state, active, slot, node, s[slot].lead == 268)?;
+            }
+            node <- node + 1;
+        }
+    }
     when k == "name" {
         bind d = s[i].ref;
         when sy::local(s[d].kind) {
@@ -329,7 +342,9 @@ task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, b
             when branch { last <- a; }
             vary j = s[last].base;
             cycle j <= last {
-                bind checked = inspect(s, t, state[:], active[:], j, last)?;
+                when s[j].fn == s[block].fn {
+                    bind checked = inspect(s, t, state[:], active[:], j, last)?;
+                }
                 j <- j + 1;
             }
             when branch { bind joined = branches(s, t, state, active, i)?; }
@@ -343,6 +358,14 @@ task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, b
 }
 
 pub task check_body(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, fn: i64) -> Result[i64, lexer::Issue] {
+    vary child = s[fn].base;
+    cycle child < fn {
+        when s[child].kind == "lambda" {
+            bind nested = s[semantic::return_node(s, child)].next;
+            bind checked = walk(s, t, state, active, nested)?;
+        }
+        child <- child + 1;
+    }
     bind body = s[semantic::return_node(s, fn)].next;
     give walk(s, t, state, active, body);
 }

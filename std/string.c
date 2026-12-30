@@ -51,6 +51,13 @@ static char *reserve_text(size_t n) {
   p->data[n] = 0;
   return p->data;
 }
+// Environment records and shared variable cells use the same region as
+// returned text. The block header leaves data pointer-aligned.
+void *lp_env(int64_t bytes) {
+  if (bytes < 0)
+    fail("invalid closure size");
+  return reserve_text((size_t)bytes);
+}
 static int valid_text(const char *p) {
   while (*p)
     if (decode_utf8(&p) < 0)

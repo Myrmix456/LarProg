@@ -173,6 +173,18 @@ task primary(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[
     bind base = out[0].base;
     vary j = i;
     bind k = t[j].kind;
+    when k == Task {
+        j <- need(t, j + 1, Left)?;
+        when t[j].kind != Right {
+            j <- parameter(t, out, j, depth + 1, false)?;
+            cycle t[j].kind == Comma { j <- parameter(t, out, j + 1, depth + 1, false)?; }
+        }
+        j <- need(t, j, Right)?;
+        j <- need(t, j, Arrow)?;
+        j <- typ(t, out, j, depth + 1)?;
+        j <- block(t, out, j, depth + 1)?;
+        give Ok(emit(out, "lambda", i, i, j, base));
+    }
     when one(k, True, False, lexer::String) {
         give Ok(emit(out, "literal", i, i, i + 1, base));
     }
@@ -204,7 +216,9 @@ task primary(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[
     when t[j].kind == Open {
         bind after = after_brackets(t, j);
         bind next = t[after].kind;
-        when next == Left { j <- type_args(t, out, j, depth + 1)?; }
+        when next == Left {
+            when t[j + 1].kind != lexer::Number { j <- type_args(t, out, j, depth + 1)?; }
+        }
         // xs[i].field defaults to indexing. A payload constructor
         // Type[T].Case(value) is unambiguous in this grammar.
         vary specialized = next == Dot;
@@ -235,31 +249,41 @@ task expr(t: []lexer::Token, out: mut []Event, i: i64, depth: i64, minimum: i64)
     bind base = out[0].base;
     vary j = i;
     j <- primary(t, out, j, depth + 1)?;
-    cycle one(t[j].kind, Dot, Open, Try) {
-        bind op = j;
-        j <- j + 1;
-        when t[op].kind == Try {
-            j <- emit(out, "try", i, op, j, base);
+    vary postfix = true;
+    cycle postfix {
+        when t[j].kind == Left {
+            bind start = j;
+            j <- arguments(t, out, j, depth + 1)?;
+            j <- emit(out, "apply", i, start, j, base);
         } else {
-            when t[op].kind == Dot {
-                j <- need(t, j, Id)?;
-                when t[j].kind == Left {
-                    j <- arguments(t, out, j, depth + 1)?;
-                    j <- emit(out, "variant", i, op + 1, j, base);
+            postfix <- one(t[j].kind, Dot, Open, Try);
+            when postfix {
+                bind op = j;
+                j <- j + 1;
+                when t[op].kind == Try {
+                    j <- emit(out, "try", i, op, j, base);
                 } else {
-                    j <- emit(out, "field", i, op + 1, j, base);
-                }
-            } else {
-                when t[j].kind != Colon { j <- expr(t, out, j, depth + 1, 1)?; }
-                when t[j].kind == Colon {
-                    bind colon = j;
-                    j <- j + 1;
-                    when t[j].kind != Close { j <- expr(t, out, j, depth + 1, 1)?; }
-                    j <- need(t, j, Close)?;
-                    j <- emit(out, "slice", i, colon, j, base);
-                } else {
-                    j <- need(t, j, Close)?;
-                    j <- emit(out, "index", i, op, j, base);
+                    when t[op].kind == Dot {
+                        j <- need(t, j, Id)?;
+                        when t[j].kind == Left {
+                            j <- arguments(t, out, j, depth + 1)?;
+                            j <- emit(out, "variant", i, op + 1, j, base);
+                        } else {
+                            j <- emit(out, "field", i, op + 1, j, base);
+                        }
+                    } else {
+                        when t[j].kind != Colon { j <- expr(t, out, j, depth + 1, 1)?; }
+                        when t[j].kind == Colon {
+                            bind colon = j;
+                            j <- j + 1;
+                            when t[j].kind != Close { j <- expr(t, out, j, depth + 1, 1)?; }
+                            j <- need(t, j, Close)?;
+                            j <- emit(out, "slice", i, colon, j, base);
+                        } else {
+                            j <- need(t, j, Close)?;
+                            j <- emit(out, "index", i, op, j, base);
+                        }
+                    }
                 }
             }
         }

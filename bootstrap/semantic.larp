@@ -140,6 +140,10 @@ task flow(s: []sy::Info, i: i64) -> Result[bool, lexer::Issue] {
         bind result = return_node(s, i);
         when !s[s[result].next].stops { give Err(sy::problem(s, i, 314)); }
     }
+    when k == "lambda" {
+        bind result = return_node(s, i);
+        when !s[s[result].next].stops { give Err(sy::problem(s, i, 314)); }
+    }
     when k == "discard" {
         when s[s[a].ref].kind != "extern" { give Err(sy::problem(s, i, 381)); }
     }
