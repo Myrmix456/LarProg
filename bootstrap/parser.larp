@@ -313,6 +313,11 @@ task statement(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Resul
     vary j = i;
     bind k = t[j].kind;
     j <- j + 1;
+    // Contextual words preserve old identifiers in every expression.
+    // The symbol pass has the spelling and validates break/continue.
+    when k == Id {
+        when t[j].kind == Semi { give Ok(emit(out, "transfer", i, i, j + 1, base)); }
+    }
     when one(k, When, Cycle, Unsafe) {
         when k != Unsafe { j <- expr(t, out, j, depth + 1, 1)?; }
         j <- block(t, out, j, depth + 1)?;

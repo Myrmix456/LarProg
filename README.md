@@ -105,6 +105,7 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | Constants | Compile-time constant evaluation |
 | Choice types | Algebraic variants with associated payloads |
 | Pattern matching | Structured and exhaustive variant analysis |
+| Loop control | [`break` and `continue`](examples/loop_control.larp) with cleanup of iteration-local owners |
 | Error propagation | Explicit result handling through the `?` operator |
 | Slices | Access to contiguous memory without unnecessary copying |
 | Typed memory | Heap allocations, arenas, and memory pools |
@@ -145,6 +146,26 @@ LarProg
 ```
 
 The import gives `std.collections` the local name `seq`. The call to `reverse[i64]` borrows the array exclusively for the duration of the call and returns its length. The expression `data[:count]` then creates a read-only view over those same elements. To observe the mutation, add `show data[0];` after the call to `reverse`. It prints `10`.
+
+### Loop control
+
+`cycle` checks its condition before each iteration. Use `continue;` to skip a reading and `break;` to stop at the end of a batch.
+
+```larp
+bind readings = [3, -1, 4, 5, 0, 100];
+vary i = 0;
+vary total = 0;
+cycle i < len(readings) {
+    bind value = readings[i];
+    i <- i + 1;
+    when value == 0 { break; }
+    when value < 0 { continue; }
+    total <- total + value;
+}
+show total;
+```
+
+Run [the complete example](examples/loop_control.larp) with `larc run examples/loop_control.larp`. It prints `12`. Both transfers target the innermost loop in the current task. On either path, the compiler releases resources owned by scopes being left. A `continue` must preserve the ownership state at loop entry. After a `break`, an outer value can be used only if it remains live on every exit path.
 
 ## Compiler Architecture
 

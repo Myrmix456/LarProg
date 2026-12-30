@@ -25,6 +25,7 @@ type = number_type | "bool" | "text" | "Closure", [type_args] | pointer | name, 
      | "[", type, ";", expr, "]" | ["mut"], "[", "]", type ;
 block = "{", {statement}, "}" ;
 statement = constant | name, "(", [args], ")", ";"
+ | ("break" | "continue"), ";"
  | ("bind" | "vary"), id, [":", type], "=", expr, ";"
  | ("*", id | id, {selector}), "<-", expr, ";"
  | ("give" | "show" | "free"), expr, ";"

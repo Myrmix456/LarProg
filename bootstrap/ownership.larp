@@ -334,7 +334,7 @@ task declare(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64
 
 // Branch-local owners are popped at block exit. Snapshot only slots that
 // were live in the enclosing scope. A returning path has no successor.
-task branches(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, i: i64) -> Result[i64, lexer::Issue] {
+task branches(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, i: i64, entry: []i64, exits: mut []i64) -> Result[i64, lexer::Issue] {
     bind pos = s[i].pos;
     bind first = s[s[i].child].next;
     bind count = active[0];
@@ -346,16 +346,22 @@ task branches(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i6
         merged[j] <- before[j];
         j <- j + 1;
     }
-    vary falls = false;
-    when s[i].op == 270 { falls <- s[first].next == 0; }
+    // A cycle can execute zero times. Merge every break into this
+    // incoming path, independently of whether the body falls through.
     bind loop = s[i].op == 272;
+    vary falls = loop;
+    when s[i].op == 270 { falls <- s[first].next == 0; }
     vary arm = first;
     cycle arm != 0 {
         vary body = arm;
         when s[arm].kind == "arm" {
             body <- semantic::skip(s, s[arm].child, "payload");
         }
-        bind checked = walk(s, t, state, active, body)?;
+        when loop {
+            bind checked = walk(s, t, state, active, body, before[:], edit(merged))?;
+        } else {
+            bind checked = walk(s, t, state, active, body, entry, exits)?;
+        }
         j <- 1;
         cycle j <= count {
             bind slot = active[j];
@@ -380,7 +386,7 @@ task branches(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i6
     give Ok(0);
 }
 
-task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, block: i64) -> Result[i64, lexer::Issue] {
+task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, block: i64, entry: []i64, exits: mut []i64) -> Result[i64, lexer::Issue] {
     bind saved = active[0];
     vary i = s[block].child;
     cycle i != 0 {
@@ -388,7 +394,7 @@ task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, b
         bind a = s[i].child;
         bind branch = sy::either(k, "control", "match");
         when s[i].op == 273 {
-            bind checked = walk(s, t, state, active, a)?;
+            bind checked = walk(s, t, state, active, a, entry, exits)?;
         } else {
             vary last = i;
             when branch { last <- a; }
@@ -399,7 +405,19 @@ task walk(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64, b
                 }
                 j <- j + 1;
             }
-            when branch { bind joined = branches(s, t, state, active, i)?; }
+            when k == "transfer" {
+                // A continue reaches the same header as ordinary fallthrough.
+                // A break can consume an outer owner on just this exit.
+                vary slot = 1;
+                cycle slot < len(entry) {
+                    when state[active[slot]].status != entry[slot] {
+                        when s[i].word == "continue" { give Err(sy::problem(s, i, 423)); }
+                        exits[slot] <- Maybe;
+                    }
+                    slot <- slot + 1;
+                }
+            }
+            when branch { bind joined = branches(s, t, state, active, i, entry, exits)?; }
             when k == "binding" { bind slot = declare(s, t, state, active, i)?; }
             when s[i].op == 281 { bind consumed = consume(s, t, state, active[:], a)?; }
         }
@@ -425,16 +443,18 @@ pub task check_body(s: []sy::Info, t: []ty::Type, state: mut []State, active: mu
         }
         node <- node + 1;
     }
+    bind entry = [0];
+    vary exits = [0];
     vary child = s[fn].base;
     cycle child < fn {
         when s[child].kind == "lambda" {
             bind nested = s[semantic::return_node(s, child)].next;
-            bind checked = walk(s, t, state, active, nested)?;
+            bind checked = walk(s, t, state, active, nested, entry[:], edit(exits))?;
         }
         child <- child + 1;
     }
     bind body = s[semantic::return_node(s, fn)].next;
-    give walk(s, t, state, active, body);
+    give walk(s, t, state, active, body, entry[:], edit(exits));
 }
 
 pub task check(s: []sy::Info, t: []ty::Type) -> Result[i64, lexer::Issue] {

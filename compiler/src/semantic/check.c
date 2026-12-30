@@ -492,16 +492,28 @@ static void initialize(Node *n) {
                           n->spec ? n->type : I64, n->t);
 }
 static bool statements(Node *n);
+typedef struct {
+  int count;
+  unsigned char *entry, *exits;
+} LoopState;
+static LoopState loop;
+
 // Each arm starts from the same incoming state. Returning arms have no
 // successor. A loop back edge must preserve all owners from outside the loop.
 static bool branch(Node *n) {
   const int size = count;
-  unsigned char *snapshot = malloc((size_t)size * 2 + 1);
+  unsigned char *snapshot = malloc((size_t)size * (n->op == CYCLE ? 3 : 2) + 1);
   if (!snapshot)
     FAIL(n->t, 347, "out of compiler memory", "reduce nesting");
   unsigned char *left = snapshot + size;
   for (int i = 0; i < size; i++)
     snapshot[i] = locals[i]->life;
+  LoopState parent = loop;
+  if (n->op == CYCLE) {
+    loop = (LoopState){size, snapshot, left + size};
+    // The test may fail before the loop body runs.
+    memcpy(loop.exits, snapshot, (size_t)size);
+  }
   bool stop_left = statements(n->b);
   for (int i = 0; i < size; i++) {
     left[i] = locals[i]->life;
@@ -509,10 +521,13 @@ static bool branch(Node *n) {
     if (n->op == CYCLE && !stop_left && left[i] != snapshot[i]) {
       free(snapshot);
       FAIL(n->t, 423, "loop would consume an outer owner",
-           "create the owner in the loop or return after consuming it");
+           "create the owner in the loop or exit with break or give after consuming it");
     }
   }
   if (n->op == CYCLE) {
+    for (int i = 0; i < size; ++i)
+      locals[i]->life = loop.exits[i];
+    loop = parent;
     free(snapshot);
     return false;
   }
@@ -589,7 +604,7 @@ static bool statements(Node *n) {
   bool done = false;
   for (; n; n = n->next) {
     if (done)
-      FAIL(n->t, 309, "unreachable statement", "remove code after give");
+      FAIL(n->t, 309, "unreachable statement", "remove code after give, break or continue");
     if (n->op == DISCARD)
       n->a->statement = true;
     if (n->op == LP_CONST) {
@@ -607,6 +622,21 @@ static bool statements(Node *n) {
     else if (n->a)
       expression(n->a, 0);
     switch (n->op) {
+    case LP_BREAK:
+    case LP_CONTINUE:
+      if (!loop.entry)
+        FAIL(n->t, 432, "loop control outside cycle",
+             "use break or continue inside a cycle in this task");
+      for (int i = 0; i < loop.count; ++i) {
+        if (locals[i]->life == loop.entry[i])
+          continue;
+        if (n->op == LP_CONTINUE)
+          FAIL(n->t, 423, "loop would consume an outer owner",
+               "create the owner in the loop or exit with break or give after consuming it");
+        loop.exits[i] = MAYBE_CONSUMED;
+      }
+      done = true;
+      break;
     case DISCARD:
       if (n->a->op != CALL || n->a->abi != LP_EXTERN)
         FAIL(n->t, 381, "unused expression", "bind or handle the result");
@@ -690,6 +720,7 @@ bool builtin(Token t) {
 }
 Node *analyze(Node *list) { return analyze_unit(list, false); }
 Node *analyze_unit(Node *list, bool library) {
+  loop = (LoopState){0};
   if (!list && !library)
     FAIL(tokens[0], 313, "missing entry point", "define task main() -> i64");
   dynamic_text = escaping_text = false;

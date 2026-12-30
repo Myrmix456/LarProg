@@ -119,6 +119,10 @@ static int address(Node *n) {
 // A consumed slot is zeroed on that path, so cleanup after a join is safe.
 static Node *owners[LIMIT];
 static int owned, task_mark;
+typedef struct {
+  int header, exit, base, mark;
+} LoopTarget;
+static LoopTarget loop;
 static void cleanup(int base) {
   for (int j = owned - 1; j >= base; j--)
     if (owners[j])
@@ -164,6 +168,13 @@ static bool lower_match(Node *n) {
 static bool lower_body(Node *n) {
   for (; n; n = n->next) {
     int op = n->op;
+    if (op == LP_BREAK || op == LP_CONTINUE) {
+      cleanup(loop.base);
+      if (loop.mark)
+        emit(TEXT_RESET, loop.mark, 0, 0, 0);
+      emit(JUMP, op == LP_BREAK ? loop.exit : loop.header, 0, 0, 0);
+      return true;
+    }
     if (op == DISCARD) {
       value(n->a);
       continue;
@@ -193,7 +204,11 @@ static bool lower_body(Node *n) {
         emit(TEXT_RESET, mark, 0, 0, 0);
       emit(BR, cond, yes, no, 0);
       emit(LABEL, yes, 0, 0, 0);
+      LoopTarget parent = loop;
+      if (op == CYCLE)
+        loop = (LoopTarget){test, no, owned, 0};
       bool l = lower_block(n->b);
+      loop = parent;
       if (!l)
         emit(JUMP, op == CYCLE ? test : end, 0, 0, 0);
       emit(LABEL, no, 0, 0, 0);
@@ -259,7 +274,13 @@ static bool lower_block(Node *n) {
   int mark = dynamic_text && !escaping_text && n && !exports_text(n)
                  ? emit(TEXT_MARK, 0, 0, 0, 0)
                  : 0;
+  // Use the outermost safe mark inside this iteration. A nested arm
+  // cannot reset text assigned into a surviving outer binding.
+  int parent_mark = loop.mark;
+  if (loop.header && !loop.mark)
+    loop.mark = mark;
   bool done = lower_body(n);
+  loop.mark = parent_mark;
   if (!done) {
     cleanup(base);
     if (mark)
@@ -271,6 +292,7 @@ static bool lower_block(Node *n) {
 void lower(Node *list) {
   length = 1;
   labels = 0;
+  loop = (LoopTarget){0};
   for (Node *f = list; f; f = f->next) {
     int task = emit(TASK, f->id, 0, 0, f->type);
     ir[task].abi = f->abi;

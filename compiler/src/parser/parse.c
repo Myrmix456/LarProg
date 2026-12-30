@@ -356,7 +356,12 @@ static Node *block(void) {
     Node *n;
     if (eat(LP_CONST))
       n = parse_constant(false);
-    else if (eat(LP_MATCH)) {
+    else if (t.k == ID && tokens[at + 1].k == ';' &&
+             ((t.len == 5 && !memcmp(source + t.pos, "break", 5)) ||
+              (t.len == 8 && !memcmp(source + t.pos, "continue", 8)))) {
+      n = node(t.len == 5 ? LP_BREAK : LP_CONTINUE, t);
+      at += 2;
+    } else if (eat(LP_MATCH)) {
       n = node(LP_MATCH, t);
       n->a = expr(1);
       need('{', "expected match arms");

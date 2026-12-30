@@ -230,6 +230,7 @@ Run `python benchmarks/features.py build/compiler/larc --runs 7` with the self-h
 | `closures` | Call a returned closure with shared mutable state 7,000,000 times and sum its results | 146999993000000 |
 | `async_io` | Submit 64 batches of 32 reads of a 4 KiB UTF-8 file, summing byte and scalar counts | 14680064 |
 | `registry` | Resolve 24 transitive packages with three releases each and verify the selected versions using `larc update` | 24 |
+| `control` | Sum six million integers, skipping multiples of three with `continue` and exiting with `break` | 12000000000000 |
 | `upload` | POST a 4 KiB UTF-8 body 32 times to a loopback HTTP server, verifying each echo | 131072 |
 
 The file workload uses a warm filesystem cache and includes pool startup and shutdown. It measures the application path through the I/O API. It does not measure uncached disk throughput.

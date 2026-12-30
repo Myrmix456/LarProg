@@ -76,7 +76,9 @@ enum {
   ADDRESS,
   FIELD_PTR,
   WRITE,
-  DISCARD
+  DISCARD,
+  LP_BREAK,
+  LP_CONTINUE
 };
 typedef struct Node Node;
 enum { LIVE, CONSUMED, MAYBE_CONSUMED };

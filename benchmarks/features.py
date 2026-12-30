@@ -107,6 +107,23 @@ task main() -> i64 {
 """
 
 
+CONTROL = """
+task main() -> i64 {
+    bind n = read();
+    vary i = 0;
+    vary total = 0;
+    cycle true {
+        i <- i + 1;
+        when i > n { break; }
+        when i % 3 == 0 { continue; }
+        total <- total + i;
+    }
+    show total;
+    give 0;
+}
+"""
+
+
 UPLOAD = """
 use std.http;
 use std.fs;
@@ -228,6 +245,10 @@ def main():
             finally:
                 server.shutdown()
         registry(driver, work, args.runs)
+        n = 6000000
+        d = n // 3
+        expected = n * (n + 1) // 2 - 3 * d * (d + 1) // 2
+        measure(driver, work, "control", CONTROL, f"{n}\n", expected, args.runs)
 
 
 if __name__ == "__main__":

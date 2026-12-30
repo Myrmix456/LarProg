@@ -93,10 +93,22 @@ pub task return_node(s: []sy::Info, fn: i64) -> i64 {
     give skip(s, skip(s, s[fn].child, "generic"), "parameter");
 }
 
+task enclosing_loop(s: []sy::Info, i: i64) -> Result[i64, lexer::Issue] {
+    when !sy::either(s[i].word, "break", "continue") { give Err(sy::problem(s, i, 202)); }
+    vary p = s[i].parent;
+    cycle p != s[i].fn {
+        when p == 0 { give Err(sy::problem(s, i, 432)); }
+        when s[p].kind == "control" { when s[p].op == 272 { give Ok(p); } }
+        p <- s[p].parent;
+    }
+    give Err(sy::problem(s, i, 432));
+}
+
 task flow(s: []sy::Info, i: i64) -> Result[bool, lexer::Issue] {
     bind k = s[i].kind;
     bind a = s[i].child;
     when k == "action" { give Ok(s[i].op == 269); }
+    when k == "transfer" { give Ok(true); }
     when k == "block" {
         vary item = a;
         vary done = false;
@@ -185,6 +197,10 @@ pub task analyze(s: mut []sy::Info, root: i64, library: bool) -> Result[i64, lex
             bind target = link(s[:], i)?;
             s[i].ref <- target;
             when target != 0 { references <- references + 1; }
+        }
+        when k == "transfer" {
+            bind loop = enclosing_loop(s[:], i)?;
+            s[i].ref <- loop;
         }
         bind stop = flow(s[:], i)?;
         s[i].stops <- stop;

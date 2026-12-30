@@ -1,0 +1,15 @@
+// Ignore negative readings. Zero terminates the current batch.
+task main() -> i64 {
+    bind readings = [3, -1, 4, 5, 0, 100];
+    vary i = 0;
+    vary total = 0;
+    cycle i < len(readings) {
+        bind value = readings[i];
+        i <- i + 1;
+        when value == 0 { break; }
+        when value < 0 { continue; }
+        total <- total + value;
+    }
+    show total;
+    give 0;
+}

@@ -25,7 +25,7 @@ task explain(code: i64) -> Message {
     when code == 306 { give Message("unexpected argument", "use read()"); }
     when code == 307 { give Message("unknown task", "define the task in this file"); }
     when code == 308 { give Message("argument count mismatch", "check task signature"); }
-    when code == 309 { give Message("unreachable statement", "remove code after give"); }
+    when code == 309 { give Message("unreachable statement", "remove code after give, break or continue"); }
     when code == 310 { give Message("cannot show pointer", "show its value inside unsafe"); }
     when code == 311 { give Message("reserved task", "choose a non-builtin name"); }
     when code == 312 { give Message("duplicate task", "rename task"); }
@@ -129,7 +129,7 @@ task explain(code: i64) -> Message {
     when code == 420 { give Message("source exclusively borrowed", "use the mutable slice until the block ends"); }
     when code == 421 { give Message("cannot edit text", "use a mutable array or buffer"); }
     when code == 422 { give Message("nested slice is read-only", "edit the source directly"); }
-    when code == 423 { give Message("loop would consume an outer owner", "create the owner in the loop or return after consuming it"); }
+    when code == 423 { give Message("loop would consume an outer owner", "create the owner in the loop or exit with break or give after consuming it"); }
     when code == 424 { give Message("foreign call outside unsafe", "verify the C contract and use an unsafe block"); }
     when code == 425 { give Message("invalid trait constraint", "use a declared trait on a generic task parameter"); }
     when code == 426 { give Message("trait requirements not met", "check the record fields and receiver task signatures"); }
@@ -138,6 +138,7 @@ task explain(code: i64) -> Message {
     when code == 429 { give Message("invalid growable borrow", "pass grow(owner) for a mutable heap binding to a Grow[T] parameter"); }
     when code == 430 { give Message("capture would escape local storage", "capture a copyable value instead of a pointer, heap owner or borrowed view"); }
     when code == 431 { give Message("callback may access borrowed capture", "end the view of shared mutable data before invoking or passing a callback"); }
+    when code == 432 { give Message("loop control outside cycle", "use break or continue inside a cycle in this task"); }
     when code == 501 { give Message("cyclic import", "remove the dependency cycle"); }
     when code == 502 { give Message("module limit", "use fewer than 128 dependencies"); }
     when code == 503 { give Message("cannot read module", "check the file path and read permissions"); }
