@@ -4,10 +4,6 @@ use lexer;
 use parser;
 use ast;
 
-pub const MaxFiles = 128;
-pub const TokenSlots = 98304 + MaxFiles;
-pub const NodeSlots = 3 * TokenSlots;
-
 // Units use one-based indices. Tokens and bytes share graph-wide arenas.
 // first..root is the inclusive node interval for one file.
 pub record Unit {
@@ -20,6 +16,31 @@ pub record Unit {
 }
 pub record Size { files: i64; bytes_used: i64; tokens: i64; nodes: i64; }
 pub record Error { path: text; code: i64; pos: i64; }
+
+// The C seed cannot resize a live owner. Retry the load in fresh, scoped
+// arenas only when a capacity runs out. Syntax errors never trigger retries.
+// Bound growth before multiplication, including the per-token node budget.
+pub task initial() -> Size { give Size(32, 262144, 32768, 0); }
+
+pub task expand(current: Size, issue: Error) -> Size {
+    vary next = current;
+    when issue.code == 502 {
+        when current.files < 16384 { next.files <- current.files * 2; give next; }
+    }
+    when issue.code == 101 {
+        when issue.pos <= 67108864 {
+            when current.bytes_used < 67108864 {
+                next.bytes_used <- current.bytes_used * 2;
+                cycle next.bytes_used < issue.pos { next.bytes_used <- next.bytes_used * 2; }
+                give next;
+            }
+        }
+    }
+    when issue.code == 105 {
+        when current.tokens < 4194304 { next.tokens <- current.tokens * 2; give next; }
+    }
+    give Size(0, 0, 0, 0);
+}
 
 pub task empty() -> Unit { give Unit("", "", 0, 0, 0, 0); }
 
@@ -98,15 +119,13 @@ task relocate(nodes: mut []ast::Node, base: i64, total: i64, offset: i64) -> i64
     give base + total;
 }
 
-task append_file(s: text, index: i64, used: Size, data: mut []i64, tokens: mut []lexer::Token, nodes: mut []ast::Node) -> Result[Size, lexer::Issue] {
+task append_file(s: text, used: Size, data: mut []i64, tokens: mut []lexer::Token, nodes: mut []ast::Node) -> Result[Size, lexer::Issue] {
     bind start = used.bytes_used;
     bind end = start + bytes(s);
-    when end > lexer::MaxBytes { give Err(lexer::issue(101, 0)); }
     bind written = source::unpack(s, edit(data[start:end]));
     vary strings = heap(written);
     bind at = used.tokens;
     bind count = lexer::scan(data[start:end], edit(tokens[at:]), edit(strings))?;
-    when at + count + 1 - index > TokenSlots - MaxFiles { give Err(lexer::issue(105, 0)); }
     bind stop = at + count + 1;
     vary events = heap[parser::Event](3 * (count + 1), parser::empty());
     bind total = parser::parse(tokens[at:stop], data[start:end], edit(events))?;
@@ -155,7 +174,7 @@ task imports(dir: text, library: text, index: i64, count: i64, units: mut []Unit
         bind path = import_path(dir, library, data, t, n)?;
         vary id = find_unit(units[:], files, path);
         when id == 0 {
-            when files >= MaxFiles { give Err(lexer::issue(502, alias.pos)); }
+            when files + 1 >= len(units) { give Err(lexer::issue(502, alias.pos)); }
             files <- files + 1;
             id <- files;
             units[id] <- Unit(path, "", 0, 0, 0, 0);
@@ -168,8 +187,8 @@ task imports(dir: text, library: text, index: i64, count: i64, units: mut []Unit
 
 // Explicit DFS stack keeps deep import graphs off the native call stack.
 task sort_units(units: mut []Unit, nodes: []ast::Node, t: []lexer::Token) -> Result[i64, Error] {
-    vary stack = heap(MaxFiles + 1);
-    vary cursor = heap(MaxFiles + 1);
+    vary stack = heap(len(units));
+    vary cursor = heap(len(units));
     vary depth = 1;
     vary order = 0;
     stack[1] <- 1;
@@ -243,10 +262,6 @@ task resolve(unit: Unit, units: []Unit, nodes: mut []ast::Node, t: []lexer::Toke
 }
 
 pub task load(entry: text, library: text, units: mut []Unit, nodes: mut []ast::Node, t: mut []lexer::Token, data: mut []i64) -> Result[Size, Error] {
-    when len(units) <= MaxFiles { give Err(Error(entry, 502, 0)); }
-    when len(nodes) < NodeSlots { give Err(Error(entry, 204, 0)); }
-    when len(t) < TokenSlots { give Err(Error(entry, 105, 0)); }
-    when len(data) < lexer::MaxBytes { give Err(Error(entry, 101, 0)); }
     nodes[0] <- ast::empty();
     bind dir = directory(entry);
     units[1] <- Unit(entry, "", 0, 0, 0, 0);
@@ -261,13 +276,13 @@ pub task load(entry: text, library: text, units: mut []Unit, nodes: mut []ast::N
         bind s = input_file.contents;
         units[i].raw <- start;
         units[i].contents <- s;
-        when start + bytes(s) > len(data) { give Err(Error(path, 101, 0)); }
+        when start + bytes(s) + 1 > len(data) { give Err(Error(path, 101, start + bytes(s) + 1)); }
         when input_file.status != 0 {
             bind pos = source::unpack(s, edit(data[start:]));
             when input_file.status == 3 { give Err(Error(path, 102, pos)); }
             give Err(Error(path, 107, pos));
         }
-        match append_file(s, i, used, data, t, nodes) {
+        match append_file(s, used, data, t, nodes) {
             Ok(size) { used <- size; }
             Err(problem) { give Err(Error(path, problem.code, problem.pos)); }
         }

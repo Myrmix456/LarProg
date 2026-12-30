@@ -1,11 +1,11 @@
 use symbols as sy;
 use lexer;
 
-// The first half mirrors the byte offsets of decoded literals. Concatenations
-// share the remaining storage, with slot zero holding the next free offset.
-pub const Capacity = 2097154;
+// Literals mirror byte offsets in the current graph. Concatenations start
+// after the final byte, independently of the seed lexer's input limits.
+pub const Extra = 1048577;
 pub task decode(data: []i64, tokens: []lexer::Token, strings: mut []i64) -> i64 {
-    strings[0] <- lexer::MaxBytes + 1;
+    strings[0] <- len(data) + 1;
     vary i = 0;
     cycle i < len(tokens) {
         bind token = tokens[i];

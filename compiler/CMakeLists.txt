@@ -27,7 +27,7 @@ foreach(suite integration/profiling integration/benchmarks integration/vectors i
         integration/containers integration/web_client integration/http_bodies integration/packages integration/registry integration/regex
         integration/stream integration/sqlite integration/gui integration/run integration/concurrency
         integration/futures integration/interfaces integration/record_abi
-        integration/growth integration/closures integration/aio integration/loop_control
+        integration/growth integration/closures integration/aio integration/loop_control integration/incremental
         integration/differential fuzz/smoke)
  larprog_test(${suite} "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
 endforeach()

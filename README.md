@@ -1255,13 +1255,23 @@ LarProg/
 
 LarProg remains under active experimental development.
 
-These limits apply to the current toolchain.
+The default compiler grows its source, module, token and syntax arenas on demand.
+The ceilings below are safety limits. Available memory and program complexity can
+limit a build sooner. The C17 seed retains the original 128 files, 1 MiB and
+98,304 total tokens for bootstrapping.
+
+Use `larc build --incremental --profile` in a trusted project to cache the native
+object under `.lar-cache/`. The frontend checks the graph on every invocation.
+The cache key covers LLVM IR, backend path, size, modification time and flags.
+A matching, checksum-verified object skips native code generation. Linking still
+runs so edits to external libraries take effect. Delete the cache after changing
+the toolchain in place or switching build environments.
 
 | Component | Current limitation |
 |---|---|
-| Module graph | Maximum of 128 source files |
-| Source data | Maximum of 1 MiB per program graph |
-| Token stream | 65,536 tokens per file, 98,304 across the module graph |
+| Module graph | Up to 16,384 source files |
+| Source data | Up to 64 MiB per graph including one separator per file |
+| Token stream | Up to 4,194,304 slots including one end marker per file |
 | Diagnostics | Source offsets are measured in bytes |
 | Target architectures | x86-64 on both systems, ARM64 on Linux |
 | Target operating systems | Windows and Linux |

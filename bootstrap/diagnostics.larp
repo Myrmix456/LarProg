@@ -140,7 +140,7 @@ task explain(code: i64) -> Message {
     when code == 431 { give Message("callback may access borrowed capture", "end the view of shared mutable data before invoking or passing a callback"); }
     when code == 432 { give Message("loop control outside cycle", "use break or continue inside a cycle in this task"); }
     when code == 501 { give Message("cyclic import", "remove the dependency cycle"); }
-    when code == 502 { give Message("module limit", "use fewer than 128 dependencies"); }
+    when code == 502 { give Message("module limit", "use at most 16384 source files"); }
     when code == 503 { give Message("cannot read module", "check the file path and read permissions"); }
     when code == 504 { give Message("module read failed", "check file access"); }
     when code == 505 { give Message("invalid module name", "use ident or directory.ident"); }

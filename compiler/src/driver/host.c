@@ -5,13 +5,14 @@
 #endif
 #include "process.h"
 #include <string.h>
+#include <sys/stat.h>
 #ifndef _WIN32
 #include <dlfcn.h>
 #endif
 
 // Verify a registry artifact using the host crypto provider. Lazy loading
 // keeps local-only projects independent of the registry backend.
-static int sha256(const char *data, unsigned char digest[32]) {
+static int sha256(const void *data, size_t size, unsigned char digest[32]) {
 #ifdef _WIN32
   typedef LONG (WINAPI *Open)(void **, LPCWSTR, LPCWSTR, ULONG);
   typedef LONG (WINAPI *Hash)(void *, PUCHAR, ULONG, PUCHAR, ULONG, PUCHAR, ULONG);
@@ -27,7 +28,7 @@ static int sha256(const char *data, unsigned char digest[32]) {
   void *provider = NULL;
   if (!open_alg || !hash || !close_alg || open_alg(&provider, L"SHA256", NULL, 0) < 0)
     return 0;
-  LONG status = hash(provider, NULL, 0, (PUCHAR)data, (ULONG)strlen(data), digest, 32);
+  LONG status = hash(provider, NULL, 0, (PUCHAR)data, (ULONG)size, digest, 32);
   close_alg(provider, 0);
   return status >= 0;
 #else
@@ -39,7 +40,7 @@ static int sha256(const char *data, unsigned char digest[32]) {
   if (!lib)
     return 0;
   unsigned char *(*hash)(const unsigned char *, size_t, unsigned char *) = dlsym(lib, "SHA256");
-  return hash && hash((const unsigned char *)data, strlen(data), digest);
+  return hash && hash((const unsigned char *)data, size, digest);
 #endif
 }
 
@@ -48,7 +49,7 @@ int64_t larhost_verify(const char *data, const char *expected) {
   const char hex[] = "0123456789abcdef";
   if (strlen(expected) != 64 || strlen(data) > 4 * 1024 * 1024)
     return 0;
-  if (!sha256(data, digest))
+  if (!sha256(data, strlen(data), digest))
     return -1;
   for (size_t i = 0; i < sizeof digest; ++i)
     if (expected[2 * i] != hex[digest[i] >> 4] || expected[2 * i + 1] != hex[digest[i] & 15])
@@ -246,3 +247,94 @@ int64_t larhost_rmdir(const char *path) { return rmdir(path); }
 int64_t larhost_rename(const char *src, const char *dst) { return rename(src, dst); }
 int64_t larhost_remove(const char *path) { return remove(path); }
 #endif
+
+// Cache a native object, never a linked executable. The driver queues only
+// backend flags here. The path of the transient IR file is not a cache key.
+static unsigned char *read_blob(const char *path, size_t *size) {
+  FILE *in = fopen(path, "rb");
+  if (!in) return NULL;
+  long n = fseek(in, 0, SEEK_END) ? -1 : ftell(in);
+  unsigned char *buf = NULL;
+  if (n > 0 && n <= 256 * 1024 * 1024 && !fseek(in, 0, SEEK_SET)) {
+    buf = malloc((size_t)n);
+    if (buf && fread(buf, 1, (size_t)n, in) != (size_t)n) {
+      free(buf);
+      buf = NULL;
+    }
+  }
+  fclose(in);
+  if (buf) *size = (size_t)n;
+  return buf;
+}
+
+static int object_key(const char *ir, char path[96]) {
+  struct stat st;
+  size_t size;
+  if (!count || stat(argv_buf[0], &st)) return 0;
+  unsigned char *data = read_blob(ir, &size), hash[32];
+  int ok = data && sha256(data, size, hash);
+  free(data);
+  if (!ok) return 0;
+  size_t n = 0;
+  for (size_t i = 0; i < count; ++i) n += strlen(argv_buf[i]) + 1;
+  char *key = malloc(n + 160);
+  if (!key) return 0;
+  int off = snprintf(key, 128, "larc-obj-v1:%lld:%lld:", (long long)st.st_size,
+                     (long long)st.st_mtime);
+  memcpy(key + off, hash, 32);
+  size_t pos = off + 32;
+  for (size_t i = 0; i < count; ++i) {
+    size_t len = strlen(argv_buf[i]) + 1;
+    memcpy(key + pos, argv_buf[i], len);
+    pos += len;
+  }
+  ok = sha256(key, pos, hash);
+  free(key);
+  if (!ok) return 0;
+  strcpy(path, ".lar-cache/obj-");
+  size_t prefix = strlen(path);
+  for (int i = 0; i < 32; ++i)
+    snprintf(path + prefix + 2*i, 3, "%02x", hash[i]);
+  return 1;
+}
+
+// The checksum and payload share an atomic rename, including when two
+// builds finish concurrently. A truncated entry falls back to compilation.
+static int transfer_object(const char *from, const char *to, int save) {
+  size_t size = 0;
+  unsigned char *buf = read_blob(from, &size), hash[32];
+  size_t skip = save ? 0 : 32;
+  int ok = size > skip && sha256(buf + skip, size - skip, hash)
+      && (save || !memcmp(buf, hash, 32));
+  FILE *out = ok ? fopen(to, "wb") : NULL;
+  if (out) {
+    ok = (!save || fwrite(hash, 1, 32, out) == 32)
+      && fwrite(buf + skip, 1, size - skip, out) == size - skip;
+    if (fclose(out)) ok = 0;
+  }
+  free(buf);
+  return out && ok;
+}
+
+int64_t larhost_object(const char *ir, const char *obj) {
+  char path[96];
+  int cacheable = object_key(ir, path);
+  if (cacheable && transfer_object(path, obj, 0)) {
+    while (count) free((void *)argv_buf[--count]);
+    return 1;
+  }
+  larhost_arg(0, "-c");
+  larhost_arg(0, ir);
+  larhost_arg(0, "-o");
+  larhost_arg(0, obj);
+  if (larhost_exec(0, "")) return -1;
+  if (cacheable) {
+    char tmp[256];
+    larhost_mkdir(".lar-cache");
+    if (snprintf(tmp, sizeof tmp, "%s.entry", obj) < (int)sizeof tmp) {
+      if (!transfer_object(obj, tmp, 1) || larhost_rename(tmp, path))
+        larhost_remove(tmp);
+    }
+  }
+  return 0;
+}

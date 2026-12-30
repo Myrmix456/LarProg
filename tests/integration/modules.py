@@ -55,9 +55,20 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     dep.write_bytes("// 🌍\nconst X = ;".encode())
     name, code, pos = run(exe, main, status=1).stdout.splitlines()
     assert Path(name) == dep and code == "202" and int(pos) == dep.read_bytes().index(b";")
-    # MaxFiles includes the entry. A long chain uses an explicit DFS stack.
+    # Every old graph-wide limit can be crossed in the same compilation.
     for i in range(128):
         (work/f"f{i}.larp").write_text(f"use f{i+1};" if i < 127 else "")
     assert len(graph(work/"f0.larp")) == 128
     main.write_text("use f0;")
-    assert run(exe, main, status=1).stdout.splitlines()[1] == "502"
+    assert len(graph(main)) == 129
+    leaf = work / "f127.larp"
+    main.write_text('use f0; task main() -> i64 { show "graph" + " works"; give 0; }')
+    # A large single unit, including a literal beyond the old constant arena.
+    leaf.write_text("//" + "x" * (1024*1024) + '\n' +
+                    'task many() -> i64 { vary i = 0;\n' +
+                    'i <- i + 1;\n' * 17000 + 'give i; }\nconst Label = "ok";')
+    run(larc, "check", main)
+    leaf.write_text("pub const End = 42;")
+    assert run(larc, "run", main).stdout.strip() == "graph works"
+    leaf.write_text("const Bad = ;")
+    assert "f127.larp" in run(larc, "check", main, status=1).stderr

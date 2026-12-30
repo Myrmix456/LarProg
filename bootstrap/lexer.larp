@@ -200,13 +200,11 @@ task next_token(src: []i64, start: i64, strings: mut []i64) -> Result[Token, Iss
 
 // src comes from source::unpack. Reserve a final slot for End.
 pub task scan(src: []i64, tokens: mut []Token, strings: mut []i64) -> Result[i64, Issue] {
-    when len(src) > MaxBytes { give Err(issue(101, 0)); }
     when len(strings) < len(src) { give Err(issue(101, 0)); }
     vary i = skip(src, 0);
     vary count = 0;
     cycle i < len(src) {
         bind item = next_token(src, i, strings)?;
-        when count >= MaxTokens { give Err(issue(105, i)); }
         when count + 1 >= len(tokens) { give Err(issue(105, i)); }
         tokens[count] <- item;
         count <- count + 1;

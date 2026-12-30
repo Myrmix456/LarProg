@@ -21,6 +21,7 @@ record Options {
     ir: bool;
     profiling: bool;
     no_vectorize: bool;
+    incremental: bool;
     linked: i64;
     first: i64;
 }
@@ -29,6 +30,7 @@ task usage(status: i64) -> i64 {
     show "larc build|run|check|fmt FILE.larp [-O0|-O1|-O2|-O3|-Os]";
     show "  [--compiler=larprog|c] [--profile] [--freestanding] [--emit-obj] [--link FILE]";
     show "  [--emit-ir] [--emit-asm] [--no-vectorize] [--target x86_64-linux|x86_64-windows|aarch64-linux]";
+    show "  [--incremental]   cache the LLVM module's native object and relink";
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
@@ -102,7 +104,7 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
     bind building = cmd == "build";
     bind running = cmd == "run";
     when !building { when !running { when cmd != "check" { when cmd != "fmt" { give Err(""); } } } }
-    vary o = Options(cmd, args[1], name, native(), "-O0", false, false, false, false, false, false, false, false, 0, len(args));
+    vary o = Options(cmd, args[1], name, native(), "-O0", false, false, false, false, false, false, false, false, false, 0, len(args));
     vary i = 2;
     cycle i < len(args) {
         bind a = args[i];
@@ -116,6 +118,7 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
             known <- false;
             when a == "--compiler=c" { o.seed <- true; known <- true; }
             when a == "--compiler=larprog" { o.seed <- false; known <- true; }
+            when a == "--incremental" { o.incremental <- true; known <- true; }
             when a == "--profile" { o.profiling <- true; known <- true; }
             when a == "--no-vectorize" { o.no_vectorize <- true; known <- true; }
             when a == "--emit-ir" { o.ir <- true; known <- true; }
@@ -156,6 +159,10 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
     }
     when running { when o.target != native() { give Err(""); } }
     when o.profiling { when o.seed { give Err("--profile requires --compiler=larprog"); } }
+    when o.incremental {
+        when o.seed { give Err("--incremental requires --compiler=larprog"); }
+        when !building { when !running { give Err("--incremental requires build or run"); } }
+    }
     when o.no_vectorize {
         when o.seed { give Err("--no-vectorize requires --compiler=larprog"); }
         when cmd == "check" { give Err("--no-vectorize requires build or run"); }
@@ -208,7 +215,7 @@ task backend(o: Options, ll: text) -> i64 {
     }
     ignored <- h::arg(o.opt);
     ignored <- h::arg("-Wno-override-module");
-    ignored <- h::arg(ll);
+    when ll != "" { ignored <- h::arg(ll); }
     give 0;
 }
 
@@ -326,7 +333,24 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
         when h::execute() != 0 { give 1; }
         stamp <- profiler::step(stamp, "assembly");
     }
-    ignored <- backend(o, ll);
+    vary input_file = ll;
+    when o.incremental {
+        input_file <- ll + ".o";
+        when o.object { input_file <- bin; }
+        ignored <- backend(o, "");
+        bind cached = h::object(ll, input_file);
+        when cached < 0 { give 1; }
+        when o.profiling {
+            when cached == 1 { stamp <- profiler::step(stamp, "object_cache_hit"); }
+            else { stamp <- profiler::step(stamp, "object_cache_miss"); }
+        }
+        when o.object {
+            when o.ir { when h::rename(ll, dest + ".ll") != 0 { give fail("cannot save IR"); } }
+            when h::rename(bin, dest + ext) != 0 { give fail("cannot save object"); }
+            give 0;
+        }
+    }
+    ignored <- backend(o, input_file);
     when internal { ignored <- reproducible(); }
     when o.object { ignored <- h::arg("-c"); }
     else {
@@ -364,6 +388,7 @@ task dispatch(o: Options, args: []text, links: []text) -> i64 {
     bind ll = dir + "/unit.ll";
     bind status = build(o, args, links, ll, bin, ext, "./" + o.stem, false);
     ignored <- h::remove(ll);
+    when o.incremental { ignored <- h::remove(ll + ".o"); }
     ignored <- h::remove(bin);
     ignored <- h::remove(dir + "/program.pdb");
     when h::rmdir(dir) != 0 { ignored <- io::error_line("cannot remove " + dir); }
@@ -374,7 +399,7 @@ task dispatch(o: Options, args: []text, links: []text) -> i64 {
 // stays runnable if either compilation fails.
 task rebuild(dir: text, source: text, name: text, keep: bool, args: []text) -> i64 {
     bind o = Options("build", "/bootstrap/" + source + ".larp", name, native(), "-O2",
-                    false, false, false, false, false, keep, false, false, 0, 0);
+                    false, false, false, false, false, keep, false, false, false, 0, 0);
     bind ext = suffix(h::windows(), false);
     bind ll = dir + "/unit.ll";
     bind bin = dir + "/program" + ext;
@@ -512,7 +537,7 @@ task repl() -> i64 {
     bind dir = ".larc-repl-" + decimal::num(h::pid());
     when h::mkdir(dir) != 0 { give fail("cannot create " + dir); }
     bind file = dir + "/cell.larp";
-    bind o = Options("run", file, "cell", native(), "-O0", false, false, false, false, false, false, false, false, 0, 0);
+    bind o = Options("run", file, "cell", native(), "-O0", false, false, false, false, false, false, false, false, false, 0, 0);
     bind args = [""];
     vary top = "";
     vary bindings = "";

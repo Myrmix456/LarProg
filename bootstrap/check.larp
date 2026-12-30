@@ -75,7 +75,7 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     bind references = semantic::analyze(edit(table), units[1].root, library)?;
     stamp <- profiler::step(stamp, "semantic");
     vary pool = heap[types::Type](len(nodes) * 8 + 16);
-    vary strings = heap(constants::Capacity);
+    vary strings = heap(len(data) + constants::Extra);
     bind decoded = constants::decode(data, t, edit(strings));
     bind type_count = types::check(edit(table), edit(pool), edit(strings))?;
     stamp <- profiler::step(stamp, "types_constants");
@@ -179,30 +179,39 @@ task run() -> Result[i64, text] {
         when library { give Err("--fmt only parses source"); }
     }
     bind started = profiler::start(profiling);
-    vary units = heap[modules::Unit](modules::MaxFiles + 1, modules::empty());
-    vary nodes = heap[ast::Node](modules::NodeSlots, ast::empty());
-    vary tokens = heap[lexer::Token](modules::TokenSlots);
-    vary data = heap(lexer::MaxBytes);
-    match modules::load(entry, dir, edit(units), edit(nodes), edit(tokens), edit(data)) {
-        Err(issue) { give Ok(diagnostics::report(units[:], data[:], issue.path, issue.code, issue.pos, "", pretty, formatting)); }
-        Ok(size) {
-            bind loaded = profiler::step(started, "load_parse");
-            when formatting {
-                bind root = units[1].contents;
-                bind formatted = formatter::format(root, data[:bytes(root)], tokens[:size.tokens]);
-                bind finish = profiler::step(loaded, "format");
-                give Ok(formatted);
+    vary budget = modules::initial();
+    cycle budget.files > 0 {
+        vary units = heap[modules::Unit](budget.files + 1, modules::empty());
+        vary nodes = heap[ast::Node](3 * budget.tokens + 1, ast::empty());
+        vary tokens = heap[lexer::Token](budget.tokens);
+        vary data = heap(budget.bytes_used);
+        match modules::load(entry, dir, edit(units), edit(nodes), edit(tokens), edit(data)) {
+            Err(issue) {
+                budget <- modules::expand(budget, issue);
+                when budget.files == 0 {
+                    give Ok(diagnostics::report(units[:], data[:], issue.path, issue.code, issue.pos, "", pretty, formatting));
+                }
             }
-            match analyze(nodes[:size.nodes + 1], tokens[:size.tokens], data[:], units[:size.files + 1], dump, library, ir, backend, object, dir, standalone, pretty, profiling, vectorize, target) {
-                Ok(status) { give Ok(status); }
-                Err(problem) {
-                    vary file = size.files;
-                    cycle units[file].raw > problem.pos { file <- file - 1; }
-                    give Ok(diagnostics::report(units[:], data[:], units[file].path, problem.code, problem.pos - units[file].raw, problem.detail, pretty, false));
+            Ok(size) {
+                bind loaded = profiler::step(started, "load_parse");
+                when formatting {
+                    bind root = units[1].contents;
+                    bind formatted = formatter::format(root, data[:bytes(root)], tokens[:size.tokens]);
+                    bind finish = profiler::step(loaded, "format");
+                    give Ok(formatted);
+                }
+                match analyze(nodes[:size.nodes + 1], tokens[:size.tokens], data[:size.bytes_used], units[:size.files + 1], dump, library, ir, backend, object, dir, standalone, pretty, profiling, vectorize, target) {
+                    Ok(status) { give Ok(status); }
+                    Err(problem) {
+                        vary file = size.files;
+                        cycle units[file].raw > problem.pos { file <- file - 1; }
+                        give Ok(diagnostics::report(units[:], data[:], units[file].path, problem.code, problem.pos - units[file].raw, problem.detail, pretty, false));
+                    }
                 }
             }
         }
     }
+    give Ok(1);
 }
 
 task main() -> i64 {
