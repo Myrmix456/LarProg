@@ -36,19 +36,66 @@ pub task sum(xs: []i64) -> i64 {
     give total;
 }
 
-// Stable insertion sort. The prefix is sorted, so its leftmost value
-// proves that the entire block must move. Copy backwards to handle overlap.
+// Stable pair insertion. Shift elements strictly greater than the larger
+// key by two slots, then shift those between the keys by one.
 pub task insertion_sort(xs: mut []i64) -> i64 {
     vary i = 1;
     cycle i < len(xs) {
-        bind key = xs[i];
+        vary low = xs[i];
         vary j = i;
+        when i + 1 < len(xs) {
+            vary high = xs[i + 1];
+            when high < low {
+                bind tmp = high;
+                high <- low;
+                low <- tmp;
+            }
+            i <- i + 1;
+            vary moving = true;
+            cycle moving {
+                when j < 16 { moving <- false; }
+                else {
+                    bind first = xs[j - 16];
+                    when first > high {
+                        xs[j + 1] <- xs[j - 1];
+                        xs[j] <- xs[j - 2];
+                        xs[j - 1] <- xs[j - 3];
+                        xs[j - 2] <- xs[j - 4];
+                        xs[j - 3] <- xs[j - 5];
+                        xs[j - 4] <- xs[j - 6];
+                        xs[j - 5] <- xs[j - 7];
+                        xs[j - 6] <- xs[j - 8];
+                        xs[j - 7] <- xs[j - 9];
+                        xs[j - 8] <- xs[j - 10];
+                        xs[j - 9] <- xs[j - 11];
+                        xs[j - 10] <- xs[j - 12];
+                        xs[j - 11] <- xs[j - 13];
+                        xs[j - 12] <- xs[j - 14];
+                        xs[j - 13] <- xs[j - 15];
+                        xs[j - 14] <- first;
+                        j <- j - 16;
+                    } else { moving <- false; }
+                }
+            }
+            moving <- true;
+            cycle moving {
+                when j == 0 { moving <- false; }
+                else {
+                    bind prev = xs[j - 1];
+                    when prev > high {
+                        xs[j + 1] <- prev;
+                        j <- j - 1;
+                    } else { moving <- false; }
+                }
+            }
+            xs[j + 1] <- high;
+        }
         vary scan = true;
         cycle scan {
             when j < 8 { scan <- false; }
             else {
                 bind first = xs[j - 8];
-                when first > key {
+                when first > low {
                     xs[j] <- xs[j - 1];
                     xs[j - 1] <- xs[j - 2];
                     xs[j - 2] <- xs[j - 3];
@@ -66,13 +113,13 @@ pub task insertion_sort(xs: mut []i64) -> i64 {
             when j == 0 { scan <- false; }
             else {
                 bind prev = xs[j - 1];
-                when prev > key {
+                when prev > low {
                     xs[j] <- prev;
                     j <- j - 1;
                 } else { scan <- false; }
             }
         }
-        xs[j] <- key;
+        xs[j] <- low;
         i <- i + 1;
     }
     give len(xs);

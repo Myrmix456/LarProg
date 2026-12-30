@@ -71,11 +71,17 @@ task main() -> i64 {
 """, encoding="utf8")
     sp.run([larc, "build", source, "-O3"], cwd=work, check=True)
     binary = work / ("sorting.exe" if sys.platform == "win32" else "sorting")
-    for n in (0, 1, 7, 8, 9, 15, 16, 17, 65):
-        for values in (list(range(n)), list(reversed(range(n))), [i * 13 % 11 - 5 for i in range(n)]):
-            payload = "".join(f"{x}\n" for x in [n, 99, *values, -99])
-            output = sp.check_output([binary], input=payload, text=True, timeout=10)
-            assert list(map(int, output.split())) == [n, 99, *sorted(values), -99]
+    sort_cases = []
+    for n in (0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 18, 19, 65):
+        sort_cases.extend((list(range(n)), list(reversed(range(n))), [i * 13 % 11 - 5 for i in range(n)]))
+    # Force both shifts across block boundaries, then insert an unpaired key.
+    for pair in ((8, 16), (16, 8), (0, 0), (-1, 33)):
+        sort_cases.append([*range(33), *pair, -2])
+    for values in sort_cases:
+        n = len(values)
+        payload = "".join(f"{x}\n" for x in [n, 99, *values, -99])
+        output = sp.check_output([binary], input=payload, text=True, timeout=10)
+        assert list(map(int, output.split())) == [n, 99, *sorted(values), -99]
     for case in data["cases"].values():
         rows = case["samples"]["LP"]
         assert len(rows) == 2
