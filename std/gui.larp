@@ -1,0 +1,38 @@
+// Use one canvas on the main thread. The window stays hidden until present.
+extern "C" task larstd_gui_open(title: text, width: i64, height: i64) -> i64;
+extern "C" task larstd_gui_rect(x: i64, y: i64, width: i64, height: i64, rgb: i64) -> i64;
+extern "C" task larstd_gui_pixel(x: i64, y: i64) -> i64;
+extern "C" task larstd_gui_present() -> i64;
+extern "C" task larstd_gui_poll(ms: i64) -> i64;
+extern "C" task larstd_gui_close() -> i64;
+
+pub task open(title: text, width: i64, height: i64) -> Result[bool, text] {
+    when width < 1 { give Err("gui: invalid width"); }
+    when height < 1 { give Err("gui: invalid height"); }
+    when width > 4096 { give Err("gui: invalid width"); }
+    when height > 4096 { give Err("gui: invalid height"); }
+    unsafe {
+        when larstd_gui_open(title, width, height) == 0 { give Err("gui: cannot open window"); }
+    }
+    give Ok(true);
+}
+
+pub task rect(x: i64, y: i64, width: i64, height: i64, rgb: i64) -> bool {
+    unsafe { give larstd_gui_rect(x, y, width, height, rgb) != 0; }
+}
+
+pub task pixel(x: i64, y: i64) -> i64 {
+    unsafe { give larstd_gui_pixel(x, y); }
+}
+
+pub task present() -> bool {
+    unsafe { give larstd_gui_present() != 0; }
+}
+
+pub task poll(ms: i64) -> bool {
+    unsafe { give larstd_gui_poll(ms) != 0; }
+}
+
+pub task close() -> bool {
+    unsafe { give larstd_gui_close() != 0; }
+}

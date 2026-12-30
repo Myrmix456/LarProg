@@ -1,6 +1,8 @@
 use std.os;
 use std.io;
+use std.fs;
 use std.string;
+use packages as pkg;
 use decimal;
 use profiler;
 use host as h;
@@ -30,6 +32,9 @@ task usage(status: i64) -> i64 {
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
+    show "larc new DIRECTORY [--lib] | add ALIAS PATH | lock";
+    show "larc build|run|check [.] [--locked] [options]   (use Lar.toml)";
+    show "larc repl   (one line per entry, :reset or :quit)";
     show "larc test | --version | --help";
     show "fmt writes to stdout. build writes to the current directory.";
     give status;
@@ -255,6 +260,25 @@ task hosted(o: Options, links: []text, win: bool) -> i64 {
     }
     when h::line_find(" thread") >= 0 { ignored <- runtime(local, "std", "thread"); }
     when h::line_find(" sync") >= 0 { ignored <- runtime(local, "std", "sync"); }
+    when h::line_find(" stream") >= 0 { ignored <- runtime(local, "std", "stream"); }
+    when h::line_find(" sqlite") >= 0 {
+        ignored <- runtime(local, "std", "sqlite");
+        when !win { ignored <- h::arg("-ldl"); }
+    }
+    when h::line_find(" gui") >= 0 {
+        ignored <- runtime(local, "std", "gui");
+        when win {
+            when h::zig() { ignored <- h::arg("-luser32"); ignored <- h::arg("-lgdi32"); }
+            else { ignored <- h::arg("-Wl,user32.lib,gdi32.lib"); }
+        } else { ignored <- h::arg("-ldl"); }
+    }
+    when h::line_find(" http") >= 0 {
+        ignored <- runtime(local, "std", "http");
+        when win {
+            when h::zig() { ignored <- h::arg("-lwinhttp"); }
+            else { ignored <- h::arg("-Wl,winhttp.lib"); }
+        } else { ignored <- h::arg("-ldl"); }
+    }
     when h::line_find(" net") >= 0 {
         ignored <- runtime(local, "std", "net");
         when win {
@@ -382,6 +406,141 @@ task selfhost(args: []text) -> i64 {
     give fail("compiler rebuild failed");
 }
 
+task project(args: []text) -> i64 {
+    vary units = heap[pkg::Unit](pkg::Limit, pkg::empty());
+    vary update = args[0] == "add";
+    when args[0] == "lock" { update <- true; }
+    when update {
+        vary alias = "";
+        vary path = "";
+        when args[0] == "add" {
+            when len(args) != 3 { give usage(1); }
+            alias <- args[1];
+            path <- args[2];
+            when alias == "" { give fail("empty dependency alias"); }
+        } else { when len(args) != 1 { give usage(1); } }
+        match pkg::resolve(edit(units), false, alias, path) {
+            Err(msg) { give fail(msg); }
+            Ok(plan) { give 0; }
+        }
+    }
+    // Reuse ordinary argument parsing. Only consume --locked before the
+    // program's own argument list, and leave all forwarded strings intact.
+    vary expanded = heap[text](len(args) + 1, "");
+    expanded[0] <- args[0];
+    expanded[1] <- "project.larp";
+    vary locked = false;
+    vary options = true;
+    vary i = 1;
+    when len(args) > 1 { when args[1] == "." { i <- 2; } }
+    vary n = 2;
+    cycle i < len(args) {
+        bind a = args[i];
+        when a == "--" { options <- false; }
+        vary keep = true;
+        when options {
+            when a == "--locked" {
+                locked <- true;
+                keep <- false;
+            }
+        }
+        when keep {
+            expanded[n] <- a;
+            n <- n + 1;
+        }
+        i <- i + 1;
+    }
+    vary links = heap[text](8, "");
+    match parse(expanded[:n], edit(links)) {
+        Err(msg) {
+            when msg == "" { give usage(1); }
+            give fail(msg);
+        }
+        Ok(parsed) {
+            when parsed.seed { give fail("packages require --compiler=larprog"); }
+            match pkg::resolve(edit(units), locked, "", "") {
+                Err(msg) { give fail(msg); }
+                Ok(plan) {
+                    vary o = parsed;
+                    when plan.library {
+                        when o.cmd == "check" { o.library <- true; }
+                        else {
+                            when !o.object { give fail("library package has no main task, use larc check"); }
+                        }
+                    }
+                    bind dir = ".larc-src-" + decimal::num(h::pid());
+                    when h::mkdir(dir) != 0 { give fail("cannot create " + dir); }
+                    vary result = 1;
+                    match pkg::stage(dir, plan, units[:]) {
+                        Err(msg) { result <- fail(msg); }
+                        Ok(entry) {
+                            o.stem <- plan.name;
+                            o.file <- entry;
+                            result <- dispatch(o, expanded[:n], links[:]);
+                        }
+                    }
+                    bind clean = pkg::cleanup(dir, units[:plan.count]);
+                    give result;
+                }
+            }
+        }
+    }
+}
+
+// Each successful declaration extends the source of the next cell.
+// Expressions and failed declarations are never replayed.
+task repl() -> i64 {
+    bind dir = ".larc-repl-" + decimal::num(h::pid());
+    when h::mkdir(dir) != 0 { give fail("cannot create " + dir); }
+    bind file = dir + "/cell.larp";
+    bind o = Options("run", file, "cell", native(), "-O0", false, false, false, false, false, false, false, false, 0, 0);
+    bind args = [""];
+    vary top = "";
+    vary bindings = "";
+    vary done = false;
+    vary status = 0;
+    cycle !done {
+        bind line = pkg::trim(input());
+        when line == "" { done <- true; }
+        when line == ":quit" { done <- true; }
+        when !done {
+            when line == ":reset" {
+                top <- "";
+                bindings <- "";
+            } else {
+                vary header = top;
+                vary body = bindings;
+                vary one = "";
+                vary decl = string::starts_with(line, "use ");
+                when string::starts_with(line, "task ") { decl <- true; }
+                when decl { header <- header + line + "\n"; }
+                else {
+                    vary save = string::starts_with(line, "bind ");
+                    when string::starts_with(line, "vary ") { save <- true; }
+                    when save { body <- body + line + "\n"; }
+                    else {
+                        when string::ends_with(line, ";") { one <- line; }
+                        else { one <- "show " + line + ";"; }
+                    }
+                }
+                bind source = header + "task main() -> i64 {\n" + body + one + "\n    give 0;\n}\n";
+                match fs::write(file, source) {
+                    Err(msg) { status <- fail(msg); done <- true; }
+                    Ok(size) {
+                        when dispatch(o, args[:0], args[:0]) == 0 {
+                            top <- header;
+                            bindings <- body;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    bind removed = h::remove(file);
+    bind cleanup = h::rmdir(dir);
+    give status;
+}
+
 task main() -> i64 {
     vary ignored = 0;
     bind n = os::arg_count();
@@ -396,6 +555,26 @@ task main() -> i64 {
         i <- i + 1;
     }
     when args[0] == "selfhost" { give selfhost(args[:]); }
+    when args[0] == "new" {
+        when n < 2 { give usage(1); }
+        when n > 3 { give usage(1); }
+        when n == 3 { when args[2] != "--lib" { give usage(1); } }
+        match pkg::create(args[1], n == 3) {
+            Ok(status) { give status; }
+            Err(msg) { give fail(msg); }
+        }
+    }
+    when args[0] == "repl" { when n != 1 { give usage(1); } give repl(); }
+    when args[0] == "lock" { give project(args[:]); }
+    when args[0] == "add" { give project(args[:]); }
+    vary can_package = args[0] == "build";
+    when args[0] == "check" { can_package <- true; }
+    when args[0] == "run" { can_package <- true; }
+    when can_package {
+        when n == 1 { give project(args[:]); }
+        when args[1] == "." { give project(args[:]); }
+        when string::starts_with(args[1], "-") { give project(args[:]); }
+    }
     when args[0] == "--help" { give usage(0); }
     when args[0] == "--version" { show "larc 0.5.0"; give 0; }
     when args[0] == "test" {

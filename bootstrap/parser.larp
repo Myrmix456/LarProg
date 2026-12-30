@@ -111,7 +111,9 @@ task typ(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[i64,
         give Ok(emit(out, "type", i, i, j + 1, base));
     }
     when k == Star {
-        j <- need(t, j + 1, Int)?;
+        j <- j + 1;
+        when pair(t[j].kind, Int, Void) { j <- j + 1; }
+        else { j <- typ(t, out, j, depth + 1)?; }
         give Ok(emit(out, "pointer", i, i, j, base));
     }
     when k == Mut { j <- j + 1; }
@@ -174,7 +176,12 @@ task primary(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[
     when one(k, True, False, lexer::String) {
         give Ok(emit(out, "literal", i, i, i + 1, base));
     }
-    when k == lexer::Number { give Ok(emit(out, "literal", i, i, i + 1, base)); }
+    when one(k, lexer::Number, lexer::Real, lexer::Rune) { give Ok(emit(out, "literal", i, i, i + 1, base)); }
+    when k == Int {
+        when t[j + 1].kind != Left { give Err(lexer::issue(202, t[i].pos)); }
+        j <- arguments(t, out, j + 1, depth + 1)?;
+        give Ok(emit(out, "call", i, i, j, base));
+    }
     when k == Left {
         j <- j + 1;
         j <- expr(t, out, j, depth + 1, 1)?;
@@ -237,9 +244,7 @@ task expr(t: []lexer::Token, out: mut []Event, i: i64, depth: i64, minimum: i64)
             when t[op].kind == Dot {
                 j <- need(t, j, Id)?;
                 when t[j].kind == Left {
-                    j <- j + 1;
-                    when t[j].kind != Right { j <- expr(t, out, j, depth + 1, 1)?; }
-                    j <- need(t, j, Right)?;
+                    j <- arguments(t, out, j, depth + 1)?;
                     j <- emit(out, "variant", i, op + 1, j, base);
                 } else {
                     j <- emit(out, "field", i, op + 1, j, base);

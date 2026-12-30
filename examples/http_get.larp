@@ -1,0 +1,13 @@
+use std.http;
+
+task main() -> i64 {
+    bind url = input();
+    match http::get(url) {
+        Ok(response) {
+            show response.status;
+            show response.body;
+            give 0;
+        }
+        Err(reason) { show reason; give 1; }
+    }
+}

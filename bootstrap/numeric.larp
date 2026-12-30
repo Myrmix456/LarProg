@@ -1,0 +1,159 @@
+// Scalar IDs are fixed before interning structural types. They use the
+// scalar storage class and retain their own native widths in LLVM.
+pub const F32 = 6;
+pub const F64 = 7;
+pub const U8 = 8;
+pub const U32 = 9;
+pub const Size = 10;
+pub const Char = 11;
+
+pub task lookup(name: text) -> i64 {
+    when name == "i64" { give 1; }
+    when name == "f32" { give F32; }
+    when name == "f64" { give F64; }
+    when name == "u8" { give U8; }
+    when name == "byte" { give U8; }
+    when name == "u32" { give U32; }
+    when name == "usize" { give Size; }
+    when name == "char" { give Char; }
+    give 0;
+}
+
+pub task extra(id: i64) -> bool {
+    when id < F32 { give false; }
+    give id <= Char;
+}
+
+pub task real(id: i64) -> bool {
+    when id == F32 { give true; }
+    give id == F64;
+}
+
+pub task spelling(id: i64) -> text {
+    bind names = ["f32", "f64", "u8", "u32", "usize", "char"];
+    give names[id - F32];
+}
+
+pub task width(id: i64) -> i64 {
+    when id == F32 { give 4; }
+    when id == U8 { give 1; }
+    when id == U32 { give 4; }
+    when id == Char { give 4; }
+    give 8;
+}
+
+pub task native(id: i64) -> text {
+    when id == F32 { give "float"; }
+    when id == F64 { give "double"; }
+    when id == U8 { give "i8"; }
+    when width(id) == 4 { give "i32"; }
+    give "i64";
+}
+
+task saturated(from: i64, to: i64) -> text {
+    vary op = "fptoui";
+    when to == 1 { op <- "fptosi"; }
+    give "@llvm." + op + ".sat." + native(to) + "." + spelling(from);
+}
+
+pub task declarations() -> i64 {
+    show "declare void @lp_show_f32(float)";
+    show "declare void @lp_show_f64(double)";
+    show "declare void @lp_show_unsigned(i64)";
+    show "declare void @lp_show_char(i32)";
+    vary from = F32;
+    cycle from <= F64 {
+        bind ids = [1, U8, U32, Size];
+        vary i = 0;
+        cycle i < len(ids) {
+            bind to = ids[i];
+            show "declare " + native(to) + " " + saturated(from, to) + "(" + native(from) + ")";
+            i <- i + 1;
+        }
+        from <- from + 1;
+    }
+    give 0;
+}
+
+pub task cast(dst: text, value: text, from: i64, to: i64) -> i64 {
+    bind a = native(from);
+    bind b = native(to);
+    when a == b {
+        show dst + "select i1 true, " + a + " " + value + ", " + a + " " + value;
+        give 0;
+    }
+    vary op = "zext";
+    when real(from) {
+        when !real(to) {
+            show dst + "call " + b + " " + saturated(from, to) + "(" + a + " " + value + ")";
+            give 0;
+        }
+        op <- "fpext";
+        when from == F64 { op <- "fptrunc"; }
+    } else {
+        when real(to) {
+            op <- "uitofp";
+            when from == 1 { op <- "sitofp"; }
+        } else { when width(from) > width(to) { op <- "trunc"; } }
+    }
+    show dst + op + " " + a + " " + value + " to " + b;
+    give 0;
+}
+
+pub task binary(id: i64, code: i64, n: text, dst: text, a: text, b: text) -> i64 {
+    bind ty = native(id);
+    bind args = " " + ty + " " + a + ", " + b;
+    vary op = "add";
+    when code == 45 { op <- "sub"; }
+    when code == 42 { op <- "mul"; }
+    when code == 47 { op <- "div"; }
+    when code == 37 { op <- "rem"; }
+    when code >= 60 {
+        when code == 60 { op <- "lt"; }
+        when code == 62 { op <- "gt"; }
+        when code == 264 { op <- "le"; }
+        when code == 265 { op <- "ge"; }
+        when code == 262 { op <- "eq"; }
+        when code == 263 { op <- "ne"; }
+        when real(id) {
+            op <- "fcmp o" + op;
+            when code == 263 { op <- "fcmp une"; }
+        } else {
+            when op != "eq" { when op != "ne" { op <- "u" + op; } }
+            op <- "icmp " + op;
+        }
+        show "%nc" + n + " = " + op + args;
+        show dst + "zext i1 %nc" + n + " to i64";
+        give 0;
+    }
+    when real(id) { op <- "f" + op; }
+    else {
+        vary divide = code == 47;
+        when code == 37 { divide <- true; }
+        when divide {
+            show "%bad" + n + " = icmp eq " + ty + " " + b + ", 0";
+            show "br i1 %bad" + n + ", label %fail" + n + ", label %ok" + n;
+            show "fail" + n + ":\ncall void @lp_fault()\nunreachable\nok" + n + ":";
+            op <- "u" + op;
+        }
+    }
+    show dst + op + args;
+    give 0;
+}
+
+pub task output(id: i64, value: text, n: text) -> i64 {
+    when real(id) {
+        show "call void @lp_show_" + spelling(id) + "(" + native(id) + " " + value + ")";
+    } else {
+        when id == Char { show "call void @lp_show_char(i32 " + value + ")"; }
+        else {
+            vary arg = value;
+            when id != Size {
+                arg <- "%unsigned" + n;
+                show arg + " = zext " + native(id) + " " + value + " to i64";
+            }
+            show "call void @lp_show_unsigned(i64 " + arg + ")";
+        }
+    }
+    give 0;
+}

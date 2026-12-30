@@ -111,6 +111,8 @@ pub task evaluate(buf: mut []i64, s: mut []sy::Info, i: i64, depth: i64) -> Resu
     vary value = 0;
     vary ty = Int;
     when k == "literal" {
+        when op == lexer::Real { give Err(lexer::issue(373, pos)); }
+        when op == lexer::Rune { give Err(lexer::issue(373, pos)); }
         ty <- Bool;
         when op == 275 { value <- 1; }
         when op == lexer::String {

@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define LIMIT 65536
+#define LIMIT 98304
 typedef enum {
   END = 256,
   ID,
@@ -45,7 +45,9 @@ typedef enum {
   LP_VOID,
   C_INT,
   QUAL_ID,
-  PTR
+  PTR,
+  LP_REAL,
+  LP_RUNE
 } Kind;
 typedef struct {
   int k, pos, len, unit;

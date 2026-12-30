@@ -1,0 +1,39 @@
+use std.stream;
+
+// A scalar result releases the line's temporary text on each return.
+task print_next(file: stream::File) -> i64 {
+    match stream::read_line(file) {
+        Err(msg) { show msg; give -1; }
+        Ok(line) {
+            when line.eof { give 0; }
+            show line.value;
+            give 1;
+        }
+    }
+}
+
+task lines(file: stream::File) -> Result[i64, text] {
+    vary count = 0;
+    vary more = true;
+    cycle more {
+        bind result = print_next(file);
+        when result < 0 { give Err("stream read failed"); }
+        when result == 0 { more <- false; }
+        else { count <- count + 1; }
+    }
+    give Ok(count);
+}
+
+task demo(path: text) -> Result[i64, text] {
+    bind file = stream::open(path, "r")?;
+    bind count = lines(file);
+    bind closed = stream::close(file)?;
+    give count;
+}
+
+task main() -> i64 {
+    match demo(input()) {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}

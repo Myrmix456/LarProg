@@ -1,0 +1,73 @@
+extern "C" task larstd_stream_open(path: text, mode: i64) -> i64;
+extern "C" task larstd_stream_close(id: i64) -> i64;
+extern "C" task larstd_stream_flush(id: i64) -> i64;
+extern "C" task larstd_stream_write(id: i64, data: text) -> i64;
+extern "C" task larstd_stream_put(id: i64, value: i64) -> i64;
+extern "C" task larstd_stream_get(id: i64) -> i64;
+extern "C" task lp_stream_line(id: i64, status: *i64) -> text;
+
+pub record File { id: i64; }
+pub record Line { value: text; eof: bool; }
+
+// Binary mode preserves bytes on all platforms. Only read_line interprets CRLF.
+pub task open(path: text, mode: text) -> Result[File, text] {
+    vary kind = -1;
+    when mode == "r" { kind <- 0; }
+    when mode == "w" { kind <- 1; }
+    when mode == "a" { kind <- 2; }
+    when kind < 0 { give Err("stream: expected r, w or a"); }
+    unsafe {
+        bind id = larstd_stream_open(path, kind);
+        when id == 0 { give Err("stream: open failed"); }
+        give Ok(File(id));
+    }
+}
+
+pub task close(file: File) -> Result[bool, text] {
+    unsafe {
+        when larstd_stream_close(file.id) == 0 { give Err("stream: close failed"); }
+    }
+    give Ok(true);
+}
+
+pub task flush(file: File) -> Result[bool, text] {
+    unsafe {
+        when larstd_stream_flush(file.id) == 0 { give Err("stream: flush failed"); }
+    }
+    give Ok(true);
+}
+
+pub task write(file: File, data: text) -> Result[i64, text] {
+    unsafe {
+        bind n = larstd_stream_write(file.id, data);
+        when n < 0 { give Err("stream: write failed"); }
+        give Ok(n);
+    }
+}
+
+pub task write_byte(file: File, value: i64) -> Result[bool, text] {
+    unsafe {
+        when larstd_stream_put(file.id, value) == 0 { give Err("stream: byte write failed"); }
+    }
+    give Ok(true);
+}
+
+// EOF is Ok(-1). A valid byte is always nonnegative.
+pub task read_byte(file: File) -> Result[i64, text] {
+    unsafe {
+        bind value = larstd_stream_get(file.id);
+        when value < -1 { give Err("stream: byte read failed"); }
+        give Ok(value);
+    }
+}
+
+pub task read_line(file: File) -> Result[Line, text] {
+    vary status = 0;
+    unsafe {
+        bind value = lp_stream_line(file.id, &status);
+        when status == -2 { give Err("stream: invalid UTF-8 or NUL"); }
+        when status == -3 { give Err("stream: line exceeds 1 MiB"); }
+        when status < 0 { give Err("stream: read failed"); }
+        give Ok(Line(value, status == 1));
+    }
+}

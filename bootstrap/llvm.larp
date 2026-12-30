@@ -8,6 +8,7 @@ use vectors;
 use autovec;
 use storage;
 use memo;
+use numeric;
 
 task num(n: i64) -> text { give decimal::num(n); }
 
@@ -15,6 +16,7 @@ task val(i: i64) -> text { give "%v" + num(i); }
 task slot(i: i64) -> text { give "%a" + num(i); }
 
 task kind(t: []ty::Type, id: i64) -> text {
+    when numeric::extra(id) { give numeric::native(id); }
     bind tag = t[id].tag;
     when tag == ty::Void { give "void"; }
     when tag == ty::Text { give "ptr"; }
@@ -57,6 +59,7 @@ task types(s: []sy::Info, t: mut []ty::Type) -> i64 {
 }
 
 task declarations(standalone: bool) -> i64 {
+    bind scalars = numeric::declarations();
     show "declare i64 @lp_chars(ptr)";
     show "declare i64 @lp_bytes(ptr)";
     show "declare i64 @lp_equal(ptr,ptr)";
@@ -325,6 +328,7 @@ task binary(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     bind dest = val(i) + " = ";
     bind a = val(r.x);
     bind b = val(r.y);
+    when numeric::extra(c[r.x].id) { give numeric::binary(c[r.x].id, op, n, dest, a, b); }
     when c[r.x].id == ty::Text {
         bind args = "(ptr " + a + ", ptr " + b + ")";
         when op == 43 { show dest + "call ptr @lp_concat" + args; }
@@ -601,6 +605,9 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
     bind name = kind(t, r.id);
     when op == "end" { show "}"; give 0; }
     when op == "imm" { show dst + "add i64 0, " + x; give 0; }
+    when op == "real" { show dst + "fadd double 0.0, " + s[r.node].word; give 0; }
+    when op == "rune" { show dst + "add i32 0, " + x; give 0; }
+    when op == "cast" { give numeric::cast(dst, b, c[r.y].id, r.id); }
     when op == "string" { show dst + "getelementptr i8, ptr @s" + n + ", i64 0"; give 0; }
     when op == "function" { show dst + "ptrtoint ptr @.f" + x + " to i64"; give 0; }
     when op == "call" { give invoke(t, c, i); }
@@ -621,8 +628,11 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
     when op == "binary" { give binary(t, c, i); }
     when op == "unary" {
         when r.z == 33 { show dst + "xor i64 " + a + ", 1"; }
-        when r.z == 42 { show dst + "load i64, ptr " + a; }
-        when r.z == 45 { show dst + "sub i64 0, " + a; }
+        when r.z == 42 { show dst + "load " + name + ", ptr " + a; }
+        when r.z == 45 {
+            when numeric::real(r.id) { show dst + "fneg " + name + " " + a; }
+            else { show dst + "sub i64 0, " + a; }
+        }
         give 0;
     }
     when op == "return" { show "ret " + name + " " + a; give 0; }
@@ -634,6 +644,7 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
         give 0;
     }
     when op == "show" {
+        when numeric::extra(r.id) { give numeric::output(r.id, a, n); }
         when r.id == ty::Text { show "call void @lp_line(ptr " + a + ")"; }
         else { show "call void @lp_show(i64 " + a + ")"; }
         give 0;

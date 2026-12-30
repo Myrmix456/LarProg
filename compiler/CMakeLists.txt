@@ -22,7 +22,11 @@ if(CMAKE_CONFIGURATION_TYPES)
 endif()
 set(driver "${bin_dir}/larc${CMAKE_EXECUTABLE_SUFFIX}")
 set(checker "${bin_dir}/larc-check${CMAKE_EXECUTABLE_SUFFIX}")
-foreach(suite integration/profiling integration/benchmarks integration/vectors integration/autovec integration/sparse integration/adaptive integration/abi_bridge integration/run integration/concurrency integration/differential fuzz/smoke)
+foreach(suite integration/profiling integration/benchmarks integration/vectors integration/autovec
+        integration/sparse integration/adaptive integration/abi_bridge integration/numeric_abi
+        integration/containers integration/web_client integration/packages integration/regex
+        integration/stream integration/sqlite integration/gui integration/run integration/concurrency
+        integration/differential fuzz/smoke)
  larprog_test(${suite} "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
 endforeach()
 add_executable(larc_seed src/driver/main.c)
@@ -91,7 +95,8 @@ add_custom_command(OUTPUT "${host_object}"
 # Compile the native ABI once. Subsequent host builds consume objects,
 # including both parts of the self-hosted compiler.
 set(runtime_objects "")
-foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net runtime/fault runtime/freestanding)
+foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net std/http
+        std/stream std/sqlite std/gui runtime/fault runtime/freestanding)
  get_filename_component(name "${unit}" NAME)
  set(obj "${support}/${name}.o")
  set(flags "")

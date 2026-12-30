@@ -1,0 +1,146 @@
+// Immutable UTF-8 text with cached scalar and byte counts.
+pub record String { value: text; length: i64; octets: i64; }
+pub record Scalar { value: i64; next: i64; }
+
+extern "C" task lp_rune(code: i64, status: *i64) -> text;
+
+pub task rune(code: i64) -> Result[text, text] {
+    vary status = 0;
+    unsafe {
+        bind result = lp_rune(code, &status);
+        when status != 0 { give Err("string: invalid or zero scalar"); }
+        give Ok(result);
+    }
+}
+
+pub task from(s: text) -> String { give String(s, len(s), bytes(s)); }
+
+pub task append(s: String, suffix: text) -> String {
+    give String(s.value + suffix, s.length + len(suffix), s.octets + bytes(suffix));
+}
+
+pub task next(s: String, at: i64) -> Result[Scalar, text] {
+    when at < 0 { give Err("string: invalid cursor"); }
+    when at >= s.length { give Err("string: end"); }
+    give Ok(Scalar(s.value[at], at + 1));
+}
+
+// Compare scalar values in place, avoiding a temporary substring for
+// each candidate. The result is a scalar index, not a byte offset.
+task search(s: text, needle: text, start: i64, size: i64, width: i64) -> i64 {
+    vary pos = start;
+    cycle pos <= size - width {
+        vary j = 0;
+        vary match_len = true;
+        cycle match_len {
+            when j == width { give pos; }
+            when s[pos + j] != needle[j] { match_len <- false; }
+            else { j <- j + 1; }
+        }
+        pos <- pos + 1;
+    }
+    give -1;
+}
+
+pub task find(s: text, needle: text) -> i64 {
+    give search(s, needle, 0, len(s), len(needle));
+}
+
+pub task replace(s: text, old: text, replacement: text) -> text {
+    bind width = len(old);
+    bind size = len(s);
+    vary start = 0;
+    vary result = "";
+    when width == 0 {
+        result <- replacement;
+        cycle start < size {
+            result <- result + s[start:start + 1] + replacement;
+            start <- start + 1;
+        }
+        give result;
+    }
+    vary at = search(s, old, start, size, width);
+    cycle at >= 0 {
+        result <- result + s[start:at] + replacement;
+        start <- at + width;
+        at <- search(s, old, start, size, width);
+    }
+    when start == 0 { give s; }
+    give result + s[start:];
+}
+
+// Preserve empty fields. Check capacity before changing the output.
+pub task split(s: text, separator: text, out: mut []text) -> Result[i64, text] {
+    bind width = len(separator);
+    when width == 0 { give Err("split: empty separator"); }
+    bind size = len(s);
+    vary pass = 0;
+    vary count = 0;
+    cycle pass < 2 {
+        vary start = 0;
+        vary at = search(s, separator, start, size, width);
+        count <- 0;
+        cycle at >= 0 {
+            when pass == 1 { out[count] <- s[start:at]; }
+            count <- count + 1;
+            when count >= len(out) { give Err("split: insufficient space"); }
+            start <- at + width;
+            at <- search(s, separator, start, size, width);
+        }
+        when count >= len(out) { give Err("split: insufficient space"); }
+        when pass == 1 { out[count] <- s[start:]; }
+        pass <- pass + 1;
+    }
+    give Ok(count + 1);
+}
+
+pub task join(parts: []text, separator: text) -> text {
+    when len(parts) == 0 { give ""; }
+    when len(parts) == 1 { give parts[0]; }
+    bind middle = len(parts) / 2;
+    give join(parts[:middle], separator) + separator + join(parts[middle:], separator);
+}
+
+// Keep the magnitude negative so the minimum signed integer works.
+task digits(x: i64) -> text {
+    bind d = 0 - x % 10;
+    bind tail = "0123456789"[d:d + 1];
+    when x > -10 { give tail; }
+    give digits(x / 10) + tail;
+}
+
+pub task integer(x: i64) -> text {
+    when x < 0 { give "-" + digits(x); }
+    give digits(0 - x);
+}
+
+// {} consumes a text argument. Double a brace to escape it.
+pub task format(pattern: text, args: []text) -> Result[text, text] {
+    bind n = len(pattern);
+    vary i = 0;
+    vary start = 0;
+    vary index = 0;
+    vary result = "";
+    cycle i < n {
+        bind c = pattern[i];
+        vary brace = c == 123;
+        when c == 125 { brace <- true; }
+        when brace {
+            when i + 1 >= n { give Err("format: unmatched brace"); }
+            bind other = pattern[i + 1];
+            result <- result + pattern[start:i];
+            when c == other { result <- result + pattern[i:i + 1]; }
+            else {
+                when c != 123 { give Err("format: unexpected closing brace"); }
+                when other != 125 { give Err("format: expected {}"); }
+                when index >= len(args) { give Err("format: missing argument"); }
+                result <- result + args[index];
+                index <- index + 1;
+            }
+            i <- i + 2;
+            start <- i;
+        } else { i <- i + 1; }
+    }
+    when index != len(args) { give Err("format: unused argument"); }
+    give Ok(result + pattern[start:]);
+}

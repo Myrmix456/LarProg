@@ -1,0 +1,12 @@
+// Stable, non-cryptographic polynomial hash over Unicode scalar values.
+// The i64 product and sum wrap exactly as in ordinary LarProg arithmetic.
+pub task string(key: text) -> i64 {
+    vary value = 0;
+    vary i = 0;
+    bind n = len(key);
+    cycle i < n {
+        value <- value * 1000003 + key[i];
+        i <- i + 1;
+    }
+    give value;
+}

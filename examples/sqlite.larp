@@ -1,0 +1,40 @@
+use std.sqlite as sql;
+
+task insert(stmt: sql::Statement) -> Result[bool, text] {
+    bind number = sql::bind_i64(stmt, 1, 42)?;
+    bind name = sql::bind_text(stmt, 2, "О'Брайен")?;
+    give sql::step(stmt);
+}
+
+task first(stmt: sql::Statement) -> Result[text, text] {
+    bind row = sql::step(stmt)?;
+    when !row { give Err("empty table"); }
+    show sql::get_i64(stmt, 0)?;
+    give sql::get_text(stmt, 1);
+}
+
+task demo(db: sql::Database) -> Result[text, text] {
+    bind created = sql::execute(db, "CREATE TABLE users (id INTEGER, name TEXT)")?;
+    bind add = sql::prepare(db, "INSERT INTO users VALUES (?1, ?2)")?;
+    bind inserted = insert(add);
+    bind saved = sql::finish(add)?;
+    match inserted { Err(msg) { give Err(msg); } Ok(done) {} }
+    bind query = sql::prepare(db, "SELECT id, name FROM users")?;
+    bind result = first(query);
+    bind released = sql::finish(query)?;
+    give result;
+}
+
+task run() -> Result[text, text] {
+    bind db = sql::open(":memory:")?;
+    bind result = demo(db);
+    bind closed = sql::close(db)?;
+    give result;
+}
+
+task main() -> i64 {
+    match run() {
+        Ok(name) { show name; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}

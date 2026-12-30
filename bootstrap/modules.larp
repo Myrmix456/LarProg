@@ -5,7 +5,7 @@ use parser;
 use ast;
 
 pub const MaxFiles = 128;
-pub const TokenSlots = lexer::MaxTokens + MaxFiles;
+pub const TokenSlots = 98304 + MaxFiles;
 pub const NodeSlots = 3 * TokenSlots;
 
 // Units use one-based indices. Tokens and bytes share graph-wide arenas.
@@ -53,6 +53,7 @@ pub task spelling(data: []i64, lo: i64, hi: i64) -> text {
     }
     bind c = data[lo];
     when c == 95 { give "_"; }
+    when c == 46 { give "."; }
     when c >= 97 { give "abcdefghijklmnopqrstuvwxyz"[c - 97:c - 96]; }
     when c >= 65 { give "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[c - 65:c - 64]; }
     give "0123456789"[c - 48:c - 47];
@@ -105,7 +106,7 @@ task append_file(s: text, index: i64, used: Size, data: mut []i64, tokens: mut [
     vary strings = heap(written);
     bind at = used.tokens;
     bind count = lexer::scan(data[start:end], edit(tokens[at:]), edit(strings))?;
-    when at + count + 1 - index > lexer::MaxTokens { give Err(lexer::issue(105, 0)); }
+    when at + count + 1 - index > TokenSlots - MaxFiles { give Err(lexer::issue(105, 0)); }
     bind stop = at + count + 1;
     vary events = heap[parser::Event](3 * (count + 1), parser::empty());
     bind total = parser::parse(tokens[at:stop], data[start:end], edit(events))?;

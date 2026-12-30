@@ -1,0 +1,20 @@
+use std.json;
+
+task demo() -> Result[i64, text] {
+    bind source = "{\"items\":[42, {\"label\":\"Moon \\ud83c\\udf19\"}]}";
+    bind items = json::get(source, "items")?;
+    bind first = json::at(items, 0)?;
+    show json::integer(first)?;
+    bind second = json::at(items, 1)?;
+    bind label = json::get(second, "label")?;
+    show json::unquote(label)?;
+    show json::quote("line\nnext");
+    give Ok(0);
+}
+
+task main() -> i64 {
+    match demo() {
+        Ok(code) { give code; }
+        Err(msg) { show msg; give 1; }
+    }
+}

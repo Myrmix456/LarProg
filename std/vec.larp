@@ -1,0 +1,87 @@
+// The owner allocates capacity + 1 cells. Cell zero holds the length
+// and the value used to reset removed entries. Growth is explicit.
+pub record Vec[T] { size: i64; value: T; }
+pub record Item[T] { value: T; next: i64; }
+
+pub task empty[T](initial: T) -> Vec[T] { give Vec[T](0, initial); }
+
+pub task count[T](xs: []Vec[T]) -> i64 {
+    when len(xs) == 0 { give 0; }
+    give xs[0].size;
+}
+
+pub task capacity[T](xs: []Vec[T]) -> i64 {
+    when len(xs) == 0 { give 0; }
+    give len(xs) - 1;
+}
+
+pub task push[T](xs: mut []Vec[T], value: T) -> Result[i64, text] {
+    when len(xs) == 0 { give Err("vec: no storage"); }
+    bind n = xs[0].size;
+    when n >= len(xs) - 1 { give Err("vec: capacity exhausted"); }
+    xs[n + 1].value <- value;
+    xs[0].size <- n + 1;
+    give Ok(n + 1);
+}
+
+pub task get[T](xs: []Vec[T], index: i64) -> Result[T, text] {
+    when index < 0 { give Err("vec: invalid index"); }
+    when index >= count[T](xs) { give Err("vec: invalid index"); }
+    give Ok(xs[index + 1].value);
+}
+
+pub task next[T](xs: []Vec[T], at: i64) -> Result[Item[T], text] {
+    bind item = get[T](xs, at)?;
+    give Ok(Item[T](item, at + 1));
+}
+
+pub task set[T](xs: mut []Vec[T], index: i64, value: T) -> Result[T, text] {
+    bind old = get[T](xs[:], index)?;
+    xs[index + 1].value <- value;
+    give Ok(old);
+}
+
+pub task remove[T](xs: mut []Vec[T], index: i64) -> Result[T, text] {
+    bind old = get[T](xs[:], index)?;
+    bind n = xs[0].size;
+    vary i = index + 1;
+    cycle i < n {
+        xs[i] <- xs[i + 1];
+        i <- i + 1;
+    }
+    xs[n].value <- xs[0].value;
+    xs[0].size <- n - 1;
+    give Ok(old);
+}
+
+pub task pop[T](xs: mut []Vec[T]) -> Result[T, text] {
+    bind index = count[T](xs[:]) - 1;
+    give remove[T](edit(xs), index);
+}
+
+pub task clear[T](xs: mut []Vec[T]) -> i64 {
+    bind n = count[T](xs[:]);
+    when n == 0 { give 0; }
+    vary i = 1;
+    cycle i <= n {
+        xs[i].value <- xs[0].value;
+        i <- i + 1;
+    }
+    xs[0].size <- 0;
+    give n;
+}
+
+// Copy into larger (or smaller) caller-owned storage. On failure neither
+// vector changes. Existing references in the source remain usable.
+pub task copy[T](dst: mut []Vec[T], src: []Vec[T]) -> Result[i64, text] {
+    bind n = count[T](src);
+    when len(dst) <= n { give Err("vec: capacity exhausted"); }
+    bind removed = clear[T](edit(dst));
+    vary i = 1;
+    cycle i <= n {
+        dst[i] <- src[i];
+        i <- i + 1;
+    }
+    dst[0].size <- n;
+    give Ok(n);
+}

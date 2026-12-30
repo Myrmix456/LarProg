@@ -3,6 +3,8 @@ pub const End = 256;
 pub const Identifier = 257;
 pub const Number = 258;
 pub const String = 259;
+pub const Real = 294;
+pub const Rune = 295;
 const FirstPair = 260;
 const FirstWord = 266;
 pub const MaxTokens = 65536;
@@ -165,7 +167,26 @@ task next_token(src: []i64, start: i64, strings: mut []i64) -> Result[Token, Iss
     }
     when digit(c) {
         cycle digit(at(src, i)) { i <- i + 1; }
+        when at(src, i) == 46 {
+            when digit(at(src, i + 1)) {
+                i <- i + 1;
+                cycle digit(at(src, i)) { i <- i + 1; }
+                give Ok(Token(Real, start, i - start));
+            }
+        }
         give Ok(Token(Number, start, i - start));
+    }
+    when c == 39 {
+        bind code = at(src, i);
+        when code < 32 { give Err(issue(103, start)); }
+        when code == 39 { give Err(issue(103, start)); }
+        i <- i + 1;
+        when code == 92 {
+            when escape(at(src, i)) == 0 { when at(src, i) != 39 { give Err(issue(106, start)); } }
+            i <- i + 1;
+        } else { cycle at(src, i) / 64 == 2 { i <- i + 1; } }
+        when at(src, i) != 39 { give Err(issue(103, start)); }
+        give Ok(Token(Rune, start, i + 1 - start));
     }
     when c == 34 {
         bind end = quoted(src, start, strings)?;

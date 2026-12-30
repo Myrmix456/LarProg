@@ -1,0 +1,22 @@
+use std.strings;
+use std.csv;
+
+task demo() -> Result[i64, text] {
+    bind phrase = strings::append(strings::from("π"), "::🌙::");
+    vary values = ["", "", ""];
+    bind count = strings::split(phrase.value, "::", edit(values))?;
+    bind args = [strings::integer(count), strings::join(values[:count], ",")];
+    show strings::format("{{{}}} {}", args[:])?;
+    bind line = csv::row(args[:]);
+    bind first = csv::next(line, 0)?;
+    bind second = csv::next(line, first.next)?;
+    show strings::replace(second.value, ",", "/");
+    give Ok(0);
+}
+
+task main() -> i64 {
+    match demo() {
+        Ok(code) { give code; }
+        Err(msg) { show msg; give 1; }
+    }
+}

@@ -1,0 +1,17 @@
+// Blocking GET. HTTP error statuses still carry a response body.
+extern "C" task lp_http_get(url: text, status: *i64) -> text;
+
+pub record Response { status: i64; body: text; }
+
+pub task get(url: text) -> Result[Response, text] {
+    vary status = 0;
+    unsafe {
+        bind data = lp_http_get(url, &status);
+        when status == -1 { give Err("invalid HTTP URL"); }
+        when status == -2 { give Err("HTTP backend unavailable"); }
+        when status == -3 { give Err("HTTP body exceeds 4 MiB"); }
+        when status == -4 { give Err("HTTP body is not UTF-8 text"); }
+        when status < 100 { give Err("HTTP transport or TLS failure"); }
+        give Ok(Response(status, data));
+    }
+}

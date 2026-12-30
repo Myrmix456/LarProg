@@ -1,0 +1,131 @@
+use std.hash;
+
+// Configure capacity + 1 cells with empty[T](default) or empty_set().
+// Cell zero stores the count. Every text key, including "", is valid.
+pub record HashMap[T] { key: text; used: i64; value: T; }
+pub record HashSet { key: text; used: i64; }
+pub record Key { value: text; next: i64; }
+
+pub task empty[T](initial: T) -> HashMap[T] { give HashMap[T]("", 0, initial); }
+pub task empty_set() -> HashSet { give HashSet("", 0); }
+
+task home(key: text, capacity: i64) -> i64 {
+    vary h = hash::string(key) % capacity;
+    when h < 0 { h <- h + capacity; }
+    give h + 1;
+}
+
+// T here is the complete cell type, shared by maps and sets.
+task locate[T](cells: []T, key: text) -> i64 {
+    bind n = len(cells) - 1;
+    when n <= 0 { give 0; }
+    vary pos = home(key, n);
+    vary probe = 0;
+    cycle probe < n {
+        when cells[pos].used == 0 { give pos; }
+        when cells[pos].key == key { give pos; }
+        pos <- pos % n + 1;
+        probe <- probe + 1;
+    }
+    give 0;
+}
+
+task insert[T](cells: mut []T, key: text) -> Result[i64, text] {
+    bind pos = locate[T](cells[:], key);
+    when pos == 0 { give Err("map: capacity exhausted"); }
+    when cells[pos].used == 0 {
+        cells[pos].key <- key;
+        cells[pos].used <- 1;
+        cells[0].used <- cells[0].used + 1;
+    }
+    give Ok(pos);
+}
+
+task size[T](cells: []T) -> i64 {
+    when len(cells) == 0 { give 0; }
+    give cells[0].used;
+}
+
+// Backshift deletion preserves chains through wraparound. Stop at
+// the original position even when all slots were full before deletion.
+task erase[T](cells: mut []T, key: text) -> bool {
+    bind n = len(cells) - 1;
+    bind start = locate[T](cells[:], key);
+    when start == 0 { give false; }
+    when cells[start].used == 0 { give false; }
+    vary hole = start;
+    vary pos = start % n + 1;
+    vary scan = true;
+    cycle scan {
+        when pos == start { scan <- false; }
+        else {
+            when cells[pos].used == 0 { scan <- false; }
+            else {
+                bind origin = home(cells[pos].key, n);
+                when (hole + n - origin) % n < (pos + n - origin) % n {
+                    cells[hole] <- cells[pos];
+                    hole <- pos;
+                }
+                pos <- pos % n + 1;
+            }
+        }
+    }
+    cells[hole] <- cells[0];
+    cells[hole].used <- 0;
+    cells[0].used <- cells[0].used - 1;
+    give true;
+}
+
+task scan_key[T](cells: []T, cursor: i64) -> Result[Key, text] {
+    when cursor < 0 { give Err("map: invalid cursor"); }
+    vary i = cursor;
+    when i == 0 { i <- 1; }
+    cycle i < len(cells) {
+        when cells[i].used != 0 { give Ok(Key(cells[i].key, i + 1)); }
+        i <- i + 1;
+    }
+    give Err("map: end");
+}
+
+pub task count[T](cells: []HashMap[T]) -> i64 { give size[HashMap[T]](cells); }
+
+pub task put[T](cells: mut []HashMap[T], key: text, value: T) -> Result[i64, text] {
+    bind pos = insert[HashMap[T]](edit(cells), key)?;
+    cells[pos].value <- value;
+    give Ok(cells[0].used);
+}
+
+pub task get[T](cells: []HashMap[T], key: text) -> Result[T, text] {
+    bind pos = locate[HashMap[T]](cells, key);
+    when pos == 0 { give Err("map: missing key"); }
+    when cells[pos].used == 0 { give Err("map: missing key"); }
+    give Ok(cells[pos].value);
+}
+
+pub task remove[T](cells: mut []HashMap[T], key: text) -> bool {
+    give erase[HashMap[T]](edit(cells), key);
+}
+
+pub task next[T](cells: []HashMap[T], cursor: i64) -> Result[Key, text] {
+    give scan_key[HashMap[T]](cells, cursor);
+}
+
+pub task set_count(cells: []HashSet) -> i64 { give size[HashSet](cells); }
+pub task add(cells: mut []HashSet, key: text) -> Result[i64, text] {
+    bind pos = insert[HashSet](edit(cells), key)?;
+    give Ok(cells[0].used);
+}
+
+pub task contains(cells: []HashSet, key: text) -> bool {
+    bind pos = locate[HashSet](cells, key);
+    when pos == 0 { give false; }
+    give cells[pos].used != 0;
+}
+
+pub task discard(cells: mut []HashSet, key: text) -> bool {
+    give erase[HashSet](edit(cells), key);
+}
+
+pub task set_next(cells: []HashSet, cursor: i64) -> Result[Key, text] {
+    give scan_key[HashSet](cells, cursor);
+}

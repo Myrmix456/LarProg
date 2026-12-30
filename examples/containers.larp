@@ -1,0 +1,35 @@
+use std.vec;
+use std.maps;
+use std.random;
+
+task demo() -> Result[i64, text] {
+    vary names = heap[vec::Vec[text]](4, vec::empty[text](""));
+    bind a = vec::push[text](edit(names), "Luna")?;
+    bind b = vec::push[text](edit(names), "Луна")?;
+    bind c = vec::push[text](edit(names), "Luna")?;
+    vary counts = heap[maps::HashMap[i64]](9, maps::empty[i64](0));
+    vary seen = heap[maps::HashSet](9, maps::empty_set());
+    vary cursor = 0;
+    cycle cursor < vec::count[text](names[:]) {
+        bind entry = vec::next[text](names[:], cursor)?;
+        cursor <- entry.next;
+        vary count = 0;
+        when maps::contains(seen[:], entry.value) {
+            count <- maps::get[i64](counts[:], entry.value)?;
+        }
+        bind unique = maps::add(edit(seen), entry.value)?;
+        bind updated = maps::put[i64](edit(counts), entry.value, count + 1)?;
+    }
+    show maps::set_count(seen[:]);
+    show maps::get[i64](counts[:], "Luna")?;
+    bind draw = random::below(random::seed(1), 6)?;
+    show draw.value + 1;
+    give Ok(0);
+}
+
+task main() -> i64 {
+    match demo() {
+        Ok(code) { give code; }
+        Err(msg) { show msg; give 1; }
+    }
+}

@@ -24,6 +24,10 @@ task header(units: []modules::Unit, dir: text) -> i64 {
         when path == dir + "/thread.larp" { line <- line + " thread"; }
         when path == dir + "/sync.larp" { line <- line + " sync"; }
         when path == dir + "/net.larp" { line <- line + " net"; }
+        when path == dir + "/http.larp" { line <- line + " http"; }
+        when path == dir + "/sqlite.larp" { line <- line + " sqlite"; }
+        when path == dir + "/stream.larp" { line <- line + " stream"; }
+        when path == dir + "/gui.larp" { line <- line + " gui"; }
         i <- i + 1;
     }
     show line;

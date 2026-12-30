@@ -1,0 +1,223 @@
+// Unicode scalar matcher for concatenation, classes, anchors and postfix
+// repetition. Keep the earliest possible start of each reachable prefix.
+// No recursion or backtracking, even for chains of overlapping repetitions.
+record Range { low: i64; high: i64; }
+record Atom { begin: i64; end: i64; invert: bool; skip: bool; repeat: bool; }
+record Pattern { count: i64; first: bool; last: bool; }
+record Code { value: i64; next: i64; }
+
+task quantifier(c: i64) -> bool {
+    when c == 42 { give true; }
+    when c == 43 { give true; }
+    give c == 63;
+}
+
+task letter(c: i64) -> bool {
+    when c >= 65 { when c <= 90 { give true; } }
+    when c >= 97 { when c <= 122 { give true; } }
+    give false;
+}
+
+task digit(c: i64) -> bool {
+    when c < 48 { give false; }
+    give c <= 57;
+}
+
+task read_code(p: []i64, i: i64) -> Result[Code, text] {
+    when p[i] != 92 { give Ok(Code(p[i], i + 1)); }
+    when i + 1 == len(p) { give Err("regex: dangling escape"); }
+    bind c = p[i + 1];
+    when c == 110 { give Ok(Code(10, i + 2)); }
+    when c == 114 { give Ok(Code(13, i + 2)); }
+    when c == 116 { give Ok(Code(9, i + 2)); }
+    when c == 100 { give Ok(Code(-1, i + 2)); }
+    when c == 119 { give Ok(Code(-2, i + 2)); }
+    when c == 115 { give Ok(Code(-3, i + 2)); }
+    when letter(c) { give Err("regex: unsupported escape"); }
+    when digit(c) { give Err("regex: unsupported backreference"); }
+    give Ok(Code(c, i + 2));
+}
+
+task unsupported(c: i64) -> bool {
+    when c == 40 { give true; }
+    when c == 41 { give true; }
+    when c == 123 { give true; }
+    when c == 125 { give true; }
+    when c == 124 { give true; }
+    when c == 93 { give true; }
+    give c == 94;
+}
+
+task parse(p: []i64, atoms: mut []Atom, ranges: mut []Range) -> Result[Pattern, text] {
+    vary i = 0;
+    vary first = false;
+    vary last = false;
+    vary used = 0;
+    vary count = 0;
+    when len(p) > 0 {
+        when p[0] == 94 { first <- true; i <- 1; }
+    }
+    cycle i < len(p) {
+        bind c = p[i];
+        when c == 36 {
+            when i + 1 != len(p) { give Err("regex: misplaced end anchor"); }
+            last <- true;
+            i <- i + 1;
+        } else {
+            when quantifier(c) { give Err("regex: unexpected quantifier"); }
+            when unsupported(c) { give Err("regex: unsupported metacharacter"); }
+            bind start = used;
+            vary invert = false;
+            when c == 91 {
+                i <- i + 1;
+                when i < len(p) {
+                    when p[i] == 94 { invert <- true; i <- i + 1; }
+                }
+                vary more = true;
+                cycle more {
+                    when i == len(p) { give Err("regex: unterminated class"); }
+                    when p[i] == 93 {
+                        when start == used { give Err("regex: empty class"); }
+                        i <- i + 1;
+                        more <- false;
+                    } else {
+                        bind lo = read_code(p, i)?;
+                        i <- lo.next;
+                        vary hi = lo.value;
+                        when i + 1 < len(p) {
+                            when p[i] == 45 {
+                                when p[i + 1] != 93 {
+                                    bind end = read_code(p, i + 1)?;
+                                    when lo.value < 0 { give Err("regex: invalid range"); }
+                                    when end.value < lo.value { give Err("regex: invalid range"); }
+                                    hi <- end.value;
+                                    i <- end.next;
+                                }
+                            }
+                        }
+                        ranges[used] <- Range(lo.value, hi);
+                        used <- used + 1;
+                    }
+                }
+            } else {
+                when c == 46 {
+                    invert <- true;
+                    ranges[used] <- Range(10, 10);
+                    i <- i + 1;
+                } else {
+                    bind item = read_code(p, i)?;
+                    ranges[used] <- Range(item.value, item.value);
+                    i <- item.next;
+                }
+                used <- used + 1;
+            }
+            vary skip = false;
+            vary repeat = false;
+            when i < len(p) {
+                when quantifier(p[i]) {
+                    skip <- p[i] != 43;
+                    repeat <- p[i] != 63;
+                    i <- i + 1;
+                }
+            }
+            atoms[count] <- Atom(start, used, invert, skip, repeat);
+            count <- count + 1;
+        }
+    }
+    give Ok(Pattern(count, first, last));
+}
+
+task contains(item: Range, c: i64) -> bool {
+    when item.low == -1 { give digit(c); }
+    when item.low == -2 {
+        when digit(c) { give true; }
+        when c == 95 { give true; }
+        give letter(c);
+    }
+    when item.low == -3 {
+        when c == 32 { give true; }
+        when c < 9 { give false; }
+        give c <= 13;
+    }
+    when c < item.low { give false; }
+    give c <= item.high;
+}
+
+task accepts(a: Atom, ranges: []Range, c: i64) -> bool {
+    vary j = a.begin;
+    cycle j < a.end {
+        when contains(ranges[j], c) { give !a.invert; }
+        j <- j + 1;
+    }
+    give a.invert;
+}
+
+task earliest(a: i64, b: i64) -> i64 {
+    when a < 0 { give b; }
+    when b < 0 { give a; }
+    when a < b { give a; }
+    give b;
+}
+
+task scan(pattern: text, s: text, whole: bool) -> Result[i64, text] {
+    bind size = len(pattern);
+    vary p = heap(size);
+    vary i = 0;
+    cycle i < size {
+        p[i] <- pattern[i];
+        i <- i + 1;
+    }
+    vary atoms = heap[Atom](size, Atom(0, 0, false, false, false));
+    vary ranges = heap[Range](size, Range(0, 0));
+    vary spec = parse(p[:], edit(atoms), edit(ranges))?;
+    when whole { spec.first <- true; spec.last <- true; }
+    bind count = spec.count;
+    vary active = heap[i64](count + 1, -1);
+    bind n = len(s);
+    vary result = -1;
+    i <- 0;
+    cycle i <= n {
+        when !spec.first { active[0] <- i; }
+        when i == 0 { active[0] <- 0; }
+        // Empty transitions move forward only.
+        vary j = 0;
+        cycle j < count {
+            when atoms[j].skip { active[j + 1] <- earliest(active[j + 1], active[j]); }
+            j <- j + 1;
+        }
+        when i == n { give Ok(earliest(result, active[count])); }
+        when !spec.last {
+            result <- earliest(result, active[count]);
+            when result == 0 { give Ok(0); }
+        }
+        // Descending order preserves both source states until consumed.
+        bind c = s[i];
+        cycle j > 0 {
+            bind a = atoms[j - 1];
+            vary start = active[j - 1];
+            when a.repeat { start <- earliest(start, active[j]); }
+            when start >= 0 {
+                when !accepts(a, ranges[:], c) { start <- -1; }
+            }
+            active[j] <- start;
+            j <- j - 1;
+        }
+        active[0] <- -1;
+        i <- i + 1;
+    }
+    give Ok(result);
+}
+
+pub task find(pattern: text, s: text) -> Result[i64, text] {
+    give scan(pattern, s, false);
+}
+
+pub task search(pattern: text, s: text) -> Result[bool, text] {
+    bind pos = find(pattern, s)?;
+    give Ok(pos >= 0);
+}
+
+pub task full_match(pattern: text, s: text) -> Result[bool, text] {
+    bind pos = scan(pattern, s, true)?;
+    give Ok(pos == 0);
+}

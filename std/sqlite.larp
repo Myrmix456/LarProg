@@ -1,0 +1,114 @@
+extern "C" task larstd_sql_open(path: text) -> i64;
+extern "C" task larstd_sql_close(id: i64) -> i64;
+extern "C" task larstd_sql_prepare(id: i64, sql: text) -> i64;
+extern "C" task larstd_sql_finish(id: i64) -> i64;
+extern "C" task larstd_sql_bind(id: i64, pos: i64, kind: i64, number: i64, data: text) -> i64;
+extern "C" task larstd_sql_step(id: i64) -> i64;
+extern "C" task larstd_sql_number(id: i64, column: i64, out: *i64) -> i64;
+extern "C" task lp_sqlite_text(id: i64, column: *i64) -> text;
+
+pub record Database { id: i64; }
+pub record Statement { id: i64; }
+
+pub task open(path: text) -> Result[Database, text] {
+    unsafe {
+        bind id = larstd_sql_open(path);
+        when id < 0 { give Err("SQLite unavailable"); }
+        when id == 0 { give Err("SQLite open failed"); }
+        give Ok(Database(id));
+    }
+}
+
+pub task close(db: Database) -> Result[bool, text] {
+    unsafe {
+        when larstd_sql_close(db.id) == 0 { give Err("SQLite close failed"); }
+        give Ok(true);
+    }
+}
+
+pub task prepare(db: Database, sql: text) -> Result[Statement, text] {
+    unsafe {
+        bind id = larstd_sql_prepare(db.id, sql);
+        when id == 0 { give Err("SQLite prepare failed"); }
+        give Ok(Statement(id));
+    }
+}
+
+// Finish the statement even after a failed step, before closing its database.
+pub task finish(stmt: Statement) -> Result[bool, text] {
+    unsafe {
+        when larstd_sql_finish(stmt.id) == 0 { give Err("SQLite finalize failed"); }
+        give Ok(true);
+    }
+}
+
+task parameter(stmt: Statement, pos: i64, kind: i64, number: i64, data: text) -> Result[bool, text] {
+    unsafe {
+        when larstd_sql_bind(stmt.id, pos, kind, number, data) == 0 {
+            give Err("SQLite parameter bind failed");
+        }
+        give Ok(true);
+    }
+}
+
+pub task bind_i64(stmt: Statement, pos: i64, value: i64) -> Result[bool, text] {
+    give parameter(stmt, pos, 1, value, "");
+}
+
+pub task bind_text(stmt: Statement, pos: i64, value: text) -> Result[bool, text] {
+    give parameter(stmt, pos, 3, 0, value);
+}
+
+pub task bind_null(stmt: Statement, pos: i64) -> Result[bool, text] {
+    give parameter(stmt, pos, 5, 0, "");
+}
+
+// true means a row is ready, false means execution has completed.
+pub task step(stmt: Statement) -> Result[bool, text] {
+    unsafe {
+        bind status = larstd_sql_step(stmt.id);
+        when status < 0 { give Err("SQLite step failed"); }
+        give Ok(status == 1);
+    }
+}
+
+pub task get_i64(stmt: Statement, column: i64) -> Result[i64, text] {
+    vary value = 0;
+    unsafe {
+        when larstd_sql_number(stmt.id, column, &value) != 1 {
+            give Err("SQLite integer column required");
+        }
+        give Ok(value);
+    }
+}
+
+pub task get_text(stmt: Statement, column: i64) -> Result[text, text] {
+    vary status = column;
+    unsafe {
+        bind value = lp_sqlite_text(stmt.id, &status);
+        when status != 0 { give Err("SQLite UTF-8 text column required"); }
+        give Ok(value);
+    }
+}
+
+pub task is_null(stmt: Statement, column: i64) -> Result[bool, text] {
+    vary value = 0;
+    unsafe {
+        bind kind = larstd_sql_number(stmt.id, column, &value);
+        when kind == 0 { give Err("invalid SQLite column"); }
+        give Ok(kind == 5);
+    }
+}
+
+pub task execute(db: Database, sql: text) -> Result[bool, text] {
+    bind stmt = prepare(db, sql)?;
+    bind result = step(stmt);
+    bind closed = finish(stmt);
+    match result {
+        Err(msg) { give Err(msg); }
+        Ok(row) {
+            when row { give Err("SQLite execute returned rows"); }
+            give closed;
+        }
+    }
+}

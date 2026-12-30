@@ -1,5 +1,6 @@
 use symbols as sy;
 use lexer;
+use numeric;
 
 // Lookup separates calls and type names from value bindings.
 // Local bindings come into scope only after their initializer.
@@ -44,6 +45,7 @@ task link(s: []sy::Info, i: i64) -> Result[i64, lexer::Issue] {
         give Ok(d);
     }
     when k == "type" {
+        when numeric::lookup(name) != 0 { give Ok(0); }
         when s[i].op != lexer::Identifier { give Ok(0); }
         when name == "Result" { give Ok(0); }
         when sy::either(target, "record", "choice") { give Ok(d); }
@@ -139,6 +141,23 @@ pub task analyze(s: mut []sy::Info, root: i64, library: bool) -> Result[i64, lex
     vary references = 0;
     cycle i < len(s) {
         bind k = s[i].kind;
+        // A receiver call is a normal task with the receiver as argument zero.
+        // A choice constructor retains its nominal variant semantics.
+        when k == "variant" {
+            bind owner = s[i].child;
+            vary ctor = s[s[owner].ref].kind == "choice";
+            when s[owner].word == "Result" { ctor <- true; }
+            when ctor {
+                bind payload = s[owner].next;
+                when s[payload].next != 0 { give Err(sy::problem(s[:], i, 355)); }
+            } else {
+                bind fn = lookup(s[:], i);
+                when s[fn].kind == "task" {
+                    s[i].kind <- "call";
+                    s[i].ref <- fn;
+                }
+            }
+        }
         vary use_name = sy::either(k, "type", "call");
         when sy::either(k, "name", "address") { use_name <- true; }
         when use_name {

@@ -1,0 +1,251 @@
+use std.strings;
+use std.string;
+
+// Parsing is bounded by the nesting depth. Values stay in source form
+// until explicitly decoded so even large JSON numbers retain all digits.
+pub const MaxDepth = 64;
+
+task space(s: text, start: i64, n: i64) -> i64 {
+    vary i = start;
+    cycle i < n {
+        bind c = s[i];
+        when c != 32 { when c != 9 { when c != 10 { when c != 13 { give i; } } } }
+        i <- i + 1;
+    }
+    give i;
+}
+
+task hex4(s: text, start: i64, n: i64) -> Result[i64, text] {
+    when start + 4 > n { give Err("json: truncated unicode escape"); }
+    vary i = start;
+    vary value = 0;
+    cycle i < start + 4 {
+        bind c = s[i];
+        vary digit = -1;
+        when c >= 48 { when c <= 57 { digit <- c - 48; } }
+        when c >= 65 { when c <= 70 { digit <- c - 55; } }
+        when c >= 97 { when c <= 102 { digit <- c - 87; } }
+        when digit < 0 { give Err("json: invalid unicode escape"); }
+        value <- value * 16 + digit;
+        i <- i + 1;
+    }
+    give Ok(value);
+}
+
+record Escape { code: i64; next: i64; }
+
+task escape(s: text, i: i64, n: i64) -> Result[Escape, text] {
+    when i >= n { give Err("json: incomplete escape"); }
+    bind c = s[i];
+    when c == 34 { give Ok(Escape(c, i + 1)); }
+    when c == 47 { give Ok(Escape(c, i + 1)); }
+    when c == 92 { give Ok(Escape(c, i + 1)); }
+    when c == 98 { give Ok(Escape(8, i + 1)); }
+    when c == 102 { give Ok(Escape(12, i + 1)); }
+    when c == 110 { give Ok(Escape(10, i + 1)); }
+    when c == 114 { give Ok(Escape(13, i + 1)); }
+    when c == 116 { give Ok(Escape(9, i + 1)); }
+    when c != 117 { give Err("json: invalid escape"); }
+    bind high = hex4(s, i + 1, n)?;
+    when high < 55296 { give Ok(Escape(high, i + 5)); }
+    when high > 57343 { give Ok(Escape(high, i + 5)); }
+    when high >= 56320 { give Err("json: unpaired low surrogate"); }
+    when i + 11 > n { give Err("json: incomplete surrogate pair"); }
+    when s[i + 5] != 92 { give Err("json: expected low surrogate"); }
+    when s[i + 6] != 117 { give Err("json: expected low surrogate"); }
+    bind low = hex4(s, i + 7, n)?;
+    when low < 56320 { give Err("json: invalid low surrogate"); }
+    when low > 57343 { give Err("json: invalid low surrogate"); }
+    give Ok(Escape(65536 + (high - 55296) * 1024 + low - 56320, i + 11));
+}
+
+task string_end(s: text, start: i64, n: i64) -> Result[i64, text] {
+    when start >= n { give Err("json: missing string"); }
+    when s[start] != 34 { give Err("json: expected string"); }
+    vary i = start + 1;
+    cycle i < n {
+        bind c = s[i];
+        when c == 34 { give Ok(i + 1); }
+        when c < 32 { give Err("json: control character in string"); }
+        when c == 92 {
+            bind literal = escape(s, i + 1, n)?;
+            i <- literal.next;
+        } else { i <- i + 1; }
+    }
+    give Err("json: unterminated string");
+}
+
+task digits(s: text, start: i64, n: i64) -> Result[i64, text] {
+    vary i = start;
+    vary scan = true;
+    cycle scan {
+        when i == n { scan <- false; }
+        else {
+            bind c = s[i];
+            when c < 48 { scan <- false; }
+            when c > 57 { scan <- false; }
+            when scan { i <- i + 1; }
+        }
+    }
+    when i == start { give Err("json: expected digits"); }
+    give Ok(i);
+}
+
+task number_end(s: text, start: i64, n: i64) -> Result[i64, text] {
+    vary i = start;
+    when s[i] == 45 { i <- i + 1; }
+    when i == n { give Err("json: incomplete number"); }
+    when s[i] == 48 { i <- i + 1; }
+    else { i <- digits(s, i, n)?; }
+    when i < n { when s[i] == 46 { i <- digits(s, i + 1, n)?; } }
+    when i < n {
+        vary exponent = s[i] == 101;
+        when s[i] == 69 { exponent <- true; }
+        when exponent {
+            i <- i + 1;
+            when i < n {
+                bind c = s[i];
+                when c == 43 { i <- i + 1; }
+                when c == 45 { i <- i + 1; }
+            }
+            i <- digits(s, i, n)?;
+        }
+    }
+    give Ok(i);
+}
+
+task value_end(s: text, start: i64, n: i64, depth: i64) -> Result[i64, text] {
+    when start >= n { give Err("json: expected value"); }
+    bind c = s[start];
+    when c == 34 { give string_end(s, start, n); }
+    when start + 4 <= n {
+        when c == 116 { when s[start:start + 4] == "true" { give Ok(start + 4); } }
+        when c == 110 { when s[start:start + 4] == "null" { give Ok(start + 4); } }
+    }
+    when start + 5 <= n {
+        when c == 102 { when s[start:start + 5] == "false" { give Ok(start + 5); } }
+    }
+    bind object = c == 123;
+    when !object { when c != 91 { give number_end(s, start, n); } }
+    when depth >= MaxDepth { give Err("json: nesting limit exceeded"); }
+    bind close = c + 2;
+    vary i = space(s, start + 1, n);
+    when i < n { when s[i] == close { give Ok(i + 1); } }
+    cycle i < n {
+        when object {
+            bind key_end = string_end(s, i, n)?;
+            i <- space(s, key_end, n);
+            when i == n { give Err("json: incomplete member"); }
+            when s[i] != 58 { give Err("json: expected colon"); }
+            i <- space(s, i + 1, n);
+        }
+        bind end = value_end(s, i, n, depth + 1)?;
+        i <- space(s, end, n);
+        when i >= n { give Err("json: missing closing delimiter"); }
+        when s[i] == close { give Ok(i + 1); }
+        when s[i] != 44 { give Err("json: expected comma"); }
+        i <- space(s, i + 1, n);
+    }
+    give Err("json: incomplete container");
+}
+
+pub task parse(source: text) -> Result[text, text] {
+    bind n = len(source);
+    bind start = space(source, 0, n);
+    bind end = value_end(source, start, n, 0)?;
+    when space(source, end, n) != n { give Err("json: trailing characters"); }
+    when start == 0 { when end == n { give Ok(source); } }
+    give Ok(source[start:end]);
+}
+
+pub task unquote(source: text) -> Result[text, text] {
+    bind s = parse(source)?;
+    when s[0] != 34 { give Err("json: expected string"); }
+    bind end = len(s) - 1;
+    vary result = "";
+    vary start = 1;
+    vary i = 1;
+    cycle i < end {
+        when s[i] == 92 {
+            bind item = escape(s, i + 1, end)?;
+            bind decoded = strings::rune(item.code)?;
+            result <- result + s[start:i] + decoded;
+            i <- item.next;
+            start <- i;
+        } else { i <- i + 1; }
+    }
+    give Ok(result + s[start:end]);
+}
+
+pub task quote(value: text) -> text {
+    bind hex = "0123456789abcdef";
+    bind n = len(value);
+    vary i = 0;
+    vary start = 0;
+    vary result = "\"";
+    cycle i < n {
+        bind c = value[i];
+        vary slash = c == 34;
+        when c == 92 { slash <- true; }
+        when slash {
+            result <- result + value[start:i] + "\\" + value[i:i + 1];
+            start <- i + 1;
+        }
+        when c < 32 {
+            bind high = c / 16;
+            bind low = c % 16;
+            result <- result + value[start:i] + "\\u00" + hex[high:high + 1] + hex[low:low + 1];
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    give result + value[start:] + "\"";
+}
+
+pub task integer(source: text) -> Result[i64, text] {
+    bind token = parse(source)?;
+    give string::parse_i64(token);
+}
+
+// Validate the full document before answering, including the suffix
+// after the requested member. Duplicate object keys use the first value.
+task lookup(source: text, key: text, index: i64, object: bool) -> Result[text, text] {
+    bind s = parse(source)?;
+    when object {
+        when s[0] != 123 { give Err("json: expected object"); }
+    } else {
+        when s[0] != 91 { give Err("json: expected array"); }
+    }
+    bind n = len(s);
+    vary i = space(s, 1, n);
+    vary cursor = 0;
+    cycle i < n - 1 {
+        vary selected = cursor == index;
+        when object {
+            bind after = string_end(s, i, n)?;
+            // Text cannot hold an embedded NUL. Such keys cannot equal
+            // any LarProg key, but other members still remain addressable.
+            match unquote(s[i:after]) {
+                Ok(name) { selected <- name == key; }
+                Err(reason) { selected <- false; }
+            }
+            i <- space(s, after, n);
+            i <- space(s, i + 1, n);
+        }
+        bind end = value_end(s, i, n, 1)?;
+        when selected { give Ok(s[i:end]); }
+        cursor <- cursor + 1;
+        i <- space(s, end, n);
+        when i < n - 1 { i <- space(s, i + 1, n); }
+    }
+    give Err("json: value not found");
+}
+
+pub task get(source: text, key: text) -> Result[text, text] {
+    give lookup(source, key, -1, true);
+}
+
+pub task at(source: text, index: i64) -> Result[text, text] {
+    when index < 0 { give Err("json: invalid index"); }
+    give lookup(source, "", index, false);
+}

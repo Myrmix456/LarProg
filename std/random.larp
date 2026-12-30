@@ -1,0 +1,25 @@
+// Park–Miller generator. Deterministic simulation data only.
+pub record Random { state: i64; }
+
+pub task seed(value: i64) -> Random {
+    vary n = value % 2147483646;
+    when n <= 0 { n <- n + 2147483646; }
+    give Random(n);
+}
+
+pub task next(state: Random) -> Random {
+    give Random(seed(state.state).state * 48271 % 2147483647);
+}
+
+pub record Draw { value: i64; next: Random; }
+
+// Rejection sampling gives each result in [0, bound) the same frequency
+// over a full period, including bounds that do not divide the period.
+pub task below(state: Random, bound: i64) -> Result[Draw, text] {
+    when bound < 1 { give Err("random: bound must be positive"); }
+    when bound > 2147483646 { give Err("random: bound too large"); }
+    bind limit = 2147483646 - 2147483646 % bound;
+    vary r = next(state);
+    cycle r.state > limit { r <- next(r); }
+    give Ok(Draw((r.state - 1) % bound, r));
+}

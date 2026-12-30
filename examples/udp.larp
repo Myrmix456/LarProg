@@ -1,0 +1,18 @@
+use std.net;
+
+task roundtrip() -> Result[text, text] {
+    bind addr = net::resolve("localhost", 4)?;
+    bind sock = net::udp_bind(addr.ip, 0)?;
+    bind port = net::local_port(sock)?;
+    bind sent = net::udp_send(sock, addr.ip, port, "Hello over UDP")?;
+    bind result = net::udp_receive(sock);
+    bind closed = net::close(sock);
+    give result;
+}
+
+task main() -> i64 {
+    match roundtrip() {
+        Ok(payload) { show payload; give 0; }
+        Err(reason) { show reason; give 1; }
+    }
+}

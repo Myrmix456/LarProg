@@ -3,6 +3,7 @@ use semantic;
 use lexer;
 use constants;
 use decimal;
+use numeric;
 
 // Composite types are interned. An ID is stable throughout the graph.
 // Nominal types carry (declaration, type list), sequences (element, length).
@@ -25,7 +26,7 @@ pub const Pool = 16;
 pub const Region = 17;
 pub const Lease = 18;
 
-pub record Type { tag: i64; a: i64; b: i64; width: i64; strings: bool; }
+pub record Type { tag: i64; a: i64; b: i64; width: i64; strings: bool; alignment: i64; }
 
 // Limit expansion of shared subtrees, e.g. Pair[T,T] nested many times.
 task describe(s: []sy::Info, t: []Type, id: i64, budget: i64) -> text {
@@ -34,8 +35,10 @@ task describe(s: []sy::Info, t: []Type, id: i64, budget: i64) -> text {
     when id <= Text { give constants::scalar_name(id); }
     when id == Pointer { give "*i64"; }
     when id == Void { give "void"; }
+    when numeric::extra(id) { give numeric::spelling(id); }
     bind item = t[id];
     bind tag = item.tag;
+    when tag == Pointer { give "*" + describe(s, t, item.a, budget - 1); }
     when tag == Param { give "T" + decimal::num(item.a); }
     when tag >= Record {
         when tag <= Choice {
@@ -66,7 +69,7 @@ task mismatch(s: []sy::Info, t: []Type, pos: i64, expected: i64, actual: i64) ->
 }
 
 task intern(t: mut []Type, tag: i64, a: i64, b: i64) -> i64 {
-    vary i = 6;
+    vary i = numeric::Char + 1;
     cycle i <= t[0].a {
         when t[i].tag == tag {
             when t[i].a == a { when t[i].b == b { give i; } }
@@ -74,7 +77,7 @@ task intern(t: mut []Type, tag: i64, a: i64, b: i64) -> i64 {
         i <- i + 1;
     }
     when i >= len(t) { t[0].b <- 1; give 0; }
-    t[i] <- Type(tag, a, b, 0, false);
+    t[i] <- Type(tag, a, b, 0, false, 8);
     t[0].a <- i;
     give i;
 }
@@ -110,10 +113,15 @@ task element(t: []Type, args: i64, index: i64) -> i64 {
 
 // Substitute only the formal parameters of the declaration being accessed.
 pub task substitute(t: mut []Type, id: i64, args: i64) -> i64 {
-    when id <= Void { give id; }
+    when id <= numeric::Char { give id; }
     when args == 0 { give id; }
     bind item = t[id];
     when item.tag == Param { give element(t[:], args, item.a); }
+    when item.tag == Pointer {
+        bind pointed = substitute(t, item.a, args);
+        when pointed == Int { give Pointer; }
+        give intern(t, Pointer, pointed, 0);
+    }
     vary a = item.a;
     vary b = item.b;
     when item.tag > Choice { a <- substitute(t, a, args); }
@@ -131,12 +139,14 @@ pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> 
     when item.width < 0 { give Err(lexer::issue(342, pos)); }
     t[id].width <- -1;
     vary width = 8;
+    vary align = 8;
     vary strings = id == Text;
     when item.tag == Array {
         bind n = layout(s, t, item.a, pos, depth + 1)?;
         when n == 0 { give Err(lexer::issue(315, pos)); }
         when item.b > 65536 / n { give Err(lexer::issue(323, pos)); }
         width <- n * item.b;
+        align <- t[item.a].alignment;
         strings <- t[item.a].strings;
     }
     when item.tag == Outcome {
@@ -148,7 +158,7 @@ pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> 
         when t[item.b].strings { strings <- true; }
         when width > 65536 { give Err(lexer::issue(352, pos)); }
     }
-    when item.tag == Record { width <- 0; }
+    when item.tag == Record { width <- 0; align <- 1; }
     when item.tag >= Record {
         when item.tag <= Choice {
             vary member = semantic::skip(s, s[item.a].child, "generic");
@@ -157,7 +167,9 @@ pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> 
                 bind n = layout(s, t, field, pos, depth + 1)?;
                 when t[field].strings { strings <- true; }
                 when item.tag == Record {
-                    width <- width + n;
+                    bind field_align = t[field].alignment;
+                    when field_align > align { align <- field_align; }
+                    width <- (width + field_align - 1) / field_align * field_align + n;
                     when width > 65536 { give Err(lexer::issue(317, pos)); }
                 } else {
                     when n + 8 > width { width <- n + 8; }
@@ -167,6 +179,8 @@ pub task layout(s: []sy::Info, t: mut []Type, id: i64, pos: i64, depth: i64) -> 
             }
         }
     }
+    width <- (width + align - 1) / align * align;
+    t[id].alignment <- align;
     t[id].width <- width;
     t[id].strings <- strings;
     give Ok(width);
@@ -222,7 +236,11 @@ task text_import(s: []sy::Info, i: i64, result: i64) -> bool {
     when s[b].kind != "parameter" { give false; }
     when s[b].ty != Pointer { give false; }
     when s[s[b].next].kind == "parameter" { give false; }
-    when s[i].word == "lp_arg" { give s[s[a].child].op == 277; }
+    when sy::either(s[i].word, "lp_arg", "lp_rune") { give s[s[a].child].op == 277; }
+    when s[i].word == "lp_udp_receive" { give s[s[a].child].op == 277; }
+    when s[i].word == "lp_sqlite_text" { give s[s[a].child].op == 277; }
+    when s[i].word == "lp_stream_line" { give s[s[a].child].op == 277; }
+    when sy::either(s[i].word, "lp_http_get", "lp_resolve") { give s[a].ty == Text; }
     when s[i].word == "lp_read_text" { give s[a].ty == Text; }
     give false;
 }
@@ -233,6 +251,11 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
     bind a = s[i].child;
     bind pos = s[i].pos;
     when k == "type" {
+        bind scalar = numeric::lookup(s[i].word);
+        when scalar != 0 {
+            when a != 0 { give Err(lexer::issue(341, pos)); }
+            give Ok(scalar);
+        }
         when op == 277 { give Ok(Int); }
         when op == 278 { give Ok(Bool); }
         when op == 280 { give Ok(Text); }
@@ -250,7 +273,12 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
         when index >= 8 { give Err(lexer::issue(338, pos)); }
         give Ok(intern(t, Param, index, 0));
     }
-    when k == "pointer" { give Ok(Pointer); }
+    when k == "pointer" {
+        when s[i].number == 277 { give Ok(Pointer); }
+        when s[i].number == 290 { give Ok(intern(t, Pointer, Void, 0)); }
+        when t[s[a].ty].tag >= Slice { give Err(lexer::issue(405, pos)); }
+        give Ok(intern(t, Pointer, s[a].ty, 0));
+    }
     when k == "types" { give type_list(s, t, a, 0); }
     when k == "array-type" {
         bind bound = s[a].next;
@@ -273,7 +301,7 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
     when sy::function(k) {
         bind result = s[semantic::return_node(s, i)].ty;
         when view(t[result].tag) { give Err(lexer::issue(404, pos)); }
-        when result == Pointer { give Err(lexer::issue(404, pos)); }
+        when t[result].tag == Pointer { when k != "extern" { give Err(lexer::issue(404, pos)); } }
         when k != "task" {
             bind name = s[i].word;
             when !text_import(s, i, result) {
@@ -281,7 +309,9 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
                 when len(name) >= 3 {
                     when name[:3] == "lp_" { give Err(lexer::issue(382, pos)); }
                 }
-                when result != Int { when result != Void { give Err(lexer::issue(383, pos)); } }
+                when t[result].tag != Int {
+                    when t[result].tag != Pointer { when result != Void { give Err(lexer::issue(383, pos)); } }
+                }
             }
             vary prev = 1;
             cycle prev < i {
@@ -294,7 +324,7 @@ task annotation(s: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issu
             cycle s[p].kind == "parameter" {
                 bind id = s[p].ty;
                 when id == Bool { give Err(sy::problem(s, p, 384)); }
-                when id > Pointer { give Err(sy::problem(s, p, 384)); }
+                when t[id].tag > Pointer { give Err(sy::problem(s, p, 384)); }
                 p <- s[p].next;
             }
         }
@@ -464,6 +494,11 @@ task intrinsic(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Resul
     when a == 0 { give Err(lexer::issue(308, pos)); }
     when s[a].next != 0 { give Err(lexer::issue(308, pos)); }
     when args != 0 { give Err(lexer::issue(343, pos)); }
+    bind cast = numeric::lookup(name);
+    when cast != 0 {
+        when item.tag != Int { give Err(lexer::issue(322, pos)); }
+        give Ok(cast);
+    }
     when sy::either(name, "Ok", "Err") {
         vary result = s[s[i].fn].ty;
         bind parent = s[i].parent;
@@ -527,7 +562,11 @@ task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result
             give Err(lexer::issue(308, pos));
         }
         bind expected = substitute(t, defs[p].ty, args);
-        when s[arg].ty != expected { give Err(mismatch(s, t[:], pos, expected, s[arg].ty)); }
+        vary matches = s[arg].ty == expected;
+        when t[expected].tag == Pointer {
+            when t[expected].a == Void { matches <- t[s[arg].ty].tag == Pointer; }
+        }
+        when !matches { give Err(mismatch(s, t[:], pos, expected, s[arg].ty)); }
         arg <- s[arg].next;
         p <- s[p].next;
     }
@@ -594,6 +633,8 @@ task infer(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64
     bind fn = s[i].fn;
     bind d = s[i].ref;
     when k == "literal" {
+        when op == lexer::Real { give Ok(numeric::F64); }
+        when op == lexer::Rune { give Ok(numeric::Char); }
         when op == lexer::Number { give Ok(Int); }
         when op == lexer::String { give Ok(Text); }
         give Ok(Bool);
@@ -604,8 +645,10 @@ task infer(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64
         give Ok(s[d].ty);
     }
     when k == "address" {
-        when s[d].ty != Int { give Err(mismatch(s, t[:], pos, Int, s[d].ty)); }
-        give Ok(Pointer);
+        bind pointed = s[d].ty;
+        when pointed == Int { give Ok(Pointer); }
+        when !plain(t[pointed].tag) { give Err(lexer::issue(405, pos)); }
+        give Ok(intern(t, Pointer, pointed, 0));
     }
     when k == "call" { give call_type(s, defs, t, i); }
     when sy::either(k, "field", "variant") { give selector(s, t, i); }
@@ -625,12 +668,23 @@ task infer(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64
     }
     when k == "unary" {
         when op == 33 { when x != Bool { give Err(mismatch(s, t[:], pos, Bool, x)); } give Ok(Bool); }
-        when op == 42 { when x != Pointer { give Err(mismatch(s, t[:], pos, Pointer, x)); } give Ok(Int); }
+        when op == 42 {
+            when t[x].tag != Pointer { give Err(mismatch(s, t[:], pos, Pointer, x)); }
+            when t[x].a == Void { give Err(lexer::issue(405, pos)); }
+            give Ok(t[x].a);
+        }
+        when numeric::real(x) { give Ok(x); }
         when x != Int { give Err(mismatch(s, t[:], pos, Int, x)); }
         give Ok(Int);
     }
     when k == "binary" {
         when x != y { give Err(mismatch(s, t[:], pos, x, y)); }
+        when numeric::extra(x) {
+            when op >= 60 { give Ok(Bool); }
+            when x == numeric::Char { give Err(lexer::issue(322, pos)); }
+            when numeric::real(x) { when op == 37 { give Err(lexer::issue(322, pos)); } }
+            give Ok(x);
+        }
         when op == 43 { when x == Text { give Ok(Text); } }
         when op >= 262 {
             when op <= 263 {
@@ -665,7 +719,8 @@ task infer(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64
     when k == "action" {
         when op == 269 { when s[fn].ty != x { give Err(mismatch(s, t[:], s[a].pos, s[fn].ty, x)); } }
         when op == 274 {
-            when x == Pointer { give Err(lexer::issue(310, pos)); }
+            when numeric::extra(x) { give Ok(0); }
+            when t[x].tag == Pointer { give Err(lexer::issue(310, pos)); }
             when x > Text { give Err(lexer::issue(322, pos)); }
         }
     }
@@ -689,10 +744,16 @@ pub task checked_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) ->
 pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, lexer::Issue] {
     vary i = 1;
     cycle i <= Void {
-        t[i] <- Type(i, 0, 0, 8, i == Text);
+        t[i] <- Type(i, 0, 0, 8, i == Text, 8);
         i <- i + 1;
     }
-    t[0].a <- Void;
+    t[Pointer].a <- Int;
+    cycle i <= numeric::Char {
+        bind width = numeric::width(i);
+        t[i] <- Type(Int, 0, 0, width, false, width);
+        i <- i + 1;
+    }
+    t[0].a <- numeric::Char;
     i <- 1;
     cycle i < len(s) {
         bind k = s[i].kind;

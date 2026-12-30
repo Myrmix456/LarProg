@@ -1,0 +1,17 @@
+use std.gui;
+
+task main() -> i64 {
+    match gui::open("LarProg canvas", 480, 320) {
+        Err(msg) { show msg; give 1; }
+        Ok(opened) {
+            bind background = gui::rect(0, 0, 480, 320, 1321520);
+            bind panel = gui::rect(64, 64, 352, 192, 16207603);
+            bind accent = gui::rect(64, 64, 12, 192, 1870533);
+            when gui::present() {
+                cycle gui::poll(16) {}
+            }
+            bind closed = gui::close();
+        }
+    }
+    give 0;
+}

@@ -1,6 +1,7 @@
 use lexer;
 use ast;
 use modules;
+use numeric;
 
 // Index zero is the null link. Every other slot describes the AST node
 // with that same index. Scopes have intrusive lists of declarations.
@@ -74,6 +75,7 @@ pub task find(s: []Info, scope: i64, name: text) -> i64 {
 }
 
 pub task builtin(name: text) -> bool {
+    when numeric::lookup(name) != 0 { give true; }
     bind names = ["heap", "arena", "allocator", "alloc", "borrow", "move", "edit",
                   "input", "read", "len", "bytes", "tag", "Ok", "Err", "Result"];
     vary i = 0;
@@ -179,6 +181,29 @@ pub task index_tree(nodes: []ast::Node, tokens: []lexer::Token, data: []i64, s: 
         s[i].child <- n.child;
         s[i].next <- n.next;
         s[i].ref <- n.target;
+        when t.kind == 277 { when n.kind == "call" { s[i].word <- "i64"; } }
+        when n.kind == "pointer" { s[i].number <- tokens[n.pivot + 1].kind; }
+        when t.kind == lexer::Real { s[i].word <- modules::spelling(data, t.pos, t.pos + t.size); }
+        when t.kind == lexer::Rune {
+            bind first = data[t.pos + 1];
+            vary code = first;
+            when first == 92 {
+                code <- lexer::escape(data[t.pos + 2]);
+                when data[t.pos + 2] == 39 { code <- 39; }
+            } else {
+                when first >= 128 {
+                    code <- first % 32;
+                    when first >= 224 { code <- first % 16; }
+                    when first >= 240 { code <- first % 8; }
+                    vary p = t.pos + 2;
+                    cycle p < t.pos + t.size - 1 {
+                        code <- code * 64 + data[p] % 64;
+                        p <- p + 1;
+                    }
+                }
+            }
+            s[i].number <- code;
+        }
         s[i].base <- i;
         when n.child != 0 { s[i].base <- s[n.child].base; }
         when t.kind == lexer::Identifier {

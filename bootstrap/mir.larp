@@ -2,6 +2,7 @@ use symbols as sy;
 use semantic;
 use types as ty;
 use lexer;
+use numeric;
 
 // Positive instruction indices double as temporary IDs. Slot zero holds
 // the instruction count (x) and the first node that overflowed (y).
@@ -72,6 +73,7 @@ task invoke(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64) -> 
         when s[d].kind == "record" { op <- "record"; }
         when d == 0 {
             op <- s[i].word;
+            when numeric::lookup(op) != 0 { op <- "cast"; }
             when sy::either(op, "Ok", "Err") {
                 give emit(out, "pack", i, id, v[first], ordinal(s, t[id], op), 0);
             }
@@ -99,6 +101,8 @@ pub task value(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64, 
     bind d = s[i].ref;
     bind op = s[i].op;
     when k == "literal" {
+        when op == lexer::Real { give emit(out, "real", i, id, 0, 0, 0); }
+        when op == lexer::Rune { give emit(out, "rune", i, id, s[i].number, 0, 0); }
         when op == lexer::String { give emit(out, "string", i, id, s[i].number, 0, 0); }
         vary n = 0;
         when op == 275 { n <- 1; }

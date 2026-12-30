@@ -121,6 +121,22 @@ const char *lp_read_text(const char *path, int64_t *status) {
   return result;
 }
 
+const char *lp_rune(int64_t code, int64_t *status) {
+  if (code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+    *status = 1;
+    return "";
+  }
+  *status = 0;
+  unsigned n = code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+  char *out = reserve_text(n);
+  for (unsigned i = n - 1; i > 0; --i) {
+    out[i] = (char)(128 | (code & 63));
+    code >>= 6;
+  }
+  out[0] = (char)(code | (n == 1 ? 0 : n == 2 ? 192 : n == 3 ? 224 : 240));
+  return out;
+}
+
 int64_t lp_chars(const char *p) {
   if (recent.text == p)
     return recent.chars;

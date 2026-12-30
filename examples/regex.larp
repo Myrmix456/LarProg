@@ -1,0 +1,12 @@
+use std.regex;
+
+task main() -> i64 {
+    match regex::full_match("^[a-z_]+\\d*$", "user_id42") {
+        Ok(valid) {
+            when valid { show "valid identifier"; }
+            else { show "invalid identifier"; }
+        }
+        Err(msg) { show msg; give 1; }
+    }
+    give 0;
+}

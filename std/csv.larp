@@ -1,0 +1,73 @@
+use std.strings;
+
+// Advance one field at a time, retaining quoted newlines and empty fields.
+// Begin at zero and pass field.next while field.done is false.
+pub record Field { value: text; next: i64; row_end: bool; done: bool; }
+
+pub task next(source: text, cursor: i64) -> Result[Field, text] {
+    bind n = len(source);
+    when cursor < 0 { give Err("csv: invalid cursor"); }
+    when cursor > n { give Err("csv: end"); }
+    when n == 0 { give Err("csv: empty input"); }
+    vary i = cursor;
+    when i == n {
+        when source[n - 1] != 44 { give Err("csv: end"); }
+        give Ok(Field("", n + 1, true, true));
+    }
+    vary value = "";
+    when source[i] == 34 {
+        i <- i + 1;
+        vary start = i;
+        vary open = true;
+        cycle open {
+            when i >= n { give Err("csv: unterminated quoted field"); }
+            when source[i] == 34 {
+                value <- value + source[start:i];
+                i <- i + 1;
+                open <- false;
+                when i < n {
+                    when source[i] == 34 {
+                        value <- value + "\"";
+                        i <- i + 1;
+                        start <- i;
+                        open <- true;
+                    }
+                }
+            } else { i <- i + 1; }
+        }
+    } else {
+        vary scan = true;
+        cycle scan {
+            when i == n { scan <- false; }
+            else {
+                bind c = source[i];
+                when c == 34 { give Err("csv: unexpected quote"); }
+                when c == 44 { scan <- false; }
+                when c == 13 { scan <- false; }
+                when c == 10 { scan <- false; }
+                when scan { i <- i + 1; }
+            }
+        }
+        value <- source[cursor:i];
+    }
+    when i == n { give Ok(Field(value, i, true, true)); }
+    bind sep = source[i];
+    i <- i + 1;
+    when sep == 44 { give Ok(Field(value, i, false, false)); }
+    when sep == 13 {
+        when i < n { when source[i] == 10 { i <- i + 1; } }
+    } else { when sep != 10 { give Err("csv: text after closing quote"); } }
+    give Ok(Field(value, i, true, i == n));
+}
+
+// Quote every field, including empty fields. Rows end with CRLF.
+pub task row(values: []text) -> text {
+    vary i = 0;
+    vary result = "";
+    cycle i < len(values) {
+        when i > 0 { result <- result + ","; }
+        result <- result + "\"" + strings::replace(values[i], "\"", "\"\"") + "\"";
+        i <- i + 1;
+    }
+    give result + "\r\n";
+}

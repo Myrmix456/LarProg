@@ -5,9 +5,55 @@ extern "C" task larstd_send(id: i64, data: text) -> i64;
 extern "C" task larstd_send_byte(id: i64, value: i64) -> i64;
 extern "C" task larstd_recv(id: i64) -> i64;
 extern "C" task larstd_disconnect(id: i64) -> i64;
+extern "C" task lp_resolve(host: text, family: *i64) -> text;
+extern "C" task larstd_udp_bind(host: text, port: i64) -> i64;
+extern "C" task larstd_udp_send(id: i64, host: text, port: i64, data: text) -> i64;
+extern "C" task lp_udp_receive(id: i64, status: *i64) -> text;
 
 pub record Socket { id: i64; }
 pub choice Byte { Data(i64); End; }
+pub record Address { ip: text; family: i64; }
+
+// A family of zero allows either IPv4 or IPv6 in the system's preferred order.
+pub task resolve(host: text, family: i64) -> Result[Address, text] {
+    vary selected = family;
+    when family != 0 {
+        when family != 4 {
+            when family != 6 { give Err("invalid address family"); }
+        }
+    }
+    unsafe {
+        bind ip = lp_resolve(host, &selected);
+        when selected == 0 { give Err("name resolution failed"); }
+        give Ok(Address(ip, selected));
+    }
+}
+
+pub task udp_bind(host: text, port: i64) -> Result[Socket, text] {
+    unsafe {
+        bind id = larstd_udp_bind(host, port);
+        when id == 0 { give Err("UDP bind failed"); }
+        give Ok(Socket(id));
+    }
+}
+
+pub task udp_send(sock: Socket, host: text, port: i64, data: text) -> Result[i64, text] {
+    unsafe {
+        bind sent = larstd_udp_send(sock.id, host, port, data);
+        when sent < 0 { give Err("UDP send failed"); }
+        give Ok(sent);
+    }
+}
+
+pub task udp_receive(sock: Socket) -> Result[text, text] {
+    vary status = 0;
+    unsafe {
+        bind data = lp_udp_receive(sock.id, &status);
+        when status == -2 { give Err("UDP payload is not UTF-8 text"); }
+        when status < 0 { give Err("UDP receive failed"); }
+        give Ok(data);
+    }
+}
 
 pub task listen(host: text, port: i64) -> Result[Socket, text] {
     unsafe {

@@ -1,31 +1,43 @@
-// Blocking TCP/IPv4. Each socket allows one reader and one writer.
+// Blocking TCP and UDP. Each socket allows one reader and one writer.
 // Claim under the registry lock; never hold that lock across network I/O.
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 typedef SOCKET Socket;
+typedef int AddressSize;
 #define BAD INVALID_SOCKET
 #define discard closesocket
 #else
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <arpa/inet.h>
 #include <errno.h>
+#include <netdb.h>
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int Socket;
+typedef socklen_t AddressSize;
 #define BAD (-1)
 #define discard close
 #endif
 #include "locks.h"
+#include "../compiler/include/utf8.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+const char *lp_concat(const char *, const char *);
 
 typedef struct {
   int64_t id;
   Socket fd;
-  int listener, busy;
+  int kind, busy;
 } Entry;
 
 static Entry sockets[CAPACITY];
 enum { READING = 1, WRITING = 2 };
+enum { STREAM, LISTENER, DATAGRAM };
 
 #ifdef _WIN32
 static int ready;
@@ -41,7 +53,7 @@ static int startup(void) {
 }
 #endif
 
-static int64_t remember(Socket fd, int listener) {
+static int64_t remember(Socket fd, int kind) {
   if (fd == BAD)
     return 0;
   int64_t id = 0;
@@ -49,7 +61,7 @@ static int64_t remember(Socket fd, int listener) {
   for (int i = 0; i < CAPACITY; i++)
     if (!sockets[i].id) {
       id = next_id();
-      sockets[i] = (Entry){id, fd, listener, 0};
+      sockets[i] = (Entry){id, fd, kind, 0};
       break;
     }
   leave();
@@ -57,14 +69,14 @@ static int64_t remember(Socket fd, int listener) {
     discard(fd);
   return id;
 }
-static Entry *claim(int64_t id, int listener, int flags) {
+static Entry *claim(int64_t id, int kind, int flags) {
   if (id <= 0)
     return NULL;
   Entry *e = NULL;
   enter();
   for (int i = 0; i < CAPACITY; i++) {
     Entry *s = &sockets[i];
-    if (s->id == id && (listener < 0 || listener == s->listener) &&
+    if (s->id == id && (kind < 0 || kind == s->kind) &&
         !(s->busy & flags)) {
       s->busy |= flags;
       e = s;
@@ -80,47 +92,146 @@ static void release(Entry *e, int flags) {
   leave();
 }
 
-int64_t larstd_tcp(const char *host, int64_t port, int64_t server) {
-  if (port < 0 || port > 65535 || (!server && !port))
-    return 0;
+static struct addrinfo *addresses(const char *host, int64_t port, int family, int udp) {
+  if (!*host || port < 0 || port > 65535)
+    return NULL;
 #ifdef _WIN32
   if (!startup())
-    return 0;
+    return NULL;
 #endif
-  struct sockaddr_in addr = {0};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons((uint16_t)port);
-  if (inet_pton(AF_INET, host, &addr.sin_addr) != 1)
+  struct addrinfo hints = {0}, *list = NULL;
+  hints.ai_family = family;
+  hints.ai_socktype = udp ? SOCK_DGRAM : SOCK_STREAM;
+  hints.ai_protocol = udp ? IPPROTO_UDP : IPPROTO_TCP;
+  char service[6];
+  snprintf(service, sizeof service, "%d", (int)port);
+  return getaddrinfo(host, service, &hints, &list) ? NULL : list;
+}
+
+const char *lp_resolve(const char *host, int64_t *family) {
+  int af = *family == 4 ? AF_INET : *family == 6 ? AF_INET6 : AF_UNSPEC;
+  *family = 0;
+  struct addrinfo *list = addresses(host, 0, af, 0);
+  if (!list)
+    return "";
+  char ip[INET6_ADDRSTRLEN + 16];
+  int ok = !getnameinfo(list->ai_addr, (AddressSize)list->ai_addrlen, ip,
+                        sizeof ip, NULL, 0, NI_NUMERICHOST);
+  if (ok) *family = list->ai_family == AF_INET ? 4 : 6;
+  freeaddrinfo(list);
+  return ok ? lp_concat(ip, "") : "";
+}
+
+static int64_t open_socket(const char *host, int64_t port, int kind) {
+  if (kind == STREAM && !port)
     return 0;
-  Socket fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (fd == BAD)
+  struct addrinfo *list = addresses(host, port, AF_UNSPEC, kind == DATAGRAM);
+  if (!list)
     return 0;
-  int error = server ? (bind(fd, (struct sockaddr *)&addr, sizeof addr) ||
-                        listen(fd, 16))
-                     : connect(fd, (struct sockaddr *)&addr, sizeof addr);
-  if (error) {
+  int64_t id = 0;
+  for (const struct addrinfo *a = list; a; a = a->ai_next) {
+    Socket fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+    if (fd == BAD)
+      continue;
+    AddressSize n = (AddressSize)a->ai_addrlen;
+    int error = kind == STREAM ? connect(fd, a->ai_addr, n)
+                               : bind(fd, a->ai_addr, n);
+    if (!error && kind == LISTENER)
+      error = listen(fd, 16);
+    if (!error) {
+      id = remember(fd, kind);
+      break;
+    }
     discard(fd);
-    return 0;
   }
-  return remember(fd, server != 0);
+  freeaddrinfo(list);
+  return id;
+}
+
+int64_t larstd_tcp(const char *host, int64_t port, int64_t server) {
+  return open_socket(host, port, server ? LISTENER : STREAM);
+}
+
+int64_t larstd_udp_bind(const char *host, int64_t port) {
+  return open_socket(host, port, DATAGRAM);
+}
+
+int64_t larstd_udp_send(int64_t id, const char *host, int64_t port, const char *data) {
+  size_t bytes = strlen(data);
+  if (!port || bytes > 65507)
+    return -1;
+  Entry *e = claim(id, DATAGRAM, WRITING);
+  if (!e)
+    return -1;
+  struct sockaddr_storage local;
+  AddressSize length = sizeof local;
+  int64_t sent = -1;
+  if (!getsockname(e->fd, (struct sockaddr *)&local, &length)) {
+    struct addrinfo *list = addresses(host, port, local.ss_family, 1);
+    if (list) {
+      AddressSize n = (AddressSize)list->ai_addrlen;
+#ifdef _WIN32
+      sent = sendto(e->fd, data, (int)bytes, 0, list->ai_addr, n);
+#else
+      do {
+        sent = sendto(e->fd, data, bytes, 0, list->ai_addr, n);
+      } while (sent < 0 && errno == EINTR);
+#endif
+      freeaddrinfo(list);
+    }
+  }
+  release(e, WRITING);
+  return sent;
+}
+
+const char *lp_udp_receive(int64_t id, int64_t *status) {
+  *status = -1;
+  Entry *e = claim(id, DATAGRAM, READING);
+  if (!e)
+    return "";
+  char *data = malloc(65536);
+  int n = -1;
+  if (data) {
+#ifdef _WIN32
+    n = recv(e->fd, data, 65535, 0);
+#else
+    do {
+      n = (int)recv(e->fd, data, 65535, 0);
+    } while (n < 0 && errno == EINTR);
+#endif
+  }
+  release(e, READING);
+  const char *result = "";
+  if (n >= 0) {
+    data[n] = 0;
+    const char *p = data;
+    while (*p && decode_utf8(&p) >= 0) {}
+    if (p == data + n) {
+      *status = n;
+      result = lp_concat(data, "");
+    } else {
+      *status = -2;
+    }
+  }
+  free(data);
+  return result;
 }
 
 int64_t larstd_port(int64_t id) {
   Entry *e = claim(id, -1, READING);
   if (!e)
     return 0;
-  struct sockaddr_in addr;
-#ifdef _WIN32
-  int n = sizeof addr;
-#else
-  socklen_t n = sizeof addr;
-#endif
+  struct sockaddr_storage addr;
+  AddressSize n = sizeof addr;
   int rc = getsockname(e->fd, (struct sockaddr *)&addr, &n);
   release(e, READING);
-  return rc ? 0 : ntohs(addr.sin_port);
+  if (rc) return 0;
+  if (addr.ss_family == AF_INET6)
+    return ntohs(((struct sockaddr_in6 *)&addr)->sin6_port);
+  return ntohs(((struct sockaddr_in *)&addr)->sin_port);
 }
 int64_t larstd_accept(int64_t id) {
-  Entry *e = claim(id, 1, READING);
+  Entry *e = claim(id, LISTENER, READING);
   if (!e)
     return 0;
   Socket fd;
@@ -133,11 +244,11 @@ int64_t larstd_accept(int64_t id) {
     break;
   } while (1);
   release(e, READING);
-  return remember(fd, 0);
+  return remember(fd, STREAM);
 }
 
 static int64_t send_all(int64_t id, const char *p, size_t n) {
-  Entry *e = claim(id, 0, WRITING);
+  Entry *e = claim(id, STREAM, WRITING);
   if (!e)
     return -1;
   size_t sent = 0;
@@ -168,7 +279,7 @@ int64_t larstd_send_byte(int64_t id, int64_t value) {
   return send_all(id, (const char *)&b, 1);
 }
 int64_t larstd_recv(int64_t id) {
-  Entry *e = claim(id, 0, READING);
+  Entry *e = claim(id, STREAM, READING);
   if (!e)
     return -2;
   unsigned char b;

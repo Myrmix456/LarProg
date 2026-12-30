@@ -53,6 +53,24 @@ void scan_unit(int unit, size_t len) {
       while (isdigit((unsigned char)source[i]))
         i++;
       t.k = NUM;
+      if (source[i] == '.' && isdigit((unsigned char)source[i+1])) {
+        i++;
+        while (isdigit((unsigned char)source[i])) i++;
+        t.k = LP_REAL;
+      }
+    } else if (c == '\'') {
+      const char *p = source + i;
+      if (*p == '\\') {
+        ++p;
+        if (!*p || !strchr("nrt\"\\'", *p))
+          FAIL(t, 106, "unknown escape", "escape a single character");
+        ++p;
+      } else if (*p == '\'' || decode_utf8(&p) < 32)
+        FAIL(t, 103, "invalid character", "quote one character");
+      if (*p != '\'')
+        FAIL(t, 103, "invalid character", "quote one character");
+      i = (int)(p - source) + 1;
+      t.k = LP_RUNE;
     } else if (c == '"') {
       int dest = i;
       while (source[i] && source[i] != '"' && source[i] != '\n' &&
@@ -102,7 +120,7 @@ void scan_unit(int unit, size_t len) {
              "use ASCII identifiers and operators");
     }
     t.len = i - s;
-    if (n == LIMIT)
+    if (n == 65536)
       FAIL(t, 105, "token limit", "split the program");
     tokens[n++] = t;
   }

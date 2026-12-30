@@ -29,7 +29,7 @@
 #include "process.h"
 
 typedef struct {
-  bool threads, sync, net;
+  bool threads, sync, net, http, sqlite, stream, gui;
 } Imports;
 
 static int compile_larprog(FILE *out, const char *file, bool object,
@@ -55,6 +55,10 @@ static int compile_larprog(FILE *out, const char *file, bool object,
   libs->threads = strstr(header, " thread") != NULL;
   libs->sync = strstr(header, " sync") != NULL;
   libs->net = strstr(header, " net") != NULL;
+  libs->http = strstr(header, " http") != NULL;
+  libs->sqlite = strstr(header, " sqlite") != NULL;
+  libs->stream = strstr(header, " stream") != NULL;
+  libs->gui = strstr(header, " gui") != NULL;
   return 0;
 }
 
@@ -273,7 +277,7 @@ int main(int argc, char **argv) {
     perror(ll);
     goto cleanup;
   }
-  const char *args[40];
+  const char *args[48];
   int n = 0;
   args[n++] = CC_PATH;
 #ifdef USE_ZIG
@@ -312,6 +316,14 @@ int main(int argc, char **argv) {
         sync = true;
       else if (IS(path, ROOT_PATH "/std/net.larp"))
         net = true;
+      else if (IS(path, ROOT_PATH "/std/http.larp"))
+        libs.http = true;
+      else if (IS(path, ROOT_PATH "/std/sqlite.larp"))
+        libs.sqlite = true;
+      else if (IS(path, ROOT_PATH "/std/stream.larp"))
+        libs.stream = true;
+      else if (IS(path, ROOT_PATH "/std/gui.larp"))
+        libs.gui = true;
       else
         platform = true;
     }
@@ -368,7 +380,32 @@ int main(int argc, char **argv) {
 #endif
       }
     }
-    if ((threads || sync || net) && !win)
+    if (libs.http) {
+      args[n++] = ROOT_PATH "/std/http.c";
+      if (win) {
+#ifdef USE_ZIG
+        args[n++] = "-lwinhttp";
+#else
+        args[n++] = "-Wl,winhttp.lib";
+#endif
+      } else
+        args[n++] = "-ldl";
+    }
+    if (libs.stream) args[n++] = ROOT_PATH "/std/stream.c";
+    if (libs.sqlite) args[n++] = ROOT_PATH "/std/sqlite.c";
+    if (libs.gui) {
+      args[n++] = ROOT_PATH "/std/gui.c";
+      if (win) {
+#ifdef USE_ZIG
+        args[n++] = "-luser32";
+        args[n++] = "-lgdi32";
+#else
+        args[n++] = "-Wl,user32.lib,gdi32.lib";
+#endif
+      }
+    }
+    if ((libs.sqlite || libs.gui) && !win) args[n++] = "-ldl";
+    if ((threads || sync || net || libs.stream || libs.sqlite) && !win)
       args[n++] = "-pthread";
 #if defined(_WIN32) && !defined(USE_ZIG)
     // Match the MSVC bootstrap flags for the portable CRT calls in std.
