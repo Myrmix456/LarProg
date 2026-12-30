@@ -17,7 +17,7 @@ The LarProg compiler, `larc`, performs lexical, syntactic, and semantic analysis
 
 Compiled programs execute directly on the target platform without requiring a virtual machine, interpreter, or garbage collector.
 
-[Getting Started](#getting-started) · [Language Features](#language-features) · [Architecture](#compiler-architecture) · [Specification](docs/specification/README.md) · [Standard Library](std/README.md) · [Roadmap](ROADMAP.md)
+[Getting Started](#getting-started) · [Application Guide](docs/application-development.md) · [Language Features](#language-features) · [Architecture](#compiler-architecture) · [Standard Library](#standard-library) · [Roadmap](ROADMAP.md)
 
 ---
 
@@ -100,7 +100,8 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | Custom MIR | Dedicated intermediate representation for compiler lowering |
 | Ownership analysis | Compile-time validation of supported ownership operations |
 | Mutable access | Exclusive access through `edit` |
-| Generics | Parameterized functions and record types |
+| Generics | Parameterized functions and records, structural trait bounds on tasks |
+| Callables | Receiver syntax and closures with a captured integer |
 | Constants | Compile-time constant evaluation |
 | Choice types | Algebraic variants with associated payloads |
 | Pattern matching | Structured and exhaustive variant analysis |
@@ -109,9 +110,10 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | Typed memory | Heap allocations, arenas, and memory pools |
 | Modules | Multi-file programs and namespace-based imports |
 | UTF-8 text | Text processing with byte and character-length operations |
-| C interoperability | Foreign function imports and exports |
-| Concurrency | Native threads and synchronization primitives |
-| Networking | Blocking TCP/IPv4 communication |
+| C interoperability | Imports and exports, typed pointers, native floats and numeric records |
+| Concurrency | Native threads, mutexes and pollable futures |
+| Networking | DNS, TCP and UDP over IPv4 and IPv6, HTTP and HTTPS GET |
+| Projects | Local path dependencies, lockfiles, project templates and a REPL |
 | Freestanding mode | Restricted native compilation without the standard CRT |
 | Code formatting | Built-in source-code formatter |
 | Cross-compilation | Windows x86-64 and Linux x86-64 or ARM64 through Zig |
@@ -231,6 +233,27 @@ A `task` declares a function. Its parameters and return value have explicit type
 | `record` | Named fields | `record Point { x: i64; y: i64; }` |
 | `choice` | Tagged alternatives | `choice Event { Closed; Click(Point); }` |
 | `Result[T, E]` | Success or error | `Result[i64, text]` |
+
+### Numbers, traits and methods
+
+The self-hosted compiler supports `i64`, `u8` (also spelled `byte`), `u32`, `usize`, `f32`, `f64`, `char`, `bool` and UTF-8 `text`. Decimal fractions default to `f64`. Arithmetic uses operands of the same type. Write `f32(1.5)` or `f64(count)` to convert explicitly.
+
+The following program prints `7.5`. The compiler resolves `p.scaled(3.0)` to `scaled(p, 3.0)` and checks the requested method signature when specializing `measure`.
+
+```larp
+record Point { x: f64; }
+trait Scalable { task scaled(f64) -> f64; }
+
+task scaled(p: Point, by: f64) -> f64 { give p.x * by; }
+task measure[T: Scalable](p: T) -> f64 { give p.scaled(3.0); }
+
+task main() -> i64 {
+    show measure[Point](Point(2.5));
+    give 0;
+}
+```
+
+See the [application guide](docs/application-development.md#scalar-types-and-record-receivers) for numeric conversions, structural requirements and escaping closures. The C17 seed implements the earlier language subset. Use the default compiler for these features.
 
 ### Records, choices and exhaustive matching
 
@@ -406,7 +429,16 @@ Import a module with `use std.string;` and call a public task with `string::pars
 | [std.time](std/time.larp) | Unix time in seconds |
 | [std.thread](std/thread.larp) | Spawn and join workers |
 | [std.sync](std/sync.larp) | Synchronize access to a shared integer |
-| [std.net](std/net.larp) | Blocking TCP over IPv4 |
+| [std.vec](std/vec.larp) and [std.maps](std/maps.larp) | Vectors, text-keyed hash maps, sets and cursor iteration with explicit storage |
+| [std.strings](std/strings.larp) | Immutable String values, split, find, replace, join and format |
+| [std.json](std/json.larp) and [std.csv](std/csv.larp) | Validate JSON, select values, quote strings and process CSV records |
+| [std.regex](std/regex.larp) | Match and search a documented subset of regular expressions |
+| [std.random](std/random.larp) and [std.hash](std/hash.larp) | Deterministic pseudo-random numbers and non-cryptographic hashing |
+| [std.stream](std/stream.larp) | Read and write files incrementally by byte or line |
+| [std.async](std/ASYNC.md) | Poll a worker and await its result |
+| [std.net](std/NETWORK.md) and [std.http](std/http.larp) | Resolve names, open TCP and UDP sockets and retrieve HTTP or HTTPS resources |
+| [std.sqlite](std/SQLITE.md) | Work with SQLite databases and prepared statements |
+| [std.gui](examples/gui.larp) | Draw on a native Win32 or SDL2 canvas |
 | [std.testing](std/testing.larp) | Assertions and equality checks returning results |
 
 The [library reference](std/README.md) includes return values, failure cases and resource lifetime rules.
@@ -590,6 +622,11 @@ Source files can use either `.larp` or `.lar`. In the commands below, replace `l
 | Command | Description |
 |---|---|
 | `larc --version` | Display compiler version information |
+| `larc new <directory> [--lib]` | Create an application or library |
+| `larc add <alias> <path>` | Add a local library dependency |
+| `larc lock` | Refresh the resolved graph in `Lar.lock` |
+| `larc run --locked` | Run the current project with its existing lockfile |
+| `larc repl` | Start an interactive session |
 | `larc check <file>` | Perform analysis without generating executable code |
 | `larc check <file> --lib` | Analyze a module without an entry point |
 | `larc build <file>` | Compile a native executable |
@@ -597,6 +634,21 @@ Source files can use either `.larp` or `.lar`. In the commands below, replace `l
 | `larc fmt <file>` | Parse the module graph and print only the formatted entry file. Input files remain unchanged. |
 | `larc selfhost <new-directory> [--emit-ir]` | Rebuild the driver and checker using the current pair |
 | `larc test` | Execute the test suite associated with the current build |
+
+### A project with a dependency
+
+```sh
+larc new common --lib
+larc new demo
+cd demo
+larc add helper ../common
+larc check --locked
+larc run --locked
+```
+
+Import `helper` in `src/main.larp` to call the library. The [project walkthrough](docs/application-development.md#packages-and-lockfiles) shows how the driver resolves dependencies, detects cycles and handles stale locks. Dependencies currently use local paths.
+
+For a complete application, try [readings](docs/samples/readings). It fetches a JSON document over HTTP or HTTPS, validates three readings and uses a local library to compute their mean with `Vec[f64]`.
 
 ### Static analysis
 
@@ -883,9 +935,7 @@ The FFI provides mechanisms for importing external functions, exporting compatib
 larc run examples/ffi.larp --link examples/ffi.c
 ```
 
-External operations requiring explicit safety boundaries are represented through `unsafe` constructs.
-
-This allows LarProg programs to interact with existing native libraries and system interfaces while keeping the relevant safety boundaries visible in the source code.
+Use `unsafe` for foreign calls, address-taking and pointer dereferences. The [C interoperability guide](docs/application-development.md#c-interoperability) covers `*T`, `*void`, `f32`, `f64` and records passed by address or by value. The [record ABI test](tests/integration/record_abi.py) calls C from LarProg and LarProg from C with padded, floating-point and mixed layouts.
 
 FFI operations remain subject to external ABI requirements and the correctness of the linked implementation.
 
@@ -902,7 +952,7 @@ LarProg provides foundational functionality for concurrent and network-oriented 
 
 The threading implementation supports native execution threads and retrieval of thread results.
 
-Threads require explicit synchronization through `join`.
+Collect a worker's result once with `thread::join` or wrap its handle in a [future](std/ASYNC.md) and use `async::poll` and `async::await`.
 
 See [`examples/threads.larp`](examples/threads.larp).
 
@@ -916,13 +966,7 @@ See [`examples/sync.larp`](examples/sync.larp).
 
 ### Networking
 
-The current networking implementation provides blocking TCP communication over IPv4.
-
-It supports basic native network communication, including loopback data exchange.
-
-Sockets require explicit closure.
-
-See [`examples/network.larp`](examples/network.larp) and the [TCP module documentation](std/README.md#tcp).
+Use [std.net](std/NETWORK.md) for DNS, TCP and UDP over IPv4 or IPv6. Close sockets explicitly. [std.http](examples/http_get.larp) performs blocking GET requests using WinHTTP on Windows or libcurl on Linux. It validates HTTPS certificates and returns the status and a UTF-8 body up to 4 MiB. Redirects are returned to the caller.
 
 ## Self-Hosting
 
@@ -1186,18 +1230,24 @@ These limits apply to the current toolchain.
 |---|---|
 | Module graph | Maximum of 128 source files |
 | Source data | Maximum of 1 MiB per program graph |
-| Token stream | Maximum of 65,536 tokens |
+| Token stream | 65,536 tokens per file, 98,304 across the module graph |
 | Diagnostics | Source offsets are measured in bytes |
 | Target architectures | x86-64 on both systems, ARM64 on Linux |
 | Target operating systems | Windows and Linux |
-| Networking | Blocking TCP/IPv4 |
-| Thread management | Explicit `join` required |
+| Networking | Blocking sockets and HTTP GET, UTF-8 response bodies |
+| Thread management | Futures use OS threads. Each worker needs one `join` or `await` |
+| Collections | Explicit capacity and growth, text keys for maps and sets |
+| Closures | One captured `i64`, one `i64` argument and an `i64` result |
 | Resource management | Explicit closure of sockets and mutexes |
 | Freestanding mode | Restricted functionality on supported operating systems |
 | Self-hosting | Initial build with C17, hosted C runtime and external LLVM toolchain |
 | API stability | No stable compatibility guarantees |
 
 The language specification and implementation may evolve substantially before the first stable release.
+
+## Measured performance
+
+The [Windows x64](benchmarks/results/fe24a05-windows.md) and [Linux x64](benchmarks/results/fe24a05-linux.md) reports for [fe24a05](https://github.com/Myrmix456/LarProg/commit/fe24a05) compare 12 workloads with Rust, Go and Goose. They include startup, process CPU time, peak memory and repeat builds. Each program must return the expected result. The suite measures whole programs, including library algorithms and compiler optimizations such as memoization. Results depend on the machine, compiler and input.
 
 ## Development Roadmap
 
@@ -1219,7 +1269,9 @@ The compiler currently supports the following features.
 - [x] Standard library foundations.
 - [x] C interoperability.
 - [x] Native threads and synchronization.
-- [x] TCP networking.
+- [x] DNS, TCP, UDP and HTTP/HTTPS GET.
+- [x] Numeric and character types, structural trait bounds, closures and by-value C records.
+- [x] Local package graphs, lockfiles, interactive sessions and application libraries.
 - [x] Restricted freestanding compilation.
 - [x] Bootstrap parser written in LarProg.
 - [x] Bootstrap module loader.

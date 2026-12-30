@@ -1,0 +1,7 @@
+[package]
+name = "readings"
+version = "0.1.0"
+kind = "bin"
+
+[dependencies]
+stats = "./stats.larp"

@@ -1,0 +1,23 @@
+use std.vec;
+use std.json;
+
+// Average a fixed window of three integer readings without overflowing
+// an i64 sum. A missing or malformed reading aborts the calculation.
+pub task mean3(samples: text) -> Result[f64, text] {
+    vary values = heap[vec::Vec[f64]](4, vec::empty[f64](0.0));
+    vary i = 0;
+    cycle i < 3 {
+        bind reading = json::at(samples, i)?;
+        bind value = json::integer(reading)?;
+        bind count = vec::push[f64](edit(values), f64(value))?;
+        i <- i + 1;
+    }
+    vary sum = 0.0;
+    vary cursor = 0;
+    cycle cursor < vec::count[f64](values[:]) {
+        bind item = vec::next[f64](values[:], cursor)?;
+        sum <- sum + item.value;
+        cursor <- item.next;
+    }
+    give Ok(sum / 3.0);
+}

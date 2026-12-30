@@ -40,6 +40,7 @@ class Handler(BaseHTTPRequestHandler):
         status, body = {
             "/": (200, b"ok"),
             "/path?q=1": (200, "LarProg Ж🌍".encode()),
+            "/samples": (200, '{"site":"Luna π","readings":[2,-1,8]}'.encode()),
             "/empty": (204, b""),
             "/move": (302, b"moved"),
             "/not-modified": (304, b""),
@@ -107,6 +108,13 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
             for path in ("/nul", "/invalid"):
                 assert run(client, base + path + "\n", 1) == "HTTP body is not UTF-8 text\n"
             assert run(client, base + "/large\n", 1) == "HTTP body exceeds 4 MiB\n"
+            app = work / "readings"
+            shutil.copytree(root / "docs/samples/readings", app)
+            for step in (["lock"], ["build", "--locked", "-O2"]):
+                sp.run([larc, *step], cwd=app, check=True, timeout=120)
+            exe = app / ("readings" + (".exe" if os.name == "nt" else ""))
+            assert run(exe, base + "/samples\n") == "Mean at Luna π\n3\n"
+            assert run(exe, base + "/404\n", 1) == "HTTP 404\n"
         finally:
             server.shutdown()
     reject_self_signed(client)

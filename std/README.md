@@ -16,7 +16,16 @@
 | [os](os.larp) | has_env(name) проверяет наличие переменной окружения. arg_count() возвращает число аргументов без имени программы. arg(i) возвращает аргумент по индексу от нуля. |
 | [thread](thread.larp) | spawn и join запускают задачу и получают её результат. |
 | [sync](sync.larp) | Мьютекс с общим значением i64 и атомарными операциями. |
-| [net](net.larp) | Потоковые сокеты TCP/IPv4. |
+| [async](ASYNC.md) | Фьючерсы поверх системных потоков, опрос готовности и получение результата. |
+| [net](NETWORK.md) | DNS, TCP и UDP по IPv4 и IPv6. |
+| [http](http.larp) | HTTP и HTTPS GET с проверкой сертификата. Возвращает статус и текст до 4 МиБ. |
+| [vec](vec.larp), [maps](maps.larp) | [Векторы, хеш-таблицы и множества](CONTAINERS.md) с явным управлением ёмкостью. |
+| [strings](strings.larp) | String, итерация по Unicode, find, split, replace, join и format. |
+| [json](json.larp), [csv](csv.larp), [regex](regex.larp) | Разбор данных и поиск по регулярным выражениям. [Примеры и ограничения](../docs/application-development.md#text-json-csv-and-regular-expressions). |
+| [hash](hash.larp), [random](random.larp) | Некриптографическое хеширование и воспроизводимые псевдослучайные числа. |
+| [stream](stream.larp) | Чтение и запись файлов по байтам или строкам. |
+| [sqlite](SQLITE.md) | SQLite через системную библиотеку, подготовленные запросы и параметры. |
+| [gui](gui.larp) | Окно Win32 или SDL2, рисование прямоугольников, обработка событий. [Пример](../examples/gui.larp). |
 | [time](time.larp) | unix_seconds возвращает системное время в секундах от эпохи Unix или Err. monotonic_us измеряет интервалы в микросекундах по монотонным часам. |
 
 В [примере чтения файла](../examples/source.larp) обе операции возвращают `Result[text, text]`. Для `os::arg(i)` отрицательный индекс и индекс от `arg_count()` включительно дают `Err`. Пустой аргумент допустим. В Windows программа получает байты аргументов от CRT. Если они не образуют UTF-8, функция возвращает `Err`.

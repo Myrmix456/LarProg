@@ -1,4 +1,4 @@
-module = {import}, {["pub"], (constant | record | choice | task | foreign)} ;
+module = {import}, {["pub"], (constant | record | choice | trait | task | foreign)} ;
 import = "use", id, {".", id}, ["as", id], ";" ;
 name = [id, "::"], id ;
 choice = "choice", id, [type_params], "{", variant, {variant}, "}" ;
@@ -6,16 +6,22 @@ variant = id, ["(", type, ")"], ";" ;
 arm = id, ["(", id, ")"], block ;
 record = "record", id, [type_params], "{", field, {field}, "}" ;
 field = id, ":", type, ";" ;
-task = "task", id, [type_params], "(", [param, {",", param}], ")", "->", type, block ;
+trait = "trait", id, "{", requirement, {requirement}, "}" ;
+requirement = field | "task", id, "(", [type, {",", type}], ")", "->", type, ";" ;
+task = "task", id, ["[", formal, {",", formal}, "]"], "(", [param, {",", param}], ")", "->", type, block ;
+formal = id, [":", name] ;
 constant = "const", id, [":", type], "=", expr, ";" ;
-foreign = "extern", ctask, ("i64" | "c_int" | "void"), ";"
-        | "export", ctask, ("i64" | "c_int"), block ;
+foreign = "extern", ctask, (cvalue | pointer | "void"), ";"
+        | "export", ctask, cvalue, block ;
 ctask = ['"C"'], "task", id, "(", [cparam, {",", cparam}], ")", "->" ;
-cparam = id, ":", ("i64" | "c_int" | "text" | "*", "i64") ;
+cparam = id, ":", (cvalue | "text" | pointer) ;
+cvalue = number_type | "c_int" | ? name of a flat, non-generic numeric record ? ;
+number_type = "i64" | "usize" | "u32" | "u8" | "byte" | "char" | "f32" | "f64" ;
+pointer = "*", ("void" | type) ;
 type_params = "[", id, {",", id}, "]" ;
 type_args = "[", type, {",", type}, "]" ;
 param = id, ":", type ;
-type = "i64" | "bool" | "text" | "*", "i64" | name, [type_args]
+type = number_type | "bool" | "text" | "Closure" | pointer | name, [type_args]
      | "[", type, ";", expr, "]" | ["mut"], "[", "]", type ;
 block = "{", {statement}, "}" ;
 statement = constant | name, "(", [args], ")", ";"
@@ -30,14 +36,16 @@ expr = sum, [ ("==" | "!=" | "<" | ">" | "<=" | ">="), sum ] ;
 sum = product, { ("+" | "-"), product } ;
 product = unary, { ("*" | "/" | "%"), unary } ;
 unary = ("-" | "!" | "*"), unary | "&", id | atom, {selector | "?"} ;
-selector = ".", id | "[", (expr, [":", [expr]] | ":", [expr]), "]" ;
-atom = integer | string | "true" | "false" | "(", expr, ")"
+selector = ".", id, ["(", [args], ")"] | "[", (expr, [":", [expr]] | ":", [expr]), "]" ;
+atom = integer | real | rune | string | "true" | "false" | "(", expr, ")"
      | name, [[type_args], "(", [args], ")"]
  | choice_name, [type_args], ".", id, ["(", [expr], ")"]
  | "[", args, "]" ;
 choice_name = ? name resolving to a choice or Result ? ;
 args = expr, {",", expr} ;
 integer = digit, { digit } ;
+real = integer, ".", integer ;
+rune = "'", (? single printable UTF-8 scalar other than apostrophe and backslash ? | escape | "\'"), "'" ;
 id = letter, { letter | digit } ;
 letter = "A"… "Z" | "a"… "z" | "_" ;
 digit = "0"… "9" ;

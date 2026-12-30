@@ -1,0 +1,22 @@
+use std.http;
+use std.json;
+use std.strings;
+use stats;
+
+task fetch(url: text) -> Result[f64, text] {
+    bind response = http::get(url)?;
+    when response.status != 200 { give Err("HTTP " + strings::integer(response.status)); }
+    bind site = json::unquote(json::get(response.body, "site")?)?;
+    bind readings = json::get(response.body, "readings")?;
+    bind mean = stats::mean3(readings)?;
+    bind labels = [site];
+    show strings::format("Mean at {}", labels[:])?;
+    give Ok(mean);
+}
+
+task main() -> i64 {
+    match fetch(input()) {
+        Ok(mean) { show mean; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}
