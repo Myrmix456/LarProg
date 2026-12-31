@@ -103,3 +103,51 @@ task main() -> i64 {
             assert p.returncode == 0 and p.stdout.strip() == "4", p
         else:
             assert p.returncode == 2 and not p.stdout, p
+
+    # Interleave variable shifts, an in-place repeated update, a two-buffer
+    # operation and a horizontal sum. Every tail length occurs in the corpus.
+    src.write_text("""
+task main() -> i64 {
+    bind n = read();
+    vary a = heap(n);
+    vary b = heap(n);
+    vary out = heap(n);
+    vary i = 0;
+    cycle i < n { a[i] <- read(); b[i] <- read(); i <- i + 1; }
+    i <- 0;
+    cycle i < n {
+        out[i] <- ((a[i] << b[i]) | (a[i] >> b[i])) ^ (~a[i] & 771);
+        i <- i + 1;
+    }
+    vary pass = 0;
+    cycle pass < 3 {
+        i <- 0;
+        cycle i < n { out[i] <- out[i] ^ pass; i <- i + 1; }
+        pass <- pass + 1;
+    }
+    i <- 0;
+    cycle i < n { a[i] <- out[i] ^ b[i]; i <- i + 1; }
+    vary total = 0;
+    i <- 0;
+    cycle i < n { total <- total + ((a[i] & 255) * 3); i <- i + 1; }
+    i <- 0;
+    cycle i < n { show a[i]; i <- i + 1; }
+    show total;
+    give 0;
+}
+""")
+    for flags in (("-O3", "--no-vectorize"), ("-O2",), ("-O3",)):
+        invoke("build", "--emit-ir", *flags)
+        ir = src.with_suffix(".ll").read_text()
+        for op in ("xor", "and", "or", "shl", "ashr"):
+            assert (f" = {op} <4 x i64>" in ir) == (len(flags) == 1), (op, flags)
+        for count in (1, 7, 8, 12, 33, 66, 131, len(pairs)):
+            sample = pairs[:count]
+            expected = []
+            for a, b in sample:
+                bits = (a << (b & 63)) | (a >> (b & 63))
+                expected.append(signed(bits ^ (~a & 771) ^ 3 ^ b))
+            expected.append(sum((v & 255) * 3 for v in expected))
+            payload = f"{count}\n" + "".join(f"{a}\n{b}\n" for a, b in sample)
+            actual = sp.check_output([exe], cwd=work, input=payload, text=True, timeout=15)
+            assert list(map(int, actual.split())) == expected, (count, flags)

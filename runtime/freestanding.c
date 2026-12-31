@@ -21,6 +21,31 @@ static int64_t output(int fd, const char *p, size_t size) {
     return -1;
   return n;
 }
+#elif defined(__linux__) && defined(__riscv) && __riscv_xlen == 64
+// Linux RV64 uses a7 for the syscall number and a0 for the result.
+// No CRT initializes gp. The driver disables linker relaxation.
+static _Noreturn void finish(int code) {
+  register long status __asm__("a0") = code;
+  register long nr __asm__("a7") = 93;
+  __asm__ volatile("ecall" : : "r"(status), "r"(nr) : "memory");
+  __builtin_unreachable();
+}
+__asm__(".text\n.globl _start\n_start:\n"
+        "call lp_start\nli a7,93\necall\nebreak\n");
+
+static int64_t output(int fd, const char *p, size_t size) {
+  long n;
+  do {
+    register long result __asm__("a0") = fd;
+    register const char *buf __asm__("a1") = p;
+    register size_t count __asm__("a2") = size;
+    register long nr __asm__("a7") = 64;
+    __asm__ volatile("ecall" : "+r"(result) : "r"(buf), "r"(count), "r"(nr)
+                     : "memory");
+    n = result;
+  } while (n == -4);
+  return n;
+}
 #elif defined(__linux__) && defined(__aarch64__)
 // Linux arm64 passes syscall arguments in x0..x5 and the number in x8.
 static _Noreturn void finish(int code) {

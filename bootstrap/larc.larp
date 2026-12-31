@@ -35,8 +35,9 @@ task usage(status: i64) -> i64 {
     show "  [--emit-ir] [--emit-asm] [--no-vectorize] [--target x86_64-linux|x86_64-windows|aarch64-linux]";
     show "  [--lto] [--cpu=native] [--pgo-generate | --pgo-use FILE.profdata]";
     show "  WebAssembly modules: --target wasm32-freestanding";
+    show "  Static Linux executable: --freestanding --target riscv64-linux";
     show "  Object-only targets: aarch64-macos, x86_64-macos,";
-    show "    aarch64-windows, riscv64-linux, aarch64-linux-android, aarch64-ios";
+    show "    aarch64-windows, aarch64-linux-android, aarch64-ios";
     show "  [--incremental]   reuse checked IR and native objects, then relink";
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
@@ -205,7 +206,13 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
             when !building { give Err("WebAssembly requires build"); }
             when o.standalone { give Err("WebAssembly is already freestanding"); }
             when o.linked != 0 { give Err("WebAssembly requires self-contained exports"); }
-        } else { when !o.object { give Err("target supports --emit-obj only"); } }
+        } else {
+            when !o.object {
+                when o.target != "riscv64-linux" { give Err("target supports --emit-obj only"); }
+                when !o.standalone { give Err("riscv64-linux requires --emit-obj or --freestanding"); }
+                when !building { give Err("riscv64-linux executable requires build"); }
+            }
+        }
         when o.seed { give Err("target requires --compiler=larprog"); }
     } else {
         when o.target != "x86_64-windows" {
@@ -485,7 +492,13 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
     when internal { ignored <- reproducible(); }
     when o.object { ignored <- h::arg("-c"); }
     else {
-        when o.standalone { ignored <- freestanding(win, o.target == native()); }
+        when o.standalone {
+            when o.target == "riscv64-linux" {
+                when !h::zig() { ignored <- h::arg("-fuse-ld=lld"); }
+                ignored <- h::arg("-mno-relax");
+            }
+            ignored <- freestanding(win, o.target == native());
+        }
         else {
             when internal {
                 when o.stem == "larc" { ignored <- h::path(h::Support, "/host.o"); }

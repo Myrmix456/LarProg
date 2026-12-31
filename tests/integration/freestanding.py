@@ -1,6 +1,7 @@
 """Verify native execution and loader dependencies without the C runtime."""
 from pathlib import Path
 import platform
+import shutil
 import struct
 import subprocess
 import sys
@@ -11,16 +12,20 @@ larc = Path(sys.argv[1]).resolve()
 windows = sys.platform == "win32"
 
 
-def inspect_image(path, arm=False):
+def inspect_image(path, arm=False, riscv=False):
     data = path.read_bytes()
     if data.startswith(b"\x7fELF"):
         assert data[4:6] == b"\x02\x01"
-        assert struct.unpack_from("<H", data, 18)[0] == (183 if arm else 62)
+        assert struct.unpack_from("<H", data, 18)[0] == (243 if riscv else 183 if arm else 62)
         start, = struct.unpack_from("<Q", data, 32)
         size, count = struct.unpack_from("<HH", data, 54)
         kinds = {struct.unpack_from("<I", data, start + size*i)[0] for i in range(count)}
         assert 1 in kinds and not kinds.intersection({2, 3}), kinds  # no DYNAMIC or INTERP
+        entry, = struct.unpack_from("<Q", data, 24)
+        headers = [struct.unpack_from("<IIQQQQQQ", data, start + size*i) for i in range(count)]
+        assert any(h[0] == 1 and h[1] & 1 and h[3] <= entry < h[3] + h[5] for h in headers)
         return
+    assert not riscv
     assert data.startswith(b"MZ")
     pe, = struct.unpack_from("<I", data, 60)
     assert data[pe:pe+6] == b"PE\0\0\x64\x86"
@@ -55,6 +60,22 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     work = Path(tmp).resolve()
     example = root / "examples/freestanding.larp"
     program = work / ("freestanding.exe" if windows else "freestanding")
+    emulator = shutil.which("qemu-riscv64")
+    if "--cross" in sys.argv or (emulator and shutil.which("ld.lld")):
+        image = work / "rv"
+        rv = work / "rv.larp"
+        for opt in ("-O0", "-O3"):
+            rv.write_text('task main() -> i64 { show "🌍"; show -9223372036854775807 - 1; give 37; }',
+                          encoding="utf8")
+            run(larc, "build", rv, "--freestanding", "--target", "riscv64-linux", opt)
+            inspect_image(image, riscv=True)
+            if emulator:
+                result = run(emulator, image, status=37)
+                assert result.stdout == "🌍\n-9223372036854775808\n".encode() and not result.stderr
+        if emulator:
+            rv.write_text("task main() -> i64 { bind n = 0; give 42 / n; }")
+            run(larc, "build", rv, "--freestanding", "--target", "riscv64-linux", "-O2")
+            assert b"division" in run(emulator, image, status=2).stderr
     if "--cross" in sys.argv:
         other = "x86_64-linux" if windows else "x86_64-windows"
         run(larc, "build", example, "--freestanding", "--target", other, "-O2")

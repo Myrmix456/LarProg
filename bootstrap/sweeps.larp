@@ -104,6 +104,9 @@ pub task analyze(s: []sy::Info, c: []mir::Inst, start: i64, first: i64, write: i
     vary p = first;
     cycle p < write {
         bind row = c[p];
+        // Bitwise updates must execute on every pass of the outer loop.
+        when row.op == "unary" { give none(); }
+        when row.op == "binary" { when lexer::bitwise(row.z) { give none(); } }
         when acc == 0 {
             when row.op == "deref" { when p != prior { give none(); } }
         }

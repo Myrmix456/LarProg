@@ -77,7 +77,12 @@ jobs:
           python-version: "3.12"
       - name: Configure Linux with sanitizers
         if: matrix.os == 'ubuntu-24.04'
-        run: cmake -S . -B build -DCMAKE_C_COMPILER=clang -DLP_CC=/usr/bin/clang -DSANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user lld
+          command -v qemu-riscv64
+          command -v ld.lld
+          cmake -S . -B build -DCMAKE_C_COMPILER=clang -DLP_CC=/usr/bin/clang -DSANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
       - name: Configure native AArch64 Linux
         if: matrix.os == 'ubuntu-24.04-arm'
         run: |

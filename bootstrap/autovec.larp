@@ -7,6 +7,7 @@ use symbols as sy;
 use sweeps;
 use vectors;
 use storage;
+use lexer;
 
 task num(x: i64) -> text { give decimal::num(x); }
 task slot(x: i64) -> text { give "%a" + num(x); }
@@ -56,7 +57,9 @@ task legal(t: []ty::Type, c: []mir::Inst, p: i64, id: i64) -> bool {
     when buffer(t, r) { give true; }
     when r.id != ty::Int { give false; }
     when sy::either(r.op, "imm", "load") { give true; }
+    when r.op == "unary" { give r.z == 126; }
     when r.op == "binary" {
+        when lexer::bitwise(r.z) { give c[r.y].id == ty::Int; }
         when r.z == 43 { give true; }
         when r.z == 45 { give true; }
         give r.z == 42;
@@ -100,11 +103,24 @@ task emit_op(c: []mir::Inst, p: i64, id: i64, base: text) -> i64 {
             }
         }
     }
+    when r.op == "unary" {
+        show dst + " = xor <4 x i64> " + reg(r.x) + ", <i64 -1, i64 -1, i64 -1, i64 -1>";
+    }
     when r.op == "binary" {
         vary op = "add";
         when r.z == 45 { op <- "sub"; }
         when r.z == 42 { op <- "mul"; }
-        show dst + " = " + op + " <4 x i64> " + reg(r.x) + ", " + reg(r.y);
+        when r.z == 38 { op <- "and"; }
+        when r.z == 94 { op <- "xor"; }
+        when r.z == 124 { op <- "or"; }
+        vary rhs = reg(r.y);
+        when lexer::shift(r.z) {
+            op <- "shl";
+            when r.z == lexer::ShiftRight { op <- "ashr"; }
+            show dst + ".count = and <4 x i64> " + rhs + ", <i64 63, i64 63, i64 63, i64 63>";
+            rhs <- dst + ".count";
+        }
+        show dst + " = " + op + " <4 x i64> " + reg(r.x) + ", " + rhs;
     }
     give 0;
 }
@@ -114,6 +130,7 @@ task emit_op(c: []mir::Inst, p: i64, id: i64, base: text) -> i64 {
 task core(c: []mir::Inst, expr: i64, id: i64) -> i64 {
     vary root = expr;
     cycle c[root].op == "binary" {
+        when lexer::bitwise(c[root].z) { give root; }
         bind rhs = c[c[root].y];
         when !sy::either(rhs.op, "imm", "load") { give root; }
         when scalar(rhs, id) { give root; }
@@ -325,7 +342,9 @@ task prefix(t: []ty::Type, c: []mir::Inst, start: i64, first: i64, write: i64, a
         vary output = "";
         bind expr = c[last];
         when acc != 0 { when expr.op == "deref" { left <- last; } }
-        when expr.op == "binary" {
+        vary bulk = expr.op == "binary";
+        when lexer::bitwise(expr.z) { bulk <- false; }
+        when bulk {
             when c[expr.x].op == "deref" {
                 when c[expr.y].op == "deref" {
                     left <- expr.x;

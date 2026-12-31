@@ -84,8 +84,13 @@ Diagnostic `E426` identifies the concrete type, the failed trait and the
 missing requirement or signature conflict. For a field mismatch it also
 reports the expected and actual types.
 
-Declare associated types before fields or methods. A bound supplies their
-concrete types in declaration order. Combine requirements with `+`.
+Declare associated types before fields or methods. Supply all types in
+declaration order or omit the list to infer them from the concrete record,
+receiver signatures and closure fields. Each occurrence of a slot must
+agree, including inside nested generic types. An unused slot requires an
+explicit argument. Inference is local to each bound. In the example below
+`Source + Named` infers the same item type as `Source[i64] + Named`.
+Task type arguments such as `[Point]` remain explicit.
 
 ```larp
 trait Source { type Item; task value() -> Item; }
@@ -192,16 +197,31 @@ larc build kernel.larp --emit-obj --target aarch64-macos -O2
 The first command produces `kernel.wasm` with an exported `twice` function.
 It has no hosted runtime. Use self-contained numeric functions. Additional
 object-only targets are `x86_64-macos`, `aarch64-ios`, `aarch64-windows`,
-`riscv64-linux` and `aarch64-linux-android`. Their foreign signatures are
+and `aarch64-linux-android`. Their foreign signatures are
 restricted to fixed-width scalars. Link these objects with the destination
 SDK. Native applications and self-hosting are tested on Linux x64 and ARM64
 and Windows x64. See [target checks](../tests/integration/targets.py).
+
+For Linux RV64, use `larc build examples/freestanding.larp --target riscv64-linux --freestanding -O2`
+with Zig or Clang and LLD. This produces a static ELF with direct write and
+exit system calls. Use `qemu-riscv64 ./freestanding` on a Linux host with
+QEMU user mode. Hosted builds remain unavailable. Scalar C ABI objects
+are available with `--emit-obj`.
+
+## Bitwise loop vectorization
+
+The self-hosted backend can process four i64 elements at once in eligible
+unit-stride maps and sums at `-O2` and `-O3`. Each shift count is masked
+to six bits before shifting. Right shifts preserve the sign. Bitwise
+expressions stay inside the reduction and run on every outer iteration.
+The scalar loop handles short inputs and tails. Use `--no-vectorize` to
+compare the compiler's scalar lowering on the same input.
 
 ## Development tools
 
 | Command | Result |
 |---|---|
-| `larc lsp` | Local stdio server with diagnostics, hover, completion, symbols, definitions, file-local references and checked rename |
+| `larc lsp` | Local stdio server with diagnostics, hover, completion, symbols, definitions, workspace references and checked local rename |
 | `larc doc FILE.larp` | Public declarations and preceding line comments as Markdown on stdout |
 | `larc lint FILE.larp` | Compiler validation and warnings about bindings with no resolved uses |
 | `larc debug FILE.larp` | Console line stepping on the main thread of the entry file |
@@ -212,10 +232,9 @@ Use `step`, `break LINE`, `clear`, `continue` and `quit` at the debugger prompt.
 The debugger shares stdin with the program. It supports one active breakpoint.
 Coverage counts generated code locations and can revisit a line within a
 single expression. It does not report branch coverage. The [VS Code client](../editors/vscode)
-starts the language server. The server checks an unsaved file using a
-temporary sibling. Completion and document symbols use a lexical index.
-Local references and unused-binding warnings use the compiler's name
+starts the language server. The server checks a temporary copy of the import graph with open buffers overlaid. Completion and document symbols use a lexical index.
+Cross-file references and unused-binding warnings use the compiler's name
 resolution. Rename supports local bindings, parameters and pattern bindings.
 It rechecks the edited buffer and rejects changes that capture another name.
-Dependencies are checked from disk. Tool scripts use the Python interpreter recorded
+Graphs that fail compiler checks may be missing from results. Tool scripts use the Python interpreter recorded
 by CMake. See [package publication](registry.md#publishing-a-library).
