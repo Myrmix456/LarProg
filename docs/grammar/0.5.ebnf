@@ -6,10 +6,11 @@ variant = id, ["(", type, ")"], ";" ;
 arm = id, ["(", id, ")"], block ;
 record = "record", id, [type_params], "{", field, {field}, "}" ;
 field = id, ":", type, ";" ;
-trait = "trait", id, "{", requirement, {requirement}, "}" ;
+trait = "trait", id, "{", {"type", id, ";"}, requirement, {requirement}, "}" ;
 requirement = field | "task", id, "(", [type, {",", type}], ")", "->", type, ";" ;
 task = "task", id, ["[", formal, {",", formal}, "]"], "(", [param, {",", param}], ")", "->", type, block ;
-formal = id, [":", name] ;
+formal = id, [":", constraint, {"+", constraint}] ;
+constraint = name, [type_args] ;
 constant = "const", id, [":", type], "=", expr, ";" ;
 foreign = "extern", ctask, (cvalue | pointer | "void"), ";"
         | "export", ctask, cvalue, block ;

@@ -1,0 +1,200 @@
+# Building and inspecting larger LarProg programs
+
+The default driver and checker run LarProg code. The optional C17 frontend
+continues to provide the smaller bootstrap language.
+
+## Frontend capacity and build reuse
+
+The [loader](../bootstrap/modules.larp) starts with 32 files, 256 KiB and
+32,768 token slots. It grows the exhausted arena budget geometrically and
+retries loading in a fresh scope. An explicit stack orders imports. Literal
+offsets and constant concatenations share a pool sized from the actual graph.
+The current safety ceilings are 16,384 files, 64 MiB with file separators and
+4,194,304 tokens with end markers. Memory demand depends on AST and MIR size.
+Large graphs can exhaust physical memory before hitting a ceiling. Separate
+package and specialization budgets still apply.
+
+```sh
+larc build examples/loop_control.larp --incremental --profile -O2
+larc build examples/loop_control.larp --incremental --profile -O2
+```
+
+On the second build, look for `frontend_cache_hit` and `object_cache_hit`.
+The driver checks the two entries independently.
+
+1. The checked LLVM module in `.lar-cache/ir-*` is keyed by the checker
+   executable and arguments. The driver compares SHA-256 digests of the
+   entry file and every imported source, including staged package sources.
+   Missing or changed inputs cause a full recheck, even when timestamps and
+   sizes match. On a miss, the checker writes a temporary snapshot of the
+   inputs it actually used. The driver retains their paths and digests.
+2. The native object in `.lar-cache/obj-*` depends on the generated LLVM IR
+   and the backend path, size, modification time and flags. A comment-only
+   edit can preserve the object. Different IR rebuilds the whole object.
+3. Executable builds link again so external libraries can change independently.
+
+Checksums detect accidental corruption and misplaced entries. Keep the
+cache private to a trusted checkout. Rebuild with a fresh cache when
+changing toolchains or environment settings. Entries larger than 256 MiB or
+an unavailable hash provider bypass caching. The [incremental tests](../tests/integration/incremental.py)
+cover a damaged cache, changed sources and a transitive package edit.
+
+## Borrow lifetimes
+
+The checker can retire a view after its last use in the declaring block. A
+use in a loop keeps the view live until the loop exits, including back edges.
+A conditional use keeps it live through the entire conditional. Views that are
+reborrowed and deliberately unused guards keep the original lexical lifetime.
+
+```larp
+task main() -> i64 {
+    vary xs = heap(3);
+    xs[0] <- 42;
+    bind view = edit(xs);
+    show view[0];
+    free(xs);
+    give 0;
+}
+```
+
+Moving `free(xs)` before the read is rejected. Conflicting accesses nested
+inside the argument list of one call are checked as well. Workers take an
+integer and a named task. Borrowed buffers and capturing closures cannot be
+sent to workers as safe arguments. Foreign calls in `unsafe` still require an
+independent lifetime and synchronization review.
+
+## Structural interfaces and associated types
+
+Declare associated types before fields or methods. A bound supplies their
+concrete types in declaration order. Combine requirements with `+`.
+
+```larp
+trait Source { type Item; task value() -> Item; }
+trait Named { name: text; }
+record Point { name: text; x: i64; }
+task value(p: Point) -> i64 { give p.x; }
+
+task read_value[T: Source[i64] + Named](p: T) -> i64 {
+    give p.value();
+}
+task main() -> i64 {
+    show read_value[Point](Point("sample", 42));
+    give 0;
+}
+```
+
+A record can also provide a method as a typed closure field. The compiler
+checks the field signature against the trait. Each instance selects its own
+implementation at runtime. A matching in-scope receiver task takes priority.
+
+```larp
+trait Operation { task apply(i64) -> i64; }
+record Action { apply: Closure[i64, i64]; }
+
+task dispatch[T: Operation](action: T) -> i64 { give action.apply(6); }
+
+task main() -> i64 {
+    bind a = Action(task(x: i64) -> i64 { give x * 7; });
+    bind b = Action(task(x: i64) -> i64 { give x + 7; });
+    bind actions = [a, b];
+    show dispatch[Action](actions[0]);
+    show dispatch[Action](actions[1]);
+    give 0;
+}
+```
+
+[Custom-key maps](../std/keyed.larp) use `keyed::Entry[K,V]` and
+`keyed::Ops[K]` with typed hash and equality closures. Use the same operations
+for the whole lifetime of a map. Equal keys must have equal, stable hashes.
+Use `grow` to insert or update a key, a read-only slice for lookup and
+`edit` for deletion. See [the record-key example and collision test](../tests/integration/contracts.py).
+
+## Tasks, channels and devices
+
+- [Futures and channels](../std/ASYNC.md) cover lightweight queued jobs,
+  dedicated threads and bounded queues of integers. Pool jobs execute to
+  completion. Blocking inside a task occupies one worker.
+- [Asynchronous I/O](../std/AIO.md) uses dynamic job storage, a separate pool
+  for files and HTTP and per-socket TCP waits with IOCP or epoll.
+- [OpenCL example](../examples/gpu.larp) uses `gpu::axpy` and `gpu::multiply`
+  on equal-length i64 slices. The first computes `dst[i] = a[i] * scale + b[i]`.
+  The second computes `dst[i] = a[i] * b[i]`. Both use wrapping arithmetic.
+
+GPU calls return `Ok(true)` on a GPU and `Ok(false)` for the CPU fallback or
+empty input. Errors during allocation, compilation or dispatch return `Err`.
+The runtime discovers the OpenCL loader dynamically. Set `LARPROG_DISABLE_GPU=1`
+before launching to force CPU execution. Staging and kernel creation have a
+fixed cost per call. Measure the complete operation for the intended workload.
+
+## CPU optimization and profiling
+
+```sh
+larc build program.larp -O3 --lto
+larc build program.larp -O3 --cpu=native
+larc build program.larp -O3 --profile
+```
+
+`--lto` emits LLVM ThinLTO bitcode and uses LLD for linking. Precompiled
+machine-code libraries remain opaque. `--cpu=native` tunes for the build CPU
+and may produce a binary incompatible with older machines. CPU tuning and
+PGO require fresh objects. All three options target hosted native builds.
+
+With Clang, compiler-rt's profile runtime and matching LLVM tools installed,
+train on representative inputs. The following example uses a POSIX shell.
+
+```sh
+larc build program.larp -O3 --pgo-generate
+LLVM_PROFILE_FILE="run-%p.profraw" ./program
+llvm-profdata merge run-*.profraw -o training.profdata
+larc build program.larp -O3 --pgo-use training.profdata
+```
+
+The Zig backend rejects PGO. `--profile` reports compiler phase times on
+stderr. The optimizer proves bounds on fixed-array indices using nonnegative
+literals, zero-extended byte and u32 values, bounded arithmetic and positive
+constant remainders. Unknown signs and possible overflow preserve checks.
+At `-O2` and `-O3` the loop vectorizer also recognizes reversed unit additions
+and inclusive constant endpoints when a half-open equivalent cannot wrap.
+
+## Cross compilation
+
+```larp
+export "C" task twice(n: i64) -> i64 { give n * 2; }
+```
+
+Save this as `kernel.larp`. Use Zig or Clang with the required LLVM backends.
+A linked WebAssembly module requires Zig or a matching `wasm-ld`.
+
+```sh
+larc build kernel.larp --target wasm32-freestanding -O2
+larc build kernel.larp --emit-obj --target aarch64-macos -O2
+```
+
+The first command produces `kernel.wasm` with an exported `twice` function.
+It has no hosted runtime. Use self-contained numeric functions. Additional
+object-only targets are `x86_64-macos`, `aarch64-ios`, `aarch64-windows`,
+`riscv64-linux` and `aarch64-linux-android`. Their foreign signatures are
+restricted to fixed-width scalars. Link these objects with the destination
+SDK. Native applications and self-hosting are tested on Linux x64 and ARM64
+and Windows x64. See [target checks](../tests/integration/targets.py).
+
+## Development tools
+
+| Command | Result |
+|---|---|
+| `larc lsp` | Local stdio server with full-text synchronization, diagnostics, hover, completion, symbols and definition lookup |
+| `larc doc FILE.larp` | Public declarations and preceding line comments as Markdown on stdout |
+| `larc lint FILE.larp` | Compiler validation and warnings about bindings with no later textual reference |
+| `larc debug FILE.larp` | Console line stepping on the main thread of the entry file |
+| `larc coverage FILE.larp` | Entry-file line visit counts on stderr, program output on stdout |
+| `larc publish ROOT --dry-run` | Check a library and preview its release digests without uploading |
+
+Use `step`, `break LINE`, `clear`, `continue` and `quit` at the debugger prompt.
+The debugger shares stdin with the program. It supports one active breakpoint.
+Coverage counts generated code locations and can revisit a line within a
+single expression. It does not report branch coverage. The [VS Code client](../editors/vscode)
+starts the language server. The server checks an unsaved file using a
+temporary sibling and resolves directly imported public symbols. Its editor
+index and unused-binding warnings are lexical. The full compiler performs
+type and ownership checking. Tool scripts use the Python interpreter recorded
+by CMake. See [package publication](registry.md#publishing-a-library).

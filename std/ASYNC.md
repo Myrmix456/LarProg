@@ -57,6 +57,7 @@ The lower-level equivalent of `async::poll` is `thread::ready`.
 Await each successful spawn exactly once, including on error paths, before
 leaving `main`. Joining the original thread also consumes the result. A copied
 future becomes stale when any copy is awaited. Polling a stale handle, polling
-your own thread or polling during a join returns `Err`. The registry can hold
-256 unjoined workers per process. The API has no task cancellation, coroutine
+your own thread or polling during a join returns `Err`. The limit of 256
+unjoined dedicated threads does not apply to queued jobs submitted with
+`async::spawn`. The API has no task cancellation, coroutine
 scheduler or automatic propagation of a worker's runtime errors.

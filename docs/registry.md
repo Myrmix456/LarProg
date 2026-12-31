@@ -131,3 +131,39 @@ or Linux libcrypto 3 or 1.1. Trust in a new release comes from the chosen
 registry and the review of the lock change. Hashes alone do not authenticate
 the publisher. See the [integration tests](../tests/integration/registry.py)
 for diamonds, version conflicts, interrupted access and changed releases.
+
+## Publishing a library
+
+Run these commands in the library directory. The first command checks the
+library and prints the proposed index line. The second publishes to a local
+directory using a per-package lock, placing the release before replacing
+the index.
+
+```sh
+larc publish ../repo --dry-run
+larc publish ../repo
+```
+
+The [publisher](../scripts/publish.py) calls `larc check .`, which can resolve
+dependencies and refresh the lock even during a dry run. A release contains
+only a normalized `Lar.toml` and `src/lib.larp`. Declare a stable version and
+use registry dependencies. Local paths are rejected. The consumer chooses
+the registry, so the publisher removes the library's own registry setting.
+Choose a new version for each release.
+
+For remote publication, supply your registry's HTTPS base URL in place of
+`../repo`. The client sends an optional `LAR_REGISTRY_TOKEN` as a bearer token
+over HTTPS. Set it only for a trusted destination. A read-only static host
+can serve releases but a publisher needs a service with conditional writes.
+
+1. Return HTTP 404 for a missing package index or HTTP 200 with a strong
+   ETag for the current index.
+2. Accept PUT for each release file only with `If-None-Match: *`. On HTTP
+   412 the client reads the existing file and proceeds only for identical
+   bytes. This permits retries after an interrupted upload.
+3. Accept the new index with `If-Match` on the original ETag or
+   `If-None-Match: *` for the first version. If the index changed, review
+   the current releases and retry.
+
+The [publication tests](../tests/integration/publish.py) exercise a local
+registry and a loopback HTTP server. Loopback requests never send the token.

@@ -10,7 +10,7 @@ This guide covers the self-hosted compiler and its hosted standard library on x8
 | Require record fields or methods in a generic task | [Structural traits](#structural-traits) |
 | Return a callable with a captured value | [Closures](#closures) |
 | Overlap disk reads, HTTP requests and TCP receives | [Asynchronous I/O](#asynchronous-io) |
-| Run work on a separate thread | [Thread-backed futures](#thread-backed-futures) |
+| Run work on a separate thread | [Pooled and dedicated futures](#pooled-and-dedicated-futures) |
 | Call a native library | [C interoperability](#c-interoperability) |
 | Store and traverse data | [Vectors, maps and sets](#vectors-maps-and-sets) |
 | Process a document | [Text, JSON, CSV and regular expressions](#text-json-csv-and-regular-expressions) |
@@ -171,11 +171,11 @@ task main() -> i64 {
 
 This prints `20`. `Point` qualifies because it has an `i64` field named `x` and the module containing `measure` defines a matching `scaled` task. The trait signature omits the receiver. The implementation takes the concrete record as its first parameter, followed by the declared argument types.
 
-The compiler checks every requirement, including those unused in the task body. Missing members, different field types and mismatched method signatures produce `E426`. A bound that does not name a trait produces `E425`. Each generic task parameter can have one trait bound. Traits themselves take no type parameters. To share a contract, declare `pub trait Scalable` in a module called `shapes`, import it with `use shapes;` and write `[T: shapes::Scalable]`. The [interface tests](../tests/integration/interfaces.py) exercise this arrangement.
+The compiler checks every requirement, including those unused in the task body. Missing members, different field types and mismatched method signatures produce `E426`. A bound that does not name a trait produces `E425`. Combine bounds with `+`. Associated types are declared in the trait and supplied by position at the bound, as in `[T: Source[i64] + Named]`. A record can supply a typed closure field as a method. See [the complete examples](toolchain.md#structural-interfaces-and-associated-types). To share a contract, declare `pub trait Scalable` in a module called `shapes`, import it with `use shapes;` and write `[T: shapes::Scalable]`. The [interface tests](../tests/integration/interfaces.py) exercise this arrangement.
 
 ## Closures
 
-An anonymous `task` is a value. Its type is `Closure[ReturnType, Arg1, ...]`, with zero to seven arguments. `Closure[i64]` takes no arguments. Plain `Closure` abbreviates `Closure[i64, i64]`.
+An anonymous `task` is a value. Its type is `Closure[ReturnType, Arg1, ...]`, with zero to 31 arguments. `Closure[i64]` takes no arguments. Plain `Closure` abbreviates `Closure[i64, i64]`.
 
 ```larp
 record Counter { bump: Closure; read_now: Closure[i64]; }
@@ -207,9 +207,9 @@ For partial application, `closure(add, 2)` binds the first argument of a named t
 
 Environments and shared cells use the current thread's region. They survive their defining stack frame and are reclaimed with the region. Avoid accumulating long-lived captures in a tight loop. Tasks that need an allocated environment require a hosted target. See the [executable examples](../tests/integration/closures.py) for generic factories, chained calls and callbacks stored in vectors.
 
-## Thread-backed futures
+## Pooled and dedicated futures
 
-[`std.async`](../std/async.larp) wraps a native thread handle. Pass a named task with signature `(i64) -> i64` to `thread::spawn`, perform independent work on the caller, then collect the result.
+[`std.async`](../std/async.larp) supports both a pool and dedicated threads. Pass a named task with signature `(i64) -> i64` to `thread::spawn`, perform independent work on the caller, then collect the result.
 
 ```larp
 use std.async;
@@ -234,7 +234,7 @@ task main() -> i64 {
 
 This prints `25`. Use `async::poll(job)` when you have other work to do between checks. It returns `Ok(false)` while pending or `Ok(true)` when ready, preserving the result. If you only need to wait, `async::await(job)` blocks until the worker exits and releases the slot.
 
-Await each successful spawn exactly once, including on error paths. Calling `thread::join` on the original thread also consumes its result. Copies share the same handle, so polling or awaiting a consumed future returns `Err`. Up to 256 workers can remain unjoined per process. Each worker uses a native thread. The API has no coroutine scheduler or cancellation. See the [future guide](../std/ASYNC.md) and [lifetime tests](../tests/integration/futures.py).
+Await each successful spawn exactly once, including on error paths. Calling `thread::join` on the original thread also consumes its result. Copies share the same handle, so polling or awaiting a consumed future returns `Err`. Up to 256 dedicated threads can remain unjoined per process. For short jobs use `async::spawn(square, 3)?` instead of wrapping a new thread. The scheduler shares four workers and runs each job to completion. The [channel example](../examples/scheduled.larp) demonstrates communication between workers. See the [future guide](../std/ASYNC.md) and [lifetime tests](../tests/integration/futures.py).
 
 ## Asynchronous I/O
 

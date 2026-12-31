@@ -39,6 +39,8 @@ Compiled programs execute directly on the target platform without requiring a vi
 
 LarProg targets Windows on x86-64 and Linux on x86-64 and ARM64. A program can use a fixed array for local data, pass a mutable slice to another module, and return a typed error without an exception runtime. The compiler tracks which paths still own a buffer and inserts cleanup at scope exits.
 
+The [toolchain guide](docs/toolchain.md) walks through larger builds, borrow lifetimes, associated types, worker pools, CPU tuning, cross-compilation and debugging. For editor support, install the [VS Code extension](editors/vscode) and point it at the self-hosted `larc` executable.
+
 The project includes two compiler implementations at different stages.
 
 | Goal | Entry point | Output |
@@ -46,6 +48,9 @@ The project includes two compiler implementations at different stages.
 | Build or run a native program | [`larc`](bootstrap/larc.larp) | Executable, object file, LLVM IR or assembly |
 | Study the compiler in LarProg | [`bootstrap/check.larp`](bootstrap/check.larp) | Diagnostics, symbol tables, specialized MIR or LLVM IR |
 | Follow a complete example | [`examples/modules/main.larp`](examples/modules/main.larp) | A calculation across three modules with explicit error handling |
+| Speed up a repeat build | [`larc build FILE --incremental --profile`](docs/toolchain.md#frontend-capacity-and-build-reuse) | Reusable LLVM IR, native objects and separate cache timings |
+| Inspect a program | [`larc lint`, `debug`, `coverage`, `doc`](docs/toolchain.md#development-tools) | Warnings, line stepping, visit counts or public API documentation |
+| Publish a library | [`larc publish ROOT --dry-run`](docs/registry.md#publishing-a-library) | A preview of the version and release checksums |
 
 > **Development status**
 >
@@ -100,7 +105,7 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | Custom MIR | Dedicated intermediate representation for compiler lowering |
 | Ownership analysis | Compile-time validation of supported ownership operations |
 | Mutable access | Exclusive access through `edit` |
-| Generics | Parameterized functions and records, structural trait bounds on tasks |
+| Generics | Parameterized functions and records, multiple structural bounds, associated types and closure-backed methods |
 | Callables | Receiver syntax, typed anonymous tasks, shared mutable captures and partial application |
 | Constants | Compile-time constant evaluation |
 | Choice types | Algebraic variants with associated payloads |
@@ -112,7 +117,7 @@ The LarProg driver and compiler can [rebuild themselves](#rebuilding-with-larpro
 | Modules | Multi-file programs and namespace-based imports |
 | UTF-8 text | Text processing with byte and character-length operations |
 | C interoperability | Imports and exports, typed pointers, native floats and numeric records |
-| Concurrency | Native threads, mutexes, pollable futures and asynchronous I/O |
+| Concurrency | Native threads, worker pools, bounded channels, mutexes, pollable futures and asynchronous I/O |
 | Networking | DNS, TCP and UDP over IPv4 and IPv6, HTTP(S) requests with UTF-8 bodies |
 | Projects | Local and registry dependencies, version resolution, lockfiles and a REPL |
 | Freestanding mode | Restricted native compilation without the standard CRT |
@@ -1260,11 +1265,11 @@ The ceilings below are safety limits. Available memory and program complexity ca
 limit a build sooner. The C17 seed retains the original 128 files, 1 MiB and
 98,304 total tokens for bootstrapping.
 
-Use `larc build --incremental --profile` in a trusted project to cache the native
-object under `.lar-cache/`. The frontend checks the graph on every invocation.
-The cache key covers LLVM IR, backend path, size, modification time and flags.
-A matching, checksum-verified object skips native code generation. Linking still
-runs so edits to external libraries take effect. Delete the cache after changing
+Use `larc build --incremental --profile` in a trusted project to cache checked
+LLVM IR and native objects under `.lar-cache/`. The driver verifies the contents
+of each imported source before reusing IR. An edit triggers analysis of the
+whole graph. Identical IR can still reuse a native object. Linking runs again
+so edits to external libraries take effect. Delete the cache after changing
 the toolchain in place or switching build environments.
 
 | Component | Current limitation |
@@ -1273,8 +1278,9 @@ the toolchain in place or switching build environments.
 | Source data | Up to 64 MiB per graph including one separator per file |
 | Token stream | Up to 4,194,304 slots including one end marker per file |
 | Diagnostics | Source offsets are measured in bytes |
-| Target architectures | x86-64 on both systems, ARM64 on Linux |
-| Target operating systems | Windows and Linux |
+| Hosted targets | Windows x86-64, Linux x86-64 and ARM64 |
+| Cross-compilation | [Standalone WebAssembly and object files](docs/toolchain.md#cross-compilation) for macOS, iOS, Android, Windows ARM64 and Linux RISC-V. Scalar C ABI only for these additional targets |
+| GPU | [OpenCL vector operations](examples/gpu.larp) for i64 slices, with CPU fallback when a device is unavailable |
 | Networking | Asynchronous TCP byte reads and HTTP(S) requests via `std.aio`. HTTP bodies are UTF-8 text up to 4 MiB |
 | Thread management | Four pooled workers for `async::spawn`, dedicated threads for `thread::spawn`. Collect each result once. [Channels and futures](std/ASYNC.md) |
 | Collections | Fixed capacity with `edit` or automatic growth with `grow`. [Custom key maps](std/keyed.larp) use typed hash and equality callbacks |
@@ -1328,18 +1334,23 @@ The compiler currently supports the following features.
 - [x] Checked cross-language benchmarks, compiler phase profiling and regression reports.
 - [x] Source diagnostics in LarProg and differential tests against the C reference.
 - [x] Freestanding LLVM output for Windows x86-64 and Linux x86-64 and ARM64.
+- [x] Dynamic frontend arenas, last-use checks for local views and incremental reuse of checked IR and native objects.
+- [x] [ThinLTO, Clang PGO and native CPU tuning](docs/toolchain.md#cpu-optimization-and-profiling).
+- [x] [Worker pools and channels](std/ASYNC.md), IOCP and epoll for asynchronous TCP reads.
+- [x] Local and remote registry publication with immutable package versions.
+- [x] Language server, VS Code extension, API docs, lint, line debugging and coverage.
 
 ### Proposed next development stages
 
-- [ ] Expand ownership and lifetime analysis.
+- [ ] Track borrows across calls and verify shared resource access across workers.
 - [ ] Expand differential tests between the LarProg and C implementations.
 - [ ] Expand standard library coverage.
 - [ ] Improve compiler diagnostics.
 - [ ] Extend compiler optimization capabilities.
-- [ ] Improve compiler scalability.
+- [ ] Cache checked modules independently and invalidate dependent interfaces on change.
 - [ ] Expand automated and regression testing.
-- [ ] Develop additional developer tooling.
-- [ ] Evaluate additional target architectures.
+- [ ] Add semantic workspace indexing, local variable inspection and multi-file debugging.
+- [ ] Test linked applications on more operating systems and architectures.
 - [ ] Stabilize the language specification.
 - [ ] Establish compatibility guarantees.
 - [ ] Prepare the first stable release.
