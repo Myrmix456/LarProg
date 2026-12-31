@@ -1,0 +1,101 @@
+// Binary buffers follow std.stream's integer convention. U+0000 is valid.
+pub record Scalar { value: i64; next: i64; }
+pub record Error { offset: i64; reason: text; }
+
+pub task width(code: i64) -> i64 {
+    when code < 0 { give 0; }
+    when code < 128 { give 1; }
+    when code < 2048 { give 2; }
+    when code >= 55296 { when code <= 57343 { give 0; } }
+    when code < 65536 { give 3; }
+    when code <= 1114111 { give 4; }
+    give 0;
+}
+
+// For malformed sequences report the first byte of the invalid scalar.
+pub task next(src: []i64, at: i64) -> Result[Scalar, Error] {
+    when at < 0 { give Err(Error(at, "invalid cursor")); }
+    when at >= len(src) { give Err(Error(at, "invalid cursor")); }
+    bind first = src[at];
+    when first < 0 { give Err(Error(at, "invalid lead")); }
+    when first < 128 { give Ok(Scalar(first, at + 1)); }
+    when first < 194 { give Err(Error(at, "invalid lead")); }
+    when first > 244 { give Err(Error(at, "invalid lead")); }
+    vary size = 2;
+    when first >= 224 { size <- 3; }
+    when first >= 240 { size <- 4; }
+    vary code = first & (127 >> size);
+    vary j = 1;
+    cycle j < size {
+        when j >= len(src) - at { give Err(Error(at, "truncated sequence")); }
+        bind unit = src[at + j];
+        when unit < 128 { give Err(Error(at, "invalid continuation")); }
+        when unit > 191 { give Err(Error(at, "invalid continuation")); }
+        code <- (code << 6) | (unit & 63);
+        j <- j + 1;
+    }
+    when width(code) != size { give Err(Error(at, "invalid scalar encoding")); }
+    give Ok(Scalar(code, at + size));
+}
+
+pub task count(src: []i64) -> Result[i64, Error] {
+    vary n = 0;
+    vary at = 0;
+    cycle at < len(src) {
+        bind item = next(src, at)?;
+        at <- item.next;
+        n <- n + 1;
+    }
+    give Ok(n);
+}
+
+// Both bulk operations validate before writing. The source and destination
+// must be disjoint, as enforced by the ordinary slice borrowing rules.
+pub task decode(dst: mut []i64, src: []i64) -> Result[i64, Error] {
+    bind required = count(src)?;
+    when required > len(dst) { give Err(Error(len(dst), "destination too small")); }
+    vary at = 0;
+    vary i = 0;
+    cycle at < len(src) {
+        bind item = next(src, at)?;
+        dst[i] <- item.value;
+        at <- item.next;
+        i <- i + 1;
+    }
+    give Ok(i);
+}
+
+pub task encoded_size(src: []i64) -> Result[i64, Error] {
+    vary n = 0;
+    vary i = 0;
+    cycle i < len(src) {
+        bind size = width(src[i]);
+        when size == 0 { give Err(Error(i, "invalid scalar")); }
+        when n > 9223372036854775807 - size { give Err(Error(i, "size overflow")); }
+        n <- n + size;
+        i <- i + 1;
+    }
+    give Ok(n);
+}
+
+pub task encode(dst: mut []i64, src: []i64) -> Result[i64, Error] {
+    bind required = encoded_size(src)?;
+    when required > len(dst) { give Err(Error(len(dst), "destination too small")); }
+    vary i = 0;
+    vary at = 0;
+    cycle i < len(src) {
+        vary code = src[i];
+        bind size = width(code);
+        vary j = size - 1;
+        cycle j > 0 {
+            dst[at + j] <- 128 | (code & 63);
+            code <- code >> 6;
+            j <- j - 1;
+        }
+        when size > 1 { code <- code | (255 ^ (255 >> size)); }
+        dst[at] <- code;
+        at <- at + size;
+        i <- i + 1;
+    }
+    give Ok(at);
+}
