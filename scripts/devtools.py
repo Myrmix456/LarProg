@@ -5,15 +5,19 @@ import re
 import subprocess as sp
 import sys
 import tempfile
+from typing import NamedTuple
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 DRIVER = Path(sys.argv[1])
+CHECKER = DRIVER.with_name("larc-check" + DRIVER.suffix)
 LIB = Path(__file__).resolve().parents[1] / "std"
 KEYWORDS = "task pub bind vary give show when else cycle break continue match choice record trait unsafe use const".split()
 # String literals (including the C ABI marker) are blanked before matching.
 DECL = re.compile(r'\b(?:(pub|export)\s+)?(task|record|choice|trait|const|bind|vary)\s+([A-Za-z_]\w*)')
-HIDE = re.compile(r"""//[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""")
+# Comments and literals end at the line boundary even while typing. Track
+# whether a quote closed so a cursor just after it is back in code.
+HIDE = re.compile(r"""//[^\r\n]*|(?P<quote>["'])(?:\\[^\r\n]?|(?!(?P=quote))[^\\\r\n])*(?P<closed>(?P=quote))?""")
 IMPORT = re.compile(r"\buse\s+(\w+(?:\.\w+)*)(?:\s+as\s+(\w+))?\s*;")
 DIAG = re.compile(r"^(.+):(\d+):(\d+): (E\d+) (.+)$")
 SYMBOL = {"task": 12, "record": 23, "choice": 10, "trait": 11, "const": 14, "bind": 13, "vary": 13}
@@ -61,35 +65,121 @@ def symbols(text):
                    signature=signature, doc="\n".join(reversed(comment)))
 
 
-def warnings(text):
-    hidden = mask(text)
-    for symbol in symbols(text):
-        if symbol["kind"] not in ("bind", "vary") or symbol["name"].startswith("_"):
-            continue
-        name = symbol["name"]
-        if not re.search(r"\b" + name + r"\b", hidden[symbol["offset"] + len(name):]):
-            yield {"range": symbol["range"], "severity": 2, "code": "W001",
-                   "message": f"Unused binding {name}", "source": "larc"}
+class Link(NamedTuple):
+    node: int
+    target: int
+    offset: int
+    name: str
+    kind: str
+    lead: int
 
 
-def diagnostics(path, text):
+def links(output, source):
+    rows = output.decode("utf8").splitlines()
+    if not rows or rows[0] != "LPREF1" or (len(rows)-1) % 6:
+        raise ValueError("unexpected larc-check reference format")
+    result = {}
+    for i in range(1, len(rows), 6):
+        node, target, offset, name, kind, lead = rows[i:i+6]
+        item = Link(int(node), int(target), int(offset), name, kind, int(lead))
+        if not name or not source.startswith(name.encode("ascii"), item.offset):
+            raise ValueError("source and compiler positions disagree")
+        result[item.node] = item
+    return result
+
+
+def ranges(text, sites):
+    # Convert byte offsets in a single pass, even for long generated lines.
+    raw = text.encode("utf8")
+    prev = row = column = 0
+    for item in sorted(sites, key=lambda x: x.offset):
+        chunk = raw[prev:item.offset]
+        if b"\n" in chunk:
+            row += chunk.count(b"\n")
+            column = 0
+            chunk = chunk.rsplit(b"\n", 1)[1]
+        column += units(chunk.decode("utf8"))
+        yield span(row, column, len(item.name))
+        prev = item.offset
+
+
+def warnings(text, index):
+    used = {s.target for s in index.values() if s.node != s.target}
+    unused = [s for s in index.values() if s.kind == "binding" and s.node == s.target
+              and s.node not in used and not s.name.startswith("_") and s.lead in (267, 268)]
+    unused.sort(key=lambda s: s.offset)
+    for symbol, location in zip(unused, ranges(text, unused)):
+        yield {"range": location, "severity": 2, "code": "W001",
+               "message": f"Unused binding {symbol.name}", "source": "larc"}
+
+
+def run_buffer(path, text, prefix, flags=()):
     # The temporary sibling keeps relative imports intact without writing
-    # changes into the editor's file. Only check, never execute a workspace.
+    # changes into the editor's file. Never execute a workspace program.
     with tempfile.TemporaryDirectory() as work:
         copy = tempfile.NamedTemporaryFile(dir=path.parent, suffix=".larp", delete=False)
         source = Path(copy.name)
         try:
             with copy:
                 copy.write(text.encode("utf8"))
-            flags = [] if re.search(r"\btask\s+main\s*\(", mask(text)) else ["--lib"]
-            result = sp.run([DRIVER, "check", source, *flags], cwd=work,
+            result = sp.run([*prefix, source, *flags], cwd=work, stdin=sp.DEVNULL,
                             capture_output=True, timeout=30)
+            return source, result
         finally:
             source.unlink(missing_ok=True)
+
+
+def format_document(path, text):
+    """Translate larc fmt's indentation and trailing whitespace to small edits."""
+    if not text or re.search(r"\r(?!\n)", text):
+        return []
+    _, result = run_buffer(path, text, [DRIVER, "fmt"])
+    if result.returncode or result.stderr:
+        return []
+    formatted = result.stdout.decode("utf8").replace("\r\n", "\n")
+    if not formatted.endswith("\n"):
+        return []
+    old = text.removesuffix("\n").split("\n")
+    new = formatted[:-1].split("\n")
+    if len(old) != len(new):
+        return []
+    # Keep every existing line ending. Use the first one for an added EOF.
+    eol = "\r\n" if text.partition("\n")[0].endswith("\r") else "\n"
+    edits = []
+    for row, (original, target) in enumerate(zip(old, new)):
+        original = original.removesuffix("\r")
+        body = original.strip(" \t")
+        # Fail closed if a newer formatter or a truncated stream changes
+        # anything besides edge whitespace, including comments and literals.
+        if target.strip(" \t") != body:
+            return []
+        suffix = eol if row == len(old)-1 and not text.endswith("\n") else ""
+        if original == target and not suffix:
+            continue
+        if not body:
+            edits.append(dict(range=span(row, 0, len(original)), newText=target + suffix))
+            continue
+        left, updated = original.index(body), target.index(body)
+        if original[:left] != target[:updated]:
+            edits.append(dict(range=span(row, 0, left), newText=target[:updated]))
+        tail = original[left + len(body):]
+        replacement = target[updated + len(body):] + suffix
+        if tail != replacement:
+            edits.append(dict(range=span(row, left + units(body), len(tail)), newText=replacement))
+    return edits
+
+
+def analyze(path, text):
+    flags = ["--std", LIB, "--references"]
+    if not re.search(r"\btask\s+main\s*\(", mask(text)):
+        flags.append("--lib")
+    source, result = run_buffer(path, text, [CHECKER], flags)
     if not result.returncode:
-        return list(warnings(text))
-    error = result.stderr.decode("utf8", "replace").splitlines()
-    message = error[0] if error else "Compiler check failed"
+        index = links(result.stdout, text.encode("utf8"))
+        return index, list(warnings(text, index))
+    # A failed type or ownership check may follow a partial reference stream.
+    error = (result.stderr or result.stdout).decode("utf8", "replace").splitlines()
+    message = next((line for line in error if DIAG.match(line)), "Compiler check failed")
     diag = {"range": span(0, 0, 1), "severity": 1, "message": message, "source": "larc"}
     match = DIAG.match(message)
     if match and Path(match[1]) == source:
@@ -97,7 +187,60 @@ def diagnostics(path, text):
         line = text.split("\n")[row]
         start = units(line.encode("utf8")[:int(match[3])-1].decode("utf8", "replace"))
         diag.update(range=span(row, start, 1), code=match[4], message=match[5])
-    return [diag]
+    return None, [diag]
+
+
+def at_position(text, position, index):
+    lines = text.split("\n")
+    row, col = position["line"], position["character"]
+    if row < 0 or col < 0 or row >= len(lines) or col > units(lines[row]):
+        return None
+    left = lines[row].encode("utf-16-le")[:2 * col].decode("utf-16-le")
+    offset = sum(len(line.encode("utf8")) + 1 for line in lines[:row]) + len(left.encode("utf8"))
+    return next((s for s in index.values() if s.offset <= offset <= s.offset + len(s.name)), None)
+
+
+def refactor(method, params, path, text, index, item, version, versioned):
+    uri = params["textDocument"]["uri"]
+    if method == "textDocument/references":
+        if item is None:
+            return []
+        include = params["context"]["includeDeclaration"]
+        refs = [s for s in index.values() if s.target == item.target and (include or s.node != s.target)]
+        return [dict(uri=uri, range=r) for r in ranges(text, refs)]
+    supported = item and item.kind in ("binding", "parameter", "payload")
+    if method == "textDocument/prepareRename":
+        return next(ranges(text, [item])) if supported else None
+    if not supported:
+        raise ValueError("select a checked local variable, parameter or pattern binding")
+    name = params["newName"]
+    if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name) or name == "_":
+        raise ValueError("invalid LarProg identifier")
+    sites = sorted((s for s in index.values() if s.target == item.target), key=lambda s: s.offset)
+    original = text.encode("utf8")
+    updated = bytearray()
+    expected = {}
+    start = 0
+    for site in sites:
+        updated.extend(original[start:site.offset])
+        expected[site.node] = site._replace(offset=len(updated), name=name)
+        updated.extend(name.encode("ascii"))
+        start = site.offset + len(site.name)
+    updated.extend(original[start:])
+    # Type checks alone cannot detect accidental capture of a same-typed
+    # reference. Verify every previous node still resolves to its declaration.
+    after, issues = analyze(path, updated.decode("utf8"))
+    if after is None:
+        raise ValueError(issues[0]["message"])
+    if index.keys() != after.keys() or any(
+        after[node] != expected.get(node, old._replace(offset=after[node].offset))
+        for node, old in index.items()
+    ):
+        raise ValueError("rename changes the meaning of another reference")
+    edits = [dict(range=r, newText=name) for r in ranges(text, sites)]
+    if versioned:
+        return {"documentChanges": [dict(textDocument=dict(uri=uri, version=version), edits=edits)]}
+    return {"changes": {uri: edits}}
 
 
 def documents(path, text):
@@ -139,6 +282,11 @@ def read_message():
 def lookup(path, data, position, opened):
     line = data.split("\n")[position["line"]]
     left = line.encode("utf-16-le")[:2 * position["character"]].decode("utf-16-le", "ignore")
+    for token in HIDE.finditer(line):
+        if token.start() > len(left):
+            break
+        if len(left) < token.end() or (len(left) == token.end() and not token["closed"]):
+            return None, "", []
     before = re.search(r"(?:(\w+)::)?(\w*)$", left)
     word = before[2] + re.match(r"\w*", line[len(left):])[0]
     alias = before[1]
@@ -156,10 +304,12 @@ def lookup(path, data, position, opened):
     return path.as_uri(), word, list(symbols(data))
 
 
-def handle(method, p, opened):
+def handle(method, p, opened, checked, versioned):
     if method == "initialize":
         return {"capabilities": {"textDocumentSync": 1, "hoverProvider": True,
-                "documentSymbolProvider": True, "definitionProvider": True,
+                "documentSymbolProvider": True, "definitionProvider": True, "referencesProvider": True,
+                "documentFormattingProvider": True,
+                "renameProvider": {"prepareProvider": True},
                 "completionProvider": {"triggerCharacters": [":"]}}}
     if not method.startswith("textDocument/"):
         return None
@@ -168,19 +318,48 @@ def handle(method, p, opened):
     path = file_path(uri)
     if method.endswith("/didClose"):
         opened.pop(uri, None)
+        checked.pop(uri, None)
         send(method="textDocument/publishDiagnostics", params=dict(uri=uri, diagnostics=[]))
         return
     if method.endswith(("/didOpen", "/didChange")):
+        version = doc.get("version")
+        previous, _ = checked.get(uri, (None, None))
+        if (method.endswith("/didChange") and previous is not None
+                and version is not None and version <= previous):
+            return
         data = doc["text"] if "text" in doc else p["contentChanges"][-1]["text"]
         opened[uri] = data
-        errors = diagnostics(path, data)
+        # Invalidate old links even if analysis of this revision times out.
+        checked[uri] = (version, None)
+        index, errors = analyze(path, data)
+        checked[uri] = (version, index)
         send(method="textDocument/publishDiagnostics",
-             params=dict(uri=uri, diagnostics=errors, version=doc.get("version")))
+             params=dict(uri=uri, diagnostics=errors, version=version))
         return
-    data = opened[uri] if uri in opened else path.read_text(encoding="utf8")
+    data = opened[uri] if uri in opened else path.read_bytes().decode("utf8")
+    if method == "textDocument/formatting":
+        return format_document(path, data)
     if method.endswith("/documentSymbol"):
         return [dict(name=s["name"], kind=SYMBOL[s["kind"]], range=s["range"],
                      selectionRange=s["range"]) for s in symbols(data)]
+    if method in ("textDocument/references", "textDocument/prepareRename",
+                  "textDocument/rename", "textDocument/definition", "textDocument/hover"):
+        version, index = checked.get(uri, (None, None))
+        if uri not in checked:
+            index, _ = analyze(path, data)
+        selected = at_position(data, p["position"], index) if index else None
+        if method not in ("textDocument/definition", "textDocument/hover"):
+            return refactor(method, p, path, data, index, selected, version, versioned)
+        if selected and selected.target in index:
+            declaration = index[selected.target]
+            if method == "textDocument/definition":
+                return dict(uri=uri, range=next(ranges(data, [declaration])))
+            if declaration.kind in ("binding", "parameter", "payload"):
+                kind = {267: "bind", 268: "vary", 287: "const"}.get(declaration.lead, declaration.kind)
+                return {"contents": {"language": "larprog", "value": kind + " " + declaration.name},
+                        "range": next(ranges(data, [selected]))}
+    elif method != "textDocument/completion":
+        return None
     target, word, found = lookup(path, data, p["position"], opened)
     if method.endswith("/completion"):
         items = [dict(label=s["name"], kind=COMPLETION[s["kind"]], detail=s["signature"],
@@ -188,6 +367,9 @@ def handle(method, p, opened):
         if target == path.as_uri():
             items += [dict(label=w, kind=14) for w in KEYWORDS]
         return items
+    if index is not None and not selected and target == path.as_uri():
+        # A field, comment or literal may spell the name of an unrelated local.
+        return None
     for s in found:
         if s["name"] == word:
             if method.endswith("/definition"):
@@ -198,6 +380,8 @@ def handle(method, p, opened):
 
 def serve():
     opened = {}
+    checked = {}
+    versioned = False
     stopped = False
     while True:
         msg = read_message()
@@ -207,7 +391,11 @@ def serve():
         try:
             if method == "shutdown":
                 stopped = True
-            result = handle(method, msg.get("params", {}), opened)
+            params = msg.get("params", {})
+            if method == "initialize":
+                workspace = params.get("capabilities", {}).get("workspace", {})
+                versioned = workspace.get("workspaceEdit", {}).get("documentChanges", False)
+            result = handle(method, params, opened, checked, versioned)
             if "id" in msg:
                 send(id=msg["id"], result=result)
         except (ValueError, KeyError, OSError, IndexError, sp.TimeoutExpired) as exc:
@@ -228,7 +416,7 @@ def main():
     if mode == "doc":
         documents(path, data)
         return 0
-    issues = diagnostics(path, data)
+    _, issues = analyze(path, data)
     for issue in issues:
         point = issue["range"]["start"]
         print(f'{path}:{point["line"]+1}:{point["character"]+1}: {issue.get("code", "error")} {issue["message"]}')

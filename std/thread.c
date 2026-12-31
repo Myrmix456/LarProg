@@ -6,7 +6,30 @@
 #endif
 void lp_worker_begin(void);
 void lp_reset(void *);
+
+// Each worker has at most one synchronous dependency. Both registries use
+// the same lock, so checking the chain and claiming the join are atomic.
+// The join claim (or the inline call stack) keeps each target alive until
+// its incoming edge is removed, before recycling the slot or freeing it.
+typedef struct WaitNode {
+  struct WaitNode *waiting;
+} WaitNode;
+static _Thread_local WaitNode *caller;
+
+static int begin_wait(WaitNode *target) {
+  if (!caller) return 1;
+  for (WaitNode *p = target; p; p = p->waiting)
+    if (p == caller) return 0;
+  caller->waiting = target;
+  return 1;
+}
+
+static void end_wait(void) {
+  if (caller) caller->waiting = NULL;
+}
+
 typedef struct {
+  WaitNode wait;
   int64_t id, argument, result;
   int busy;
   atomic_int ready;
@@ -37,6 +60,7 @@ static void *run_job(void *ptr)
 {
   Job *job = ptr;
   current = job;
+  caller = &job->wait;
   lp_worker_begin();
   job->result = job->worker(job->argument);
   lp_reset(NULL);
@@ -97,7 +121,7 @@ int64_t larstd_join(int64_t id, int64_t *result) {
     return 0;
   Job *job = jobs + id % CAPACITY;
   enter();
-  if (job->id != id || job->busy || current == job) {
+  if (job->id != id || job->busy || !begin_wait(&job->wait)) {
     leave();
     return 0;
   }
@@ -111,6 +135,7 @@ int64_t larstd_join(int64_t id, int64_t *result) {
   int ok = pthread_join(job->handle, NULL) == 0;
 #endif
   enter();
+  end_wait();
   if (ok) {
     *result = job->result;
     recycle(job);
@@ -123,6 +148,7 @@ int64_t larstd_join(int64_t id, int64_t *result) {
 // A negative handle refers to a lightweight work item. A worker owns the
 // item until it publishes done. Only one waiter may consume its result.
 typedef struct Task {
+  WaitNode wait;
   struct Task *next, *prev, *chain, *parent;
   int64_t id, argument, result;
   int64_t (*fn)(int64_t);
@@ -150,6 +176,8 @@ static void wait_task(void) { pthread_cond_wait(&changed, &registry); }
 static void execute_task(Task *t) {
   void *mark = lp_mark();
   int64_t outer = lp_task_id();
+  WaitNode *outer_caller = caller;
+  caller = &t->wait;
   t->parent = running;
   running = t;
   lp_set_task_id(t->id);
@@ -158,6 +186,8 @@ static void execute_task(Task *t) {
   running = t->parent;
   lp_reset(mark);
   enter();
+  caller = outer_caller;
+  end_wait();
   t->done = 1;
   wake();
   leave();
@@ -230,8 +260,10 @@ int64_t larstd_schedule(int64_t fn, int64_t argument) {
   }
   t->id = id;
   *task_slot(id) = t;
-  if (lp_task_id()) {
-    // A worker can always join a child even when all other workers are busy.
+  if (running) {
+    // The parent synchronously depends on this fresh, unblocked child
+    // until execute_task returns. Include this edge in cycle detection.
+    caller->waiting = &t->wait;
     leave();
     execute_task(t);
   } else {
@@ -286,8 +318,13 @@ static int64_t future_status(int64_t id, int64_t *result) {
     leave();
     return ready;
   }
+  if (!begin_wait(&t->wait)) {
+    leave();
+    return -1;
+  }
   t->joining = 1;
   while (!t->done) wait_task();
+  end_wait();
   int skipped = t->skipped;
   if (!skipped) *result = t->result;
   *task_slot(id) = t->chain;

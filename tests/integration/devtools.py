@@ -30,6 +30,8 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     unused = work / "unused.larp"
     unused.write_text("task main() -> i64 { bind unused = 42; give 0; }")
     assert b"W001" in run("lint", unused, status=1).stdout
+    unused.write_text("task main() -> i64 { when true { bind a = 1; } else { bind a = 2; show a; } give 0; }")
+    assert run("lint", unused, status=1).stdout.count(b"W001") == 1
 
     p = run("debug", src, data=b"break 4\ncontinue\nstep\ncontinue\n")
     assert p.stdout.strip() == b"42" and b"larc-debug line 4" in p.stderr, p
@@ -47,22 +49,106 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         body = json.dumps(msg, ensure_ascii=False).encode()
         data.extend(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
 
-    message("initialize", number=1)
+    message("initialize", {"capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True}}}}, 1)
     message("initialized")
     message("textDocument/didOpen", {"textDocument": dict(uri=uri, version=1, text=source)})
     message("textDocument/completion", cursor, 2)
     message("textDocument/hover", cursor, 3)
     message("textDocument/definition", cursor, 4)
     message("textDocument/documentSymbol", {"textDocument": ident}, 5)
+    guarded = [
+        "use values;",
+        "task main() -> i64 {",
+        '    show "😀 \\"values::answer()"; // values::answer',
+        "    show 'a'; show values::answer();",
+        "    give 0;",
+        "}",
+    ]
+    def position_in(lines, row, end):
+        col = len(lines[row][:end].encode("utf-16-le")) // 2
+        return {"textDocument": ident, "position": {"line": row, "character": col}}
+
+    def probe(base, point):
+        for offset, request in enumerate(("completion", "hover", "definition")):
+            message("textDocument/" + request, point, base + offset)
+
+    message("textDocument/didChange", {"textDocument": dict(uri=uri, version=2),
+            "contentChanges": [{"text": "\r\n".join(guarded)}]})
+    probe(30, position_in(guarded, 2, guarded[2].index("answer") + 2))
+    probe(33, position_in(guarded, 2, len(guarded[2])))
+    probe(36, position_in(guarded, 3, guarded[3].index("answer") + 2))
+    probe(42, position_in(guarded, 3, guarded[3].index("'a'") + 1))
+    message("textDocument/didClose", {"textDocument": ident})
+    message("textDocument/didOpen", {"textDocument": dict(uri=uri, version=1, text=source)})
     line = '    show "😀"; show missing;'
     message("textDocument/didChange", {"textDocument": dict(uri=uri, version=2),
             "contentChanges": [{"text": "task main() -> i64 {\n" + line + "\n give 0;\n}"}]})
+    sample = [
+        "const Count = 5;",
+        "record Pair { item: i64; }",
+        "task consume(item: i64) -> i64 { give item; }",
+        "task main() -> i64 {",
+        "    bind p = Pair(2);",
+        "    when true {",
+        "        bind item = 40;",
+        '        show "😀 item"; show item + p.item; // item',
+        "        bind f = task() -> i64 { give item + Count; };",
+        "        show f();",
+        "    } else { bind item = 0; show item; }",
+        "    match Result[i64, text].Ok(2) {",
+        "        Ok(item) { show item; }",
+        "        Err(item) { show item; }",
+        "    }",
+        "    give 0;",
+        "}",
+    ]
+    message("textDocument/didChange", {"textDocument": dict(uri=uri, version=3),
+            "contentChanges": [{"text": "\r\n".join(sample)}]})
+    for stale in (2, 3):
+        message("textDocument/didChange", {"textDocument": dict(uri=uri, version=stale),
+                "contentChanges": [{"text": "task main() -> i64 { give false; }"}]})
+    char = len(sample[7].split("show item")[0].encode("utf-16-le")) // 2 + 5
+    selected = {"textDocument": ident, "position": {"line": 7, "character": char}}
+    message("textDocument/references", dict(selected, context={"includeDeclaration": True}), 7)
+    message("textDocument/references", dict(selected, context={"includeDeclaration": False}), 8)
+    message("textDocument/prepareRename", selected, 9)
+    message("textDocument/rename", dict(selected, newName="counter"), 10)
+    message("textDocument/definition", selected, 11)
+    # This would still type check, but Count in the lambda would refer to the local.
+    for number, name in enumerate(("Count", "p", "bad name", "when"), 12):
+        message("textDocument/rename", dict(selected, newName=name), number)
+    message("textDocument/prepareRename", dict(selected, position={"line": 7, "character": char + 9}), 16)
+    message("textDocument/rename", dict(selected, position={"line": 2, "character": 13},
+                                        newName="input_value"), 17)
+    message("textDocument/rename", dict(selected, position={"line": 12, "character": 12},
+                                        newName="amount"), 18)
+    message("textDocument/definition", dict(selected, position={"line": 7, "character": char + 9}), 19)
+    message("textDocument/hover", selected, 20)
+    # A late type error after semantic resolution invalidates all links.
+    sample[-2] = "    give true;"
+    message("textDocument/didChange", {"textDocument": dict(uri=uri, version=4),
+            "contentChanges": [{"text": "\r\n".join(sample)}]})
+    message("textDocument/prepareRename", selected, 21)
+    fmt = dict(textDocument=ident, options={"tabSize": 4, "insertSpaces": True})
+    for number, content in enumerate([
+        'task main() -> i64 {\r\n\tshow "🌍";  \r\n    give 0;\r\n}',
+        'task main() -> i64 {\r\n    show "🌍";\r\n    give 0;\r\n}\r\n',
+        'task main() -> i64 {\n show "unfinished',
+    ], 22):
+        message("textDocument/didChange", {"textDocument": dict(uri=uri, version=number),
+                "contentChanges": [{"text": content}]})
+        message("textDocument/formatting", fmt, number)
+    broken = ['use values;', 'task main() -> i64 { show "values::answer']
+    message("textDocument/didChange", {"textDocument": dict(uri=uri, version=25),
+            "contentChanges": [{"text": "\n".join(broken)}]})
+    probe(39, position_in(broken, 1, len(broken[1])))
     message("textDocument/didClose", {"textDocument": ident})
     message("shutdown", number=6)
     message("exit")
     result = run("lsp", data=bytes(data))
     assert not result.stderr, result
     responses = {}
+    rejected = {}
     diagnostics = []
     rest = result.stdout
     while rest:
@@ -70,7 +156,9 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         size = int(header.partition(b":")[2])
         msg = json.loads(rest[:size])
         rest = rest[size:]
-        if "id" in msg:
+        if "error" in msg:
+            rejected[msg["id"]] = msg["error"]
+        elif "id" in msg:
             responses[msg["id"]] = msg["result"]
         else:
             diagnostics.append(msg["params"]["diagnostics"])
@@ -78,6 +166,37 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     assert "Return the answer." in responses[3]["contents"]
     assert responses[4]["uri"] == dep.as_uri()
     assert responses[5][0]["name"] == "main"
+    assert responses[1]["capabilities"]["referencesProvider"]
+    assert responses[1]["capabilities"]["renameProvider"]["prepareProvider"]
+    for base in (30, 33, 39, 42):
+        assert responses[base] == [], (base, responses[base])
+        assert responses[base + 1] is None and responses[base + 2] is None, base
+    assert responses[36] == responses[2] and responses[37] == responses[3] and responses[38] == responses[4]
+    assert all(not d for d in diagnostics[:3]), diagnostics
+    diagnostics = diagnostics[3:]
+    assert not diagnostics[2], diagnostics
+    assert [s["range"]["start"]["line"] for s in responses[7]] == [6, 7, 8]
+    assert responses[8] == responses[7][1:]
+    assert responses[9] == responses[7][1]["range"]
+    assert responses[9]["start"]["character"] == char
+    change, = responses[10]["documentChanges"]
+    assert change["textDocument"] == {"uri": uri, "version": 3}
+    assert change["edits"] == [dict(range=s["range"], newText="counter") for s in responses[7]]
+    assert responses[11] == responses[7][0]
+    assert set(rejected) == {12, 13, 14, 15}, rejected
+    assert responses[16] is None
+    param_edits = responses[17]["documentChanges"][0]["edits"]
+    assert [s["range"]["start"]["line"] for s in param_edits] == [2, 2]
+    arm_edits = responses[18]["documentChanges"][0]["edits"]
+    assert [s["range"]["start"]["line"] for s in arm_edits] == [12, 12]
+    assert responses[19] is None
+    assert responses[20]["contents"]["value"] == "bind item"
+    assert responses[21] is None and diagnostics[3][0]["code"] == "E301"
+    assert responses[1]["capabilities"]["documentFormattingProvider"]
+    assert [edit["newText"] for edit in responses[22]] == ["    ", "", "\r\n"], responses[22]
+    assert responses[22][1]["range"] == {
+        "start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 13}}
+    assert responses[23] == responses[24] == []
     assert not diagnostics[0] and not diagnostics[-1]
     error = diagnostics[1][0]
     assert error["code"] == "E302", error

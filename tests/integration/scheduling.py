@@ -167,6 +167,84 @@ task main() -> i64 {
     for mode in ("c", "larprog"):
         run(cancellation, "128", mode)
 
+    # Do not let the main thread claim a result until the workers resolve
+    # the cycle themselves. A main-thread join would mask a deadlock.
+    join_cycles = """
+use std.async;
+use std.thread;
+use std.channel;
+task attempt(id: i64) -> i64 {
+    match async::await(async::future(thread::Thread(id))) {
+        Err(msg) { give 41; }
+        Ok(n) { give n + 1; }
+    }
+}
+task peer(inbox: i64) -> i64 {
+    match channel::receive(channel::Channel(inbox)) {
+        Ok(id) { give attempt(id); }
+        Err(msg) { give -1; }
+    }
+}
+task middle(id: i64) -> i64 {
+    match async::spawn(attempt, id) {
+        Err(msg) { give -2; }
+        Ok(child) { give attempt(child.worker.id); }
+    }
+}
+task outer(inbox: i64) -> i64 {
+    match channel::receive(channel::Channel(inbox)) {
+        Err(msg) { give -3; }
+        Ok(id) { give middle(id); }
+    }
+}
+task start(pool: bool, inbox: i64) -> Result[thread::Thread, text] {
+    when !pool { give thread::spawn(peer, inbox); }
+    bind job = async::spawn(peer, inbox)?;
+    give Ok(job.worker);
+}
+task finished(t: thread::Thread) -> bool {
+    match thread::ready(t) { Ok(b) { give b; } Err(msg) { give false; } }
+}
+task test() -> Result[i64, text] {
+    bind a = channel::bounded(1)?;
+    bind b = channel::bounded(1)?;
+    bind root = async::spawn(outer, a.id)?;
+    bind sent = channel::send(a, root.worker.id)?;
+    cycle !async::poll(root)? {}
+    when async::await(root)? != 42 { give Err("ancestor join"); }
+    vary i = 0;
+    cycle i < 32 {
+        bind x = start(i % 2 == 0, a.id)?;
+        bind y = start(i % 4 < 2, b.id)?;
+        bind left = channel::send(a, y.id)?;
+        bind right = channel::send(b, x.id)?;
+        cycle true {
+            when finished(x) {
+                when thread::join(x)? != 42 { give Err("left result"); }
+                break;
+            }
+            when finished(y) {
+                when thread::join(y)? != 42 { give Err("right result"); }
+                break;
+            }
+        }
+        match thread::join(x) { Ok(n) { give Err("left stale handle"); } Err(msg) {} }
+        match thread::join(y) { Ok(n) { give Err("right stale handle"); } Err(msg) {} }
+        i <- i + 1;
+    }
+    bind ac = channel::close(a)?;
+    bind bc = channel::close(b)?;
+    bind ar = channel::release(a)?;
+    bind br = channel::release(b)?;
+    give Ok(i);
+}
+task main() -> i64 {
+    match test() { Ok(n) { show n; give 0; } Err(msg) { show msg; give 1; } }
+}
+"""
+    for mode in ("c", "larprog"):
+        run(join_cycles, "32", mode)
+
     permits = """
 use std.async;
 use std.sync;

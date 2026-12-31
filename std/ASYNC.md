@@ -4,8 +4,17 @@ Use `async::spawn(worker, n)?` to queue a small computation on a pool of four
 workers. Pass a named task with signature `(i64) -> i64`. A submission made
 inside a pool job executes inline so joining a child does not require another
 free worker. Each job has a separate mutex owner identity. Always collect the
-result once. Waiting for unrelated jobs inside the same pool can deadlock
-when all workers block.
+result once.
+
+The runtime rejects a `thread::join` or `async::await` that would close a
+cycle of synchronous waits. This includes mixed chains of dedicated threads
+and pool jobs, and a child awaiting its inline caller. The rejected call
+returns `Err` without claiming or consuming the target. An existing waiter
+retains its claim. Polling does not establish a dependency.
+
+This check covers joins and inline calls. Blocking on channels, mutexes,
+semaphores or I/O can still deadlock. A pool can also starve if all workers
+wait for jobs that have not yet started.
 
 [This example](../examples/scheduled.larp) sends a value across a bounded
 `std.channel` queue. Multiple producers and consumers may share the channel
