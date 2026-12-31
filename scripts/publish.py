@@ -8,13 +8,16 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 try:
     import tomllib
 except ImportError:
     tomllib = None
 
-VERSION = r"(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,9})){2}"
+# larc launches Python with -I. Import only from the installed tools directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from registry import version_key
 
 
 def package(driver):
@@ -41,15 +44,20 @@ def package(driver):
         raise ValueError("only libraries can be published")
     if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]{0,79}", name):
         raise ValueError("invalid package name")
-    if not re.fullmatch(VERSION, version) or max(map(int, version.split("."))) > 2147483647:
-        raise ValueError("expected a stable version")
+    version_key(version)
     # A release must never override the consuming application's registry.
     manifest = f'[package]\nname = "{name}"\nversion = "{version}"\nkind = "lib"\n\n[dependencies]\n'
     for alias, value in sorted(spec.get("dependencies", {}).items()):
         if "/" in value or "\\" in value or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", alias):
             raise ValueError("only registry dependencies can be published")
-        if not re.fullmatch(r"(?:[a-zA-Z_][a-zA-Z0-9_-]*@)?[0-9.*=<>^~ ]+", value):
+        # A plain local filename may contain letters. Check every version
+        # operand rather than relying on an allowlist of label characters.
+        requirement = value.partition("@")[2] if "@" in value else value
+        if not requirement or (requirement[0] not in "*=<>^~" and "@" not in value and " " in requirement):
             raise ValueError("only registry dependencies can be published")
+        for clause in requirement.split():
+            if clause != "*":
+                version_key(clause.lstrip("=<>^~"))
         manifest += f"{alias} = {json.dumps(value)}\n"
     source = Path("src/lib.larp")
     if source.is_symlink() or source.resolve().parent != Path.cwd() / "src":
@@ -63,10 +71,10 @@ def package(driver):
 def updated(raw, version, files):
     rows = {}
     for line in raw.decode("ascii").splitlines():
-        if not re.fullmatch(VERSION + r" [0-9a-f]{64} [0-9a-f]{64}", line):
+        if not re.fullmatch(r"[^ ]+ [0-9a-f]{64} [0-9a-f]{64}", line):
             raise ValueError("invalid registry index")
         key = line.split()[0]
-        if key in rows or max(map(int, key.split("."))) > 2147483647:
+        if key in rows:
             raise ValueError("invalid registry version")
         rows[key] = line
     if version in rows:
@@ -74,8 +82,11 @@ def updated(raw, version, files):
     if len(rows) >= 256:
         raise ValueError("registry index full")
     rows[version] = version + " " + " ".join(sha256(data).hexdigest() for data in files.values())
-    order = sorted(rows, key=lambda x: tuple(map(int, x.split("."))), reverse=True)
-    return "".join(rows[v] + "\n" for v in order).encode()
+    order = sorted(rows, key=version_key, reverse=True)
+    data = "".join(rows[v] + "\n" for v in order).encode()
+    if len(data) > 65536:
+        raise ValueError("registry index too large")
+    return data
 
 
 def local(root, name, version, files):

@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory(prefix="lar registry ", dir=".") as scratch:
     saved = manifest.read_bytes()
     run("add", "escape@*", fail="cannot depend on local paths")
     run("add", "loop@*", fail="cycle")
-    run("add", "bad", "other-lib@^01.0.0", fail="invalid stable version")
+    run("add", "bad", "other-lib@^01.0.0", fail="invalid version")
     assert manifest.read_bytes() == saved and lock.read_bytes() == pinned
     run("add", "fallback@^1.0.0")
     assert b"fallback@1.0.0" in lock.read_bytes()
@@ -169,3 +169,40 @@ with tempfile.TemporaryDirectory(prefix="lar registry ", dir=".") as scratch:
     run("lock", fail="requires HTTPS")
     project("../registry", 'shared = "*"')
     run("check", "--locked", fail="registry changed")
+
+    # Check the Python indexer's order independently of the self-hosted
+    # resolver. Feed larc an ascending index to force its own comparisons.
+    labels = ["0.0.3-rc.1", "0.0.3", "1.0.0-0", "1.0.0-9", "1.0.0-10",
+              "1.0.0-123456789012345678901234567890", "1.0.0-Alpha-X",
+              "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta",
+              "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1",
+              "1.0.0", "1.1.0-rc.1"]
+    for version in labels:
+        library("preview", version, "pub task n() -> i64 { give 42; }")
+    refresh()
+    index = repo / "preview/index.txt"
+    rows = index.read_text().splitlines()
+    assert [row.split()[0] for row in rows] == labels[::-1]
+    index.write_bytes(("\n".join(rows[::-1]) + "\n").encode())
+    for older, newer in zip(labels[2:14], labels[3:15]):
+        project("../registry", f'preview = ">=1.0.0-0 <{newer}"')
+        run("update")
+        assert f"preview@{older}|" in lock.read_text(), (older, newer, lock.read_text())
+    for spec, expected in [("*", "1.0.0"), ("^1.0.0", "1.0.0"),
+                           ("^1.0.0-beta", "1.0.0"), ("^0.0.3-rc.1", "0.0.3"),
+                           ("~1.0.0-alpha <1.0.0", "1.0.0-rc.1"),
+                           ("1.1.0-rc.1", "1.1.0-rc.1")]:
+        project("../registry", f'preview = "{spec}"')
+        run("update")
+        assert f"preview@{expected}|" in lock.read_text(), spec
+    source.write_text("use preview; task main() -> i64 { show preview::n(); give 0; }")
+    assert run("run", "--locked", "--offline") == "42\n"
+    pinned = lock.read_bytes()
+    project("../registry", 'preview = "*"')
+    run("check", "--locked", fail="stale")
+    project("../registry", 'one = "preview@1.1.0-rc.1"\ntwo = "preview@*"')
+    run("lock", fail="version conflict")
+    for suffix in ("", "01", ".a", "x..y", "x.", "a_b", "α", "rc+build", "a" * 250):
+        project("../registry", f'preview = "1.0.0-{suffix}"')
+        run("lock", fail="invalid version")
+    assert lock.read_bytes() == pinned

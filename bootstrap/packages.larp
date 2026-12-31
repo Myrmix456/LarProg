@@ -65,11 +65,22 @@ task valid_name(s: text, package: bool) -> bool {
     give true;
 }
 
-task valid_version(s: text) -> bool {
+// Recognize the shape before validation so malformed release labels cannot
+// silently turn into local dependencies. A slash denotes an explicit path.
+task version_like(s: text) -> bool {
     vary dots = 0;
     vary digits = 0;
     vary i = 0;
     cycle i < len(s) {
+        when s[i] == 45 {
+            when dots != 2 { give false; }
+            when digits == 0 { give false; }
+            cycle i < len(s) {
+                when s[i] == 47 { give false; }
+                i <- i + 1;
+            }
+            give true;
+        }
         when s[i] == 46 {
             when digits == 0 { give false; }
             dots <- dots + 1;
@@ -185,7 +196,8 @@ task parse(data: text, edges: mut []Edge) -> Result[Meta, text] {
         }
     }
     when !valid_name(name, true) { give Err("invalid package name"); }
-    when !valid_version(version) { give Err("expected a version like 0.1.0"); }
+    when version == "" { give Err("expected a version like 0.1.0"); }
+    bind parsed = sem::parse(version)?;
     when kind != "lib" { when kind != "bin" { give Err("kind must be bin or lib"); } }
     give Ok(Meta(name, version, kind == "lib", count, registry));
 }
@@ -272,7 +284,7 @@ task normalize(path: text) -> text {
 task requirement(edge: Edge, prefix: text, parent: i64, external: bool) -> Result[Need, text] {
     bind value = edge.path;
     bind first = value[0];
-    vary remote = valid_version(value);
+    vary remote = version_like(value);
     when first == 42 { remote <- true; }
     when first == 61 { remote <- true; }
     when first == 94 { remote <- true; }
@@ -296,7 +308,7 @@ task requirement(edge: Edge, prefix: text, parent: i64, external: bool) -> Resul
     }
     when remote {
         when !valid_name(name, true) { give Err("invalid registry package name " + name); }
-        bind checked = sem::matches(sem::Version(0, 0, 0), range)?;
+        bind checked = sem::matches(sem::Version(0, 0, 0, ""), range)?;
         give Ok(Need(parent, edge.alias, "", name, range));
     }
     when external { give Err("registry packages cannot depend on local paths"); }

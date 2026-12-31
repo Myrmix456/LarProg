@@ -65,11 +65,21 @@ control. A fresh checkout can populate it with `larc check --locked`.
 | `codec = "~1.2.3"` | At least 1.2.3 and below 1.3.0 |
 | `codec = ">=1.2.0 <1.7.0"` | Intersection of the two comparisons |
 | `codec = "*"` | Any stable version |
+| `codec = ">=1.2.3-beta.2 <1.2.3"` | Previews of 1.2.3 from beta.2 through the last release candidate |
 | `codec = "fast-codec@^1.0.0"` | Import package `fast-codec` as `codec` |
 | `codec = "../vendor/codec"` | A path relative to the declaring manifest |
 
 Use three decimal components from 0 to 2,147,483,647 without leading zeros.
-Prerelease labels and build metadata are unsupported. Comparisons accept
+An optional prerelease suffix begins with a hyphen. Separate nonempty
+identifiers with dots. Use ASCII letters, digits and hyphens. Numeric
+identifiers cannot have leading zeros. Compare them numerically, before
+alphanumeric identifiers, which sort by ASCII. After an equal prefix the
+shorter list sorts first. A stable release sorts above all previews of its
+core version. Each dependency range must explicitly mention a preview
+of that same major, minor and patch to allow it. For example, `^1.2.3-rc.1`
+allows 1.2.3-rc.2 and 1.3.0 but excludes 1.3.0-rc.1.
+The entire version is limited to 255 bytes. Build metadata with `+` is
+unsupported. Comparisons accept
 `<`, `<=`, `>`, `>=` and `=`. Separate comparisons with spaces. Use
 `larc add codec "fast-codec@^1.0.0"` for an explicit alias. Quote ranges in
 shells. Prefix version-like local filenames with `./`.
@@ -146,7 +156,7 @@ larc publish ../repo
 
 The [publisher](../scripts/publish.py) calls `larc check .`, which can resolve
 dependencies and refresh the lock even during a dry run. A release contains
-only a normalized `Lar.toml` and `src/lib.larp`. Declare a stable version and
+only a normalized `Lar.toml` and `src/lib.larp`. Declare a release or prerelease version and
 use registry dependencies. Local paths are rejected. The consumer chooses
 the registry, so the publisher removes the library's own registry setting.
 Choose a new version for each release.

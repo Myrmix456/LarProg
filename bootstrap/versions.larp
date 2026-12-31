@@ -1,16 +1,58 @@
-// Stable releases have three numeric components. Parse once for comparison,
-// so 1.10.0 sorts after 1.9.9 on every host.
-pub record Version { major: i64; minor: i64; patch: i64; }
+// An empty prerelease denotes a stable release. Numeric identifiers in the
+// suffix can exceed machine integers, so retain their canonical spelling.
+pub record Version { major: i64; minor: i64; patch: i64; pre: text; }
+
+task numeric(c: i64) -> bool {
+    when c < 48 { give false; }
+    give c <= 57;
+}
+
+task valid_suffix(s: text) -> bool {
+    vary start = 0;
+    vary i = 0;
+    vary number = true;
+    cycle i <= len(s) {
+        vary end = i == len(s);
+        when !end { end <- s[i] == 46; }
+        when end {
+            when start == i { give false; }
+            when number {
+                when i - start > 1 { when s[start] == 48 { give false; } }
+            }
+            start <- i + 1;
+            number <- true;
+        } else {
+            bind c = s[i];
+            when !numeric(c) {
+                number <- false;
+                vary ok = c == 45;
+                when c >= 65 { when c <= 90 { ok <- true; } }
+                when c >= 97 { when c <= 122 { ok <- true; } }
+                when !ok { give false; }
+            }
+        }
+        i <- i + 1;
+    }
+    give true;
+}
 
 pub task parse(value: text) -> Result[Version, text] {
     vary parts = [0, 0, 0];
     vary part = 0;
     vary digits = 0;
     vary i = 0;
-    bind error = "invalid stable version " + value;
-    cycle i < len(value) {
+    bind error = "invalid version " + value;
+    // A version occupies one registry directory component.
+    when bytes(value) > 255 { give Err(error); }
+    vary limit = len(value);
+    vary pre = "";
+    cycle i < limit {
         bind c = value[i];
-        when c == 46 {
+        when c == 45 {
+            pre <- value[i + 1:];
+            when !valid_suffix(pre) { give Err(error); }
+            limit <- i;
+        } else { when c == 46 {
             when part == 2 { give Err(error); }
             when digits == 0 { give Err(error); }
             digits <- 0;
@@ -22,22 +64,82 @@ pub task parse(value: text) -> Result[Version, text] {
             parts[part] <- parts[part] * 10 + c - 48;
             when parts[part] > 2147483647 { give Err(error); }
             digits <- digits + 1;
-        }
+        } }
         i <- i + 1;
     }
     when part != 2 { give Err(error); }
     when digits == 0 { give Err(error); }
-    give Ok(Version(parts[0], parts[1], parts[2]));
+    give Ok(Version(parts[0], parts[1], parts[2], pre));
+}
+
+record Identifier { end: i64; number: bool; }
+
+task identifier(s: text, start: i64) -> Identifier {
+    vary i = start;
+    vary number = true;
+    cycle i < len(s) {
+        when s[i] == 46 { give Identifier(i, number); }
+        when !numeric(s[i]) { number <- false; }
+        i <- i + 1;
+    }
+    give Identifier(i, number);
+}
+
+task suffix_order(a: text, b: text) -> i64 {
+    when a == b { give 0; }
+    when a == "" { give 1; }
+    when b == "" { give -1; }
+    vary i = 0;
+    cycle i < len(a) {
+        when i >= len(b) { give 1; }
+        bind x = identifier(a, i);
+        bind y = identifier(b, i);
+        when x.number != y.number {
+            when x.number { give -1; }
+            give 1;
+        }
+        when x.number { when x.end != y.end { give x.end - y.end; } }
+        cycle i < x.end {
+            when i == y.end { give 1; }
+            when a[i] != b[i] { give a[i] - b[i]; }
+            i <- i + 1;
+        }
+        when i < y.end { give -1; }
+        i <- i + 1;
+    }
+    give -1;
 }
 
 pub task compare(a: Version, b: Version) -> i64 {
     when a.major != b.major { give a.major - b.major; }
     when a.minor != b.minor { give a.minor - b.minor; }
-    give a.patch - b.patch;
+    when a.patch != b.patch { give a.patch - b.patch; }
+    give suffix_order(a.pre, b.pre);
 }
 
-task clause(v: Version, spec: text) -> Result[bool, text] {
-    when spec == "*" { give Ok(true); }
+task permits(v: Version, base: Version, c: i64, n: i64) -> bool {
+    bind diff = compare(v, base);
+    when c == 60 { when n == 2 { give diff <= 0; } give diff < 0; }
+    when c == 62 { when n == 2 { give diff >= 0; } give diff > 0; }
+    when diff < 0 { give false; }
+    when c == 94 {
+        when base.major > 0 { give v.major == base.major; }
+        when v.major != 0 { give false; }
+        when base.minor > 0 { give v.minor == base.minor; }
+        when v.minor != 0 { give false; }
+        give v.patch == base.patch;
+    }
+    when c == 126 {
+        when v.major != base.major { give false; }
+        give v.minor == base.minor;
+    }
+    give diff == 0;
+}
+
+record Match { accepts: bool; preview: bool; }
+
+task clause(v: Version, spec: text) -> Result[Match, text] {
+    when spec == "*" { give Ok(Match(true, false)); }
     vary n = 0;
     bind c = spec[0];
     when c == 61 { n <- 1; }
@@ -54,20 +156,11 @@ task clause(v: Version, spec: text) -> Result[bool, text] {
         }
     }
     bind base = parse(spec[n:])?;
-    bind diff = compare(v, base);
-    when c == 60 { when n == 2 { give Ok(diff <= 0); } give Ok(diff < 0); }
-    when c == 62 { when n == 2 { give Ok(diff >= 0); } give Ok(diff > 0); }
-    when diff < 0 { give Ok(false); }
-    when c == 94 {
-        when base.major > 0 { give Ok(v.major == base.major); }
-        when v.major != 0 { give Ok(false); }
-        when base.minor > 0 { give Ok(v.minor == base.minor); }
-    }
-    when c == 126 {
-        when v.major != base.major { give Ok(false); }
-        give Ok(v.minor == base.minor);
-    }
-    give Ok(diff == 0);
+    vary preview = base.pre != "";
+    when v.major != base.major { preview <- false; }
+    when v.minor != base.minor { preview <- false; }
+    when v.patch != base.patch { preview <- false; }
+    give Ok(Match(permits(v, base, c, n), preview));
 }
 
 // Intersect space-separated comparisons. Validate every part even if
@@ -76,6 +169,7 @@ pub task matches(v: Version, range: text) -> Result[bool, text] {
     vary i = 0;
     vary any = false;
     vary ok = true;
+    vary allowed = v.pre == "";
     cycle i < len(range) {
         when range[i] == 32 { i <- i + 1; }
         else {
@@ -88,11 +182,14 @@ pub task matches(v: Version, range: text) -> Result[bool, text] {
                     else { j <- j + 1; }
                 }
             }
-            when !clause(v, range[i:j])? { ok <- false; }
+            bind result = clause(v, range[i:j])?;
+            when !result.accepts { ok <- false; }
+            when result.preview { allowed <- true; }
             any <- true;
             i <- j;
         }
     }
     when !any { give Err("missing version requirement"); }
+    when !allowed { give Ok(false); }
     give Ok(ok);
 }

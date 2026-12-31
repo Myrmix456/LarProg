@@ -6,6 +6,29 @@ import re
 import tempfile
 
 
+def version_key(version):
+    """Same ordering as bootstrap/versions.larp, shared with the publisher."""
+    core, dash, pre = version.partition("-")
+    if len(version) > 255 or not re.fullmatch(
+            r"(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,9})){2}", core):
+        raise ValueError(f"invalid version: {version}")
+    parts = tuple(map(int, core.split(".")))
+    if max(parts) > 2147483647:
+        raise ValueError(f"version component overflow: {version}")
+    labels = []
+    if dash:
+        for label in pre.split("."):
+            if not re.fullmatch(r"[a-zA-Z0-9-]+", label):
+                raise ValueError(f"invalid prerelease identifier: {version}")
+            if label.isdigit():
+                if label.startswith("0") and len(label) > 1:
+                    raise ValueError(f"invalid numeric identifier: {version}")
+                labels.append((0, int(label)))
+            else:
+                labels.append((1, label))
+    return parts, not dash, tuple(labels)
+
+
 def artifact(path, limit):
     data = path.read_bytes()
     if len(data) > limit or b"\0" in data:
@@ -21,17 +44,16 @@ def index(folder):
     for path in folder.iterdir():
         if not path.is_dir() or path.name.startswith("."):
             continue
-        if not re.fullmatch(r"(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,9})){2}", path.name):
-            raise ValueError(f"{path}: invalid stable version")
-        version = tuple(map(int, path.name.split(".")))
-        if max(version) > 2147483647:
-            raise ValueError(f"{path}: version component overflow")
+        version = version_key(path.name)
         manifest = artifact(path / "Lar.toml", 16384)
         source = artifact(path / "src/lib.larp", 4 * 1024 * 1024)
         releases.append((version, f"{path.name} {manifest} {source}\n"))
     if not 1 <= len(releases) <= 256:
         raise ValueError(f"{folder}: expected 1 to 256 releases")
-    return "".join(row for _, row in sorted(releases, reverse=True)).encode()
+    data = "".join(row for _, row in sorted(releases, reverse=True)).encode()
+    if len(data) > 65536:
+        raise ValueError(f"{folder}: registry index too large")
+    return data
 
 
 def main():

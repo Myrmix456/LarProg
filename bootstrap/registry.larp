@@ -154,7 +154,7 @@ task index_data(settings: Settings, name: text, indexes: mut []Index) -> Result[
 
 pub task candidates(settings: Settings, name: text, pinned: Release, indexes: mut []Index, list: mut []Release) -> Result[i64, text] {
     bind data = index_data(settings, name, indexes)?;
-    vary order = heap[sem::Version](len(list));
+    vary order = heap[sem::Version](len(list), sem::Version(0, 0, 0, ""));
     vary rows = heap[text](len(list), "");
     bind total = lines(data, edit(rows))?;
     vary count = 0;

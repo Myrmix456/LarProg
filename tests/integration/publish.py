@@ -72,6 +72,20 @@ with tempfile.TemporaryDirectory(dir=".") as scratch, ThreadingHTTPServer(("127.
         manifest.write_bytes(manifest.read_bytes().replace(b"0.1.0", b"0.1.1"))
         run(lib, "publish", base)
         assert writes[2::3] == ["/answers/index.txt"] * 2
+        # Local and HTTP publication must agree on numeric identifier order.
+        run(lib, "publish", "../repo")
+        for label in ("rc.2", "rc.11", "beta-1"):
+            manifest.write_text(f'[package]\nname = "answers"\nversion = "0.1.2-{label}"\n'
+                                'kind = "lib"\n[dependencies]\n')
+            run(lib, "publish", base)
+            run(lib, "publish", "../repo")
+        assert store["/answers/index.txt"] == (work / "repo/answers/index.txt").read_bytes()
+        assert [row.split()[0] for row in store["/answers/index.txt"].splitlines()] == [
+            b"0.1.2-rc.11", b"0.1.2-rc.2", b"0.1.2-beta-1", b"0.1.1", b"0.1.0"]
+        before = store.copy()
+        manifest.write_text(manifest.read_text().replace("beta-1", "rc.01"))
+        run(lib, "publish", base, error=True)
+        assert store == before
         run(work, "new", "consumer")
         app = work / "consumer"
         (app / "Lar.toml").write_text(f'[package]\nname = "app"\nversion = "1.0.0"\nkind = "bin"\n'
@@ -80,6 +94,22 @@ with tempfile.TemporaryDirectory(dir=".") as scratch, ThreadingHTTPServer(("127.
         run(app, "check")
         assert "answers@0.1.1" in (app / "Lar.lock").read_text()
         run(app, "publish", base, error=True)
+        # Publish a consumer library with a prerelease requirement. Its
+        # transitive release must be pinned and usable offline by the app.
+        run(work, "new", "bridge", "--lib")
+        bridge = work / "bridge"
+        (bridge / "Lar.toml").write_text(
+            f'[package]\nname = "bridge"\nversion = "1.0.0-rc.1"\nkind = "lib"\n'
+            f'registry = "{base}"\n[dependencies]\nanswers = ">=0.1.2-rc.2 <0.1.2"\n')
+        (bridge / "src/lib.larp").write_text(
+            "use answers; pub task answer() -> i64 { give answers::answer(); }")
+        run(bridge, "publish", base)
+        (app / "Lar.toml").write_text(
+            f'[package]\nname = "app"\nversion = "1.0.0"\nkind = "bin"\n'
+            f'registry = "{base}"\n[dependencies]\nbridge = "1.0.0-rc.1"\n')
+        (app / "src/main.larp").write_text("use bridge; task main() -> i64 { show bridge::answer(); give 0; }")
+        run(app, "update")
+        assert "answers@0.1.2-rc.11|" in (app / "Lar.lock").read_text()
     finally:
         server.shutdown()
         thread.join()
