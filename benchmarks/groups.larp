@@ -1,0 +1,39 @@
+use std.async;
+use std.sync;
+task add_one(id: i64) -> i64 {
+    match sync::add(sync::Mutex(id), 1) {
+        Ok(v) { give v; }
+        Err(msg) { give -1; }
+    }
+}
+task batch(id: i64) -> Result[async::Group, text] {
+    bind group = async::group()?;
+    defer async::finish(group);
+    vary i = 0;
+    cycle i < 64 {
+        bind job = async::spawn_in(add_one, id, group)?;
+        i <- i + 1;
+    }
+    give Ok(group);
+}
+task test(rounds: i64) -> Result[i64, text] {
+    bind counter = sync::mutex(0)?;
+    defer sync::close(counter);
+    vary i = 0;
+    cycle i < rounds {
+        bind stale = batch(counter.id)?;
+        match async::finish(stale) {
+            Ok(n) { give Err("double finish"); }
+            Err(msg) {}
+        }
+        i <- i + 1;
+        when sync::load(counter)? != i * 64 { give Err("wrong count"); }
+    }
+    give sync::load(counter);
+}
+task main() -> i64 {
+    match test(read()) {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}

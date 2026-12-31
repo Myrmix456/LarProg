@@ -75,13 +75,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Enable SDL2, WebAssembly and RISC-V execution on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user lld libsdl2-2.0-0
+          command -v qemu-riscv64
+          command -v ld.lld
+          command -v wasm-ld
+          command -v node
+          python -c "from ctypes.util import find_library; assert find_library('SDL2-2.0')"
       - name: Configure Linux with sanitizers
         if: matrix.os == 'ubuntu-24.04'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-user lld
-          command -v qemu-riscv64
-          command -v ld.lld
           cmake -S . -B build -DCMAKE_C_COMPILER=clang -DLP_CC=/usr/bin/clang -DSANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
       - name: Configure native AArch64 Linux
         if: matrix.os == 'ubuntu-24.04-arm'
@@ -113,6 +119,7 @@ jobs:
           driver=build/compiler/larc
           if [[ "$RUNNER_OS" == Windows ]]; then driver=build/compiler/Release/larc.exe; fi
           echo "### Application benchmarks" | tee -a "$GITHUB_STEP_SUMMARY"
+          python benchmarks/groups.py "$driver" --groups 25000 | tee build/groups.json
           python benchmarks/features.py "$driver" --runs 7 | tee -a "$GITHUB_STEP_SUMMARY"
           python benchmarks/sizes.py "$driver" --output build/sizes.json | tee -a "$GITHUB_STEP_SUMMARY"
           echo "### Dot products" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -126,6 +133,7 @@ jobs:
           path: |
             build/sizes*.json
             build/sparse.json
+            build/groups.json
           if-no-files-found: error
       - name: Compare both generations in two independent trees
         run: cmake --build build --config ${{ matrix.config }} --target stage4

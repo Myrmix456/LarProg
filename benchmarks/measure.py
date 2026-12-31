@@ -30,7 +30,13 @@ def measure(command, data, cwd, timeout=60):
         start = time.perf_counter_ns()
         with sp.Popen(command, cwd=cwd, stdin=inp, stdout=out, stderr=err) as child:
             if os.name == "nt":
-                child.wait(timeout=timeout)
+                try:
+                    child.wait(timeout=timeout)
+                except sp.TimeoutExpired:
+                    # Popen.__exit__ otherwise waits forever for a hung sample.
+                    child.kill()
+                    child.wait()
+                    raise
                 elapsed = time.perf_counter_ns() - start
                 counters = Counters()
                 ticks = [ct.c_uint64() for _ in range(4)]

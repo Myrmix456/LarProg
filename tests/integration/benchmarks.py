@@ -22,6 +22,24 @@ for count in range(1, 8):
 
 with tempfile.TemporaryDirectory(dir=".") as scratch:
     work = Path(scratch).resolve()
+    groups = runner.with_name("groups.py")
+    report = json.loads(sp.check_output([sys.executable, groups, larc, "--groups", "257"],
+                                        cwd=work, timeout=120))
+    assert report["jobs"] == 257 * 64 and report["groups"] == 257
+    assert report["peak_bytes"] > 0 and report["wall_ms"] > 0
+    assert sp.run([sys.executable, groups, larc, "--groups", "0"], cwd=work,
+                  capture_output=True, timeout=30).returncode == 2
+    if sys.platform == "win32":
+        # Run the timeout probe under a second deadline so regressions fail fast.
+        probe = """from measure import measure
+import subprocess, sys
+try:
+    measure([sys.executable, '-c', 'import time; time.sleep(60)'], b'', '.', timeout=0.2)
+except subprocess.TimeoutExpired:
+    sys.exit(0)
+sys.exit(1)
+"""
+        sp.run([sys.executable, "-c", probe], cwd=runner.parent, check=True, timeout=10)
     sizes = work / "sizes.json"
     sp.run([sys.executable, runner.with_name("sizes.py"), larc, "--runs", "1",
             "--sizes", "7", "64", "129", "--output", sizes], cwd=work,
