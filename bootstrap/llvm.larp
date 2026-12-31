@@ -133,13 +133,83 @@ task signature(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     give p;
 }
 
-// A caller may retain text returned directly, nested in an aggregate,
-// or written through a mutable view. Keep the region alive in those cases.
+// Storage reachable through a raw parameter or a foreign pointer result
+// can outlive this invocation. Follow pointer chains to the concrete layout.
+// Void erases provenance. Scalar pointees cannot hold a region reference.
+task external_region(t: []ty::Type, id: i64) -> bool {
+    vary at = id;
+    cycle t[at].tag == ty::Pointer { at <- t[at].a; }
+    when at == ty::Void { give true; }
+    give t[at].strings;
+}
+
+// A foreign destination can outlive every caller, even one with no pointer
+// parameters. Walk reverse call edges once per reachable symbol. Lambda
+// instances sharing a source node conservatively share the same summary.
+task foreign_writes(t: []ty::Type, c: []mir::Inst, keep: mut []i64) -> i64 {
+    vary head = heap(len(keep));
+    vary caller = heap(len(c));
+    vary link = heap(len(c));
+    vary queue = heap(len(keep));
+    vary count = 0;
+    vary owner = 0;
+    vary i = 1;
+    cycle i < len(c) {
+        bind row = c[i];
+        when sy::function(row.op) { owner <- row.x; }
+        // Symbol zero joins indirect calls to possible closure targets.
+        // An unrelated foreign call alone must not pin all closure users.
+        vary target = -1;
+        vary source = owner;
+        vary escapes = false;
+        when sy::either(row.op, "apply", "apply.field") { target <- 0; }
+        when row.op == "close" { source <- 0; target <- c[row.x].x; }
+        when row.op == "closure" { source <- 0; target <- c[row.y].x; }
+        when row.op == "call" {
+            target <- row.x;
+            when t[row.id].tag == ty::Pointer { escapes <- external_region(t, row.id); }
+        }
+        when target >= 0 {
+            caller[i] <- source;
+            link[i] <- head[target];
+            head[target] <- i;
+        }
+        when escapes {
+            when keep[owner] == 0 {
+                keep[owner] <- 1;
+                queue[count] <- owner;
+                count <- count + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    cycle i < count {
+        vary edge = head[queue[i]];
+        cycle edge != 0 {
+            bind parent = caller[edge];
+            when keep[parent] == 0 {
+                keep[parent] <- 1;
+                queue[count] <- parent;
+                count <- count + 1;
+            }
+            edge <- link[edge];
+        }
+        i <- i + 1;
+    }
+    give count;
+}
+
+// A caller may retain text or closure environments returned directly,
+// nested in an aggregate, or published through writable storage.
 task local_text(t: []ty::Type, c: []mir::Inst, i: i64) -> bool {
     when t[c[i].id].strings { give false; }
     vary p = i + 1;
     cycle c[p].op == "param" {
         bind item = t[c[p].id];
+        when item.tag == ty::Pointer {
+            when external_region(t, c[p].id) { give false; }
+        }
         when item.contains_fn { give false; }
         when ty::view(item.tag) {
             when t[item.a].contains_fn { give false; }
@@ -923,8 +993,18 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
     vary reduction = simd_root != 0;
     bind layouts = types(s, t);
     vary boxed = heap(len(s));
+    vary largest = 0;
+    vary foreign = false;
     vary i = 1;
     cycle i < len(c) {
+        when sy::function(c[i].op) {
+            when c[i].x > largest { largest <- c[i].x; }
+        }
+        when c[i].op == "call" {
+            when t[c[i].id].tag == ty::Pointer {
+                when external_region(t[:], c[i].id) { foreign <- true; }
+            }
+        }
         when c[i].op == "task" {
             when c[i].z == -1 { bind layout = environment(s, t[:], c, i, edit(boxed)); }
         }
@@ -932,6 +1012,9 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
         when c[i].op == "string" { bind done = literal(buf, c[i].x, i); }
         i <- i + 1;
     }
+    when !foreign { largest <- 0; }
+    vary keep = heap(largest + 1);
+    when foreign { bind marked = foreign_writes(t[:], c, edit(keep)); }
     when entry != 0 {
         when standalone {
             show "define i32 @lp_start() {";
@@ -955,6 +1038,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             previous <- 0;
             bind selected = storage::classify(s, t[:], c, i, edit(slots), edit(steps));
             when !standalone { reset <- local_text(t[:], c, i); }
+            when foreign { when keep[c[i].x] != 0 { reset <- false; } }
             reuse <- loop_heap(s, t[:], c, i);
             bind kernel = vectors::kernel(s, t[:], c, i, simd_root);
             cached <- false;
