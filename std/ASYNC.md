@@ -14,6 +14,42 @@ ID. `send` waits for space, `receive` waits for data. `try_send` and
 prevents more sends. Drain the queue and call `release` after all users finish.
 A channel holds between 1 and 16,777,216 i64 values.
 
+## Cancelling pool jobs
+
+Call `async::cancel(job)` to request cancellation. The first accepted request
+returns `Ok(true)`. Repeating a request or requesting cancellation after the
+job finished returns `Ok(false)`. Dedicated threads and consumed handles
+return `Err`. Cancellation never consumes a future. Always await it once,
+even when the request succeeds.
+
+The scheduler serializes cancellation and dispatch under one lock.
+
+- If the task is still queued, its body never runs. Polling reports ready
+  and awaiting consumes the future with `Err("task cancelled before execution")`.
+- If a worker has already taken the task, the task decides how to finish.
+  `async::cancel_requested()` returns true in the task and in inline children.
+  Release resources and return an application-defined result at a safe
+  checkpoint. Awaiting returns that result, even if the request arrived
+  after the last checkpoint.
+
+```larp
+use std.async;
+
+task count_steps(limit: i64) -> i64 {
+    vary completed = 0;
+    cycle completed < limit {
+        when async::cancel_requested() { give completed; }
+        completed <- completed + 1;
+    }
+    give completed;
+}
+```
+
+Cancellation does not interrupt blocking calls. For a worker waiting to
+receive from a channel, arrange to close the channel as part of shutdown.
+The [scheduler tests](../tests/integration/scheduling.py) cover queue
+removal, repeated requests, inline children and preserving completed results.
+
 ## Dedicated threads
 
 Use `std.async` when a worker can run independently while the caller continues
@@ -59,5 +95,21 @@ leaving `main`. Joining the original thread also consumes the result. A copied
 future becomes stale when any copy is awaited. Polling a stale handle, polling
 your own thread or polling during a join returns `Err`. The limit of 256
 unjoined dedicated threads does not apply to queued jobs submitted with
-`async::spawn`. The API has no task cancellation, coroutine
-scheduler or automatic propagation of a worker's runtime errors.
+`async::spawn`. A dedicated thread runs until its worker returns. Runtime
+errors in a worker are not converted into typed results.
+
+## Counting semaphores
+
+`sync::semaphore(initial, limit)` creates a shared handle. The limit must be
+positive and the initial free count must be between zero and the limit.
+`sync::acquire(s)` consumes one permit or blocks the calling thread.
+`sync::try_acquire(s)` returns `Ok(false)` when no permit is available.
+`sync::release(s)` grants a permit to the oldest queued waiter, or increments
+the free count. Releasing above the limit returns an error. FIFO describes
+permit assignment, not the order in which the OS resumes threads.
+
+`sync::waiting(s)` is a snapshot. Use `sync::shutdown(s)` once to invalidate
+all copies and wake unserved waiters with an error. A permit already granted
+is not revoked. Cancellation of a pool job cannot interrupt a blocking
+acquire. Keep a thread available to release or shut down the semaphore,
+especially when several jobs share a bounded pool.

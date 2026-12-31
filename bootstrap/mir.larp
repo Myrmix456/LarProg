@@ -129,7 +129,9 @@ pub task value(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64, 
         give emit(out, mode, i, id, d, 0, 0);
     }
     when sy::either(k, "unary", "binary") {
-        when ptr { give v[a]; }
+        // A projected place has the pointee's layout. Keeping the pointer
+        // type here would make array indexing expect a dynamic slice.
+        when ptr { when op == 42 { give emit(out, "indirect.ptr", i, id, v[a], 0, 0); } }
         give emit(out, k, i, id, v[a], v[b], op);
     }
     when sy::either(k, "call", "array") { give invoke(s, t, v, out, i); }

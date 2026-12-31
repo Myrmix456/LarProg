@@ -17,6 +17,14 @@
       ]
     },
     {
+      "name": "string.quoted.single.larprog",
+      "match": "'(?:\\\\.|[^'\\\\\\r\\n])'"
+    },
+    {
+      "name": "keyword.operator.larprog",
+      "match": "<<|>>|<-|->|==|!=|<=|>=|[~&^|!%*/+<>=?-]"
+    },
+    {
       "name": "keyword.control.larprog",
       "match": "\\b(?:use|pub|give|when|else|match|cycle|break|continue|unsafe|extern|export)\\b"
     },

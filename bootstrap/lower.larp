@@ -73,7 +73,9 @@ task expr(s: []sy::Info, t: []ty::Type, v: mut []i64, out: mut []mir::Inst, root
         when ptr {
             when t[s[i].ty].tag == ty::Array {
                 when !sy::either(s[i].kind, "name", "field") {
-                    when s[i].kind != "index" {
+                    // A dereferenced array already denotes the caller's
+                    // storage. Only array values need a temporary place.
+                    when !sy::either(s[i].kind, "index", "unary") {
                         value <- mir::emit(out, "materialize", i, s[i].ty, value, 0, 0);
                     }
                 }

@@ -3,6 +3,16 @@
 The default driver and checker run LarProg code. The optional C17 frontend
 continues to provide the smaller bootstrap language.
 
+## Registry resolution
+
+Aliases of a registry package share a release. Before requesting its manifest,
+the resolver tests the candidate against all currently known requirements
+for that package, including dependencies queued by other parents. A rejected
+candidate consumes no recursive search budget. A version mismatch reports
+the requesting package or local path and the alias. Requirements from a
+discarded branch do not constrain later candidates. Transport and integrity
+failures still stop resolution. A failed resolution leaves the lockfile intact.
+
 ## Frontend capacity and build reuse
 
 The [loader](../bootstrap/modules.larp) starts with 32 files, 256 KiB and
@@ -43,8 +53,13 @@ cover a damaged cache, changed sources and a transitive package edit.
 
 The checker can retire a view after its last use in the declaring block. A
 use in a loop keeps the view live until the loop exits, including back edges.
-A conditional use keeps it live through the entire conditional. Views that are
-reborrowed and deliberately unused guards keep the original lexical lifetime.
+A conditional use keeps it live through the entire conditional. When a view
+is reborrowed, its lifetime covers the final use of each descendant. An
+unused guard retains its loan until the end of its block. A mutable parameter
+requires exclusive access even when the argument is a named view. The
+checker follows immutable copies of a local address when checking calls
+and dereferences against live loans. It cannot infer the origin of a raw
+pointer returned from C.
 
 ```larp
 task main() -> i64 {
@@ -64,6 +79,10 @@ sent to workers as safe arguments. Foreign calls in `unsafe` still require an
 independent lifetime and synchronization review.
 
 ## Structural interfaces and associated types
+
+Diagnostic `E426` identifies the concrete type, the failed trait and the
+missing requirement or signature conflict. For a field mismatch it also
+reports the expected and actual types.
 
 Declare associated types before fields or methods. A bound supplies their
 concrete types in declaration order. Combine requirements with `+`.
@@ -182,9 +201,9 @@ and Windows x64. See [target checks](../tests/integration/targets.py).
 
 | Command | Result |
 |---|---|
-| `larc lsp` | Local stdio server with full-text synchronization, diagnostics, hover, completion, symbols and definition lookup |
+| `larc lsp` | Local stdio server with diagnostics, hover, completion, symbols, definitions, file-local references and checked rename |
 | `larc doc FILE.larp` | Public declarations and preceding line comments as Markdown on stdout |
-| `larc lint FILE.larp` | Compiler validation and warnings about bindings with no later textual reference |
+| `larc lint FILE.larp` | Compiler validation and warnings about bindings with no resolved uses |
 | `larc debug FILE.larp` | Console line stepping on the main thread of the entry file |
 | `larc coverage FILE.larp` | Entry-file line visit counts on stderr, program output on stdout |
 | `larc publish ROOT --dry-run` | Check a library and preview its release digests without uploading |
@@ -194,7 +213,9 @@ The debugger shares stdin with the program. It supports one active breakpoint.
 Coverage counts generated code locations and can revisit a line within a
 single expression. It does not report branch coverage. The [VS Code client](../editors/vscode)
 starts the language server. The server checks an unsaved file using a
-temporary sibling and resolves directly imported public symbols. Its editor
-index and unused-binding warnings are lexical. The full compiler performs
-type and ownership checking. Tool scripts use the Python interpreter recorded
+temporary sibling. Completion and document symbols use a lexical index.
+Local references and unused-binding warnings use the compiler's name
+resolution. Rename supports local bindings, parameters and pattern bindings.
+It rechecks the edited buffer and rejects changes that capture another name.
+Dependencies are checked from disk. Tool scripts use the Python interpreter recorded
 by CMake. See [package publication](registry.md#publishing-a-library).

@@ -29,6 +29,13 @@ pub task real(id: i64) -> bool {
     give id == F64;
 }
 
+pub task integer(id: i64) -> bool {
+    when id == 1 { give true; }
+    when id == U8 { give true; }
+    when id == U32 { give true; }
+    give id == Size;
+}
+
 pub task spelling(id: i64) -> text {
     bind names = ["f32", "f64", "u8", "u32", "usize", "char"];
     give names[id - F32];

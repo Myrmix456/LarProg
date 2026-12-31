@@ -106,6 +106,120 @@ int64_t larstd_sync(int64_t id, int64_t op, int64_t value, int64_t *out) {
   return ok;
 }
 
+// A waiter remains on its own stack until signalled under the registry lock.
+// On handoff it is unlinked first. The waiter can then return its result
+// even if shutdown has already reclaimed the semaphore.
+typedef struct Waiter {
+  struct Waiter *next, *prev;
+  int status;
+#ifdef _WIN32
+  CONDITION_VARIABLE ready;
+#else
+  pthread_cond_t ready;
+#endif
+} Waiter;
+typedef struct PermitQueue {
+  struct PermitQueue *next;
+  int64_t id, permits, limit, waiting;
+  Waiter *head, *tail;
+} PermitQueue;
+static PermitQueue *semaphores;
+
+int64_t larstd_semaphore(int64_t initial, int64_t limit) {
+  if (initial < 0 || initial > limit || limit < 1) return 0;
+  PermitQueue *s = calloc(1, sizeof *s);
+  if (!s) return 0;
+  enter();
+  int64_t id = next_id();
+  if (id) {
+    s->id = id;
+    s->permits = initial;
+    s->limit = limit;
+    s->next = semaphores;
+    semaphores = s;
+  } else free(s);
+  leave();
+  return id;
+}
+
+static void unlink_waiter(PermitQueue *s, Waiter *w) {
+  if (w->prev) w->prev->next = w->next;
+  else s->head = w->next;
+  if (w->next) w->next->prev = w->prev;
+  else s->tail = w->prev;
+  --s->waiting;
+}
+
+static void signal_waiter(PermitQueue *s, int status) {
+  Waiter *w = s->head;
+  unlink_waiter(s, w);
+  w->status = status;
+#ifdef _WIN32
+  WakeConditionVariable(&w->ready);
+#else
+  pthread_cond_signal(&w->ready);
+#endif
+}
+
+static int wait_permit(PermitQueue *s) {
+  Waiter w = {0};
+#ifdef _WIN32
+  InitializeConditionVariable(&w.ready);
+#else
+  if (pthread_cond_init(&w.ready, NULL)) return -1;
+#endif
+  w.prev = s->tail;
+  if (w.prev) w.prev->next = &w;
+  else s->head = &w;
+  s->tail = &w;
+  ++s->waiting;
+  while (!w.status) {
+#ifdef _WIN32
+    int ok = SleepConditionVariableSRW(&w.ready, &registry, INFINITE, 0) != 0;
+#else
+    int ok = pthread_cond_wait(&w.ready, &registry) == 0;
+#endif
+    if (!ok && !w.status) {
+      unlink_waiter(s, &w);
+      w.status = -1;
+    }
+  }
+#ifndef _WIN32
+  pthread_cond_destroy(&w.ready);
+#endif
+  return w.status;
+}
+
+enum { TAKE_PERMIT, TRY_PERMIT, RETURN_PERMIT, END_PERMITS, WAITING_PERMITS };
+int64_t larstd_permit(int64_t id, int64_t op) {
+  if (id <= 0) return -1;
+  enter();
+  PermitQueue **slot = &semaphores;
+  while (*slot && (*slot)->id != id) slot = &(*slot)->next;
+  PermitQueue *s = *slot;
+  int64_t result = -1;
+  if (s) {
+    if (op == TAKE_PERMIT || op == TRY_PERMIT) {
+      if (s->permits) {
+        --s->permits;
+        result = 1;
+      } else result = op == TRY_PERMIT ? 0 : wait_permit(s);
+    } else if (op == RETURN_PERMIT) {
+      if (s->head) signal_waiter(s, 1);
+      else if (s->permits < s->limit) ++s->permits;
+      else { leave(); return -2; }
+      result = 1;
+    } else if (op == END_PERMITS) {
+      *slot = s->next;
+      while (s->head) signal_waiter(s, -1);
+      free(s);
+      result = 1;
+    } else if (op == WAITING_PERMITS) result = s->waiting;
+  }
+  leave();
+  return result;
+}
+
 // Bounded MPMC channels. No caller retains a pointer across a wait without
 // a waiter reference. Closing wakes both sides and permits draining the queue.
 typedef struct Channel {

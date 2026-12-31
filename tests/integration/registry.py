@@ -145,6 +145,9 @@ with tempfile.TemporaryDirectory(prefix="lar registry ", dir=".") as scratch:
             assert requests == []
             run("add", "b@^1.0.0")
             assert "/shared/index.txt" in requests
+            # b already excludes 2.x while trying a@1.1.0. Backtrack
+            # before requesting that impossible release's manifest.
+            assert "/shared/2.0.0/Lar.toml" not in requests, requests
             assert "/shared/1.12.0/src/lib.larp" in requests
             assert not any(p.endswith("/src/lib.larp") and "/1.1.0/" in p for p in requests)
             requests.clear()
@@ -156,6 +159,12 @@ with tempfile.TemporaryDirectory(prefix="lar registry ", dir=".") as scratch:
         finally:
             server.shutdown()
     assert run("run", "--offline", "--locked") == "42\n"
+    previous = lock.read_bytes()
+    project("../registry",
+            'first = "shared@^1.0.0"\nsecond = "shared@^2.0.0"')
+    run("lock", fail="required by app as second")
+    run("check", "--offline", fail="required by app as second")
+    assert lock.read_bytes() == previous
     project("http://example.invalid", 'shared = "*"')
     run("lock", fail="requires HTTPS")
     project("../registry", 'shared = "*"')

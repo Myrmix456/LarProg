@@ -387,7 +387,7 @@ static void expression(Node *n, int depth) {
       expect(n->a, PTR);
       n->type = I64;
     } else {
-      n->type = n->op == NEG ? I64 : LP_BOOL;
+      n->type = n->op == '!' ? LP_BOOL : I64;
       expect(n->a, n->type);
     }
   }

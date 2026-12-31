@@ -5,6 +5,20 @@ pub const Number = 258;
 pub const String = 259;
 pub const Real = 294;
 pub const Rune = 295;
+pub const ShiftLeft = 296;
+pub const ShiftRight = 297;
+
+pub task shift(k: i64) -> bool {
+    when k == ShiftLeft { give true; }
+    give k == ShiftRight;
+}
+
+pub task bitwise(k: i64) -> bool {
+    when shift(k) { give true; }
+    when k == 38 { give true; }
+    when k == 94 { give true; }
+    give k == 124;
+}
 const FirstPair = 260;
 const FirstWord = 266;
 pub const MaxTokens = 65536;
@@ -85,6 +99,10 @@ task word_kind(src: []i64, start: i64, size: i64) -> i64 {
 }
 
 task symbol(c: i64, next: i64) -> i64 {
+    when c == next {
+        when c == 60 { give ShiftLeft; }
+        when c == 62 { give ShiftRight; }
+    }
     when c == 45 { when next == 62 { give FirstPair; } }
     when c == 60 { when next == 45 { give FirstPair + 1; } }
     when next == 61 {
@@ -93,7 +111,10 @@ task symbol(c: i64, next: i64) -> i64 {
         when c == 60 { give FirstPair + 4; }
         when c == 62 { give FirstPair + 5; }
     }
-    // ASCII punctuation: ! % & ( ) * + , - . / : ; < = > ? [ ] { }
+    // ASCII punctuation: ! % & ( ) * + , - . / : ; < = > ? [ ] ^ { | } ~
+    when c == 94 { give c; }
+    when c == 124 { give c; }
+    when c == 126 { give c; }
     when c == 33 { give c; }
     when c == 37 { give c; }
     when c == 38 { give c; }

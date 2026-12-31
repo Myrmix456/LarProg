@@ -404,6 +404,21 @@ void llvm(FILE *out, int entry, bool freestanding) {
     case NEG:
       OUT(" %%v%d = sub i64 0, %%v%d\n", i, x);
       break;
+    case '~':
+      OUT(" %%v%d = xor i64 %%v%d, -1\n", i, x);
+      break;
+    case LP_SHL:
+    case LP_SHR:
+      OUT(" %%count%d = and i64 %%v%d, 63\n", i, y);
+      OUT(" %%v%d = %s i64 %%v%d, %%count%d\n", i,
+          k == LP_SHL ? "shl" : "ashr", x, i);
+      break;
+    case LP_BIT_AND:
+    case '^':
+    case '|':
+      OUT(" %%v%d = %s i64 %%v%d, %%v%d\n", i,
+          k == LP_BIT_AND ? "and" : k == '^' ? "xor" : "or", x, y);
+      break;
     case '/':
     case '%':
       OUT(" %%zero%d = icmp eq i64 %%v%d, 0\n %%min%d = icmp eq i64 %%v%d, "

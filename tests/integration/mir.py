@@ -58,7 +58,7 @@ def verify(code, path):
         closed = op in ("branch", "jump", "return")
         refs = []
         if op in ("branch", "return", "show", "unary", "unpack", "case.tag",
-                  "field", "field.ptr", "deref", "materialize", "slice"):
+                  "field", "field.ptr", "indirect.ptr", "deref", "materialize", "slice"):
             refs.append(x)
         if op in ("binary", "index.ptr", "store", "scalar"):
             refs.extend((x, y))

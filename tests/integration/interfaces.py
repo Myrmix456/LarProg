@@ -43,11 +43,17 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         p = subprocess.run([larc, "check", src], cwd=work, text=True,
                            capture_output=True, timeout=30)
         assert p.returncode == 1 and f"E{number}" in p.stderr, (code, p)
+        return p.stderr
 
     for requirement in ("x: text;", "missing: i64;", "task scaled() -> i64;",
                         "task scaled(i64) -> f64;", "task different(i64) -> i64;"):
         module.write_text("pub trait Scalable { " + requirement + " }", encoding="utf8")
-        reject(source, 426)
+        message = reject(source, 426)
+        assert "Point requires Scalable" in message, message
+        member = requirement.split("(")[0].split(":")[0].split()[-1]
+        assert member in message.splitlines()[0], message
+        if requirement == "x: text;":
+            assert "field x expects text, found i64" in message, message
     module.write_text(trait, encoding="utf8")
     reject(source.replace("shapes::Scalable", "Point"), 425)
     reject(source.replace("closure(add, seed)", "closure(offset_by, seed, seed)"), 427)

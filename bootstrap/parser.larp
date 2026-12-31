@@ -71,11 +71,12 @@ task name_end(t: []lexer::Token, i: i64) -> Result[i64, lexer::Issue] {
 }
 
 task precedence(k: i64) -> i64 {
-    when k == Star { give 3; }
-    when k == 47 { give 3; }
-    when k == 37 { give 3; }
-    when k == 43 { give 2; }
-    when k == 45 { give 2; }
+    when one(k, Star, 47, 37) { give 7; }
+    when pair(k, 43, 45) { give 6; }
+    when pair(k, lexer::ShiftLeft, lexer::ShiftRight) { give 5; }
+    when k == 38 { give 4; }
+    when k == 94 { give 3; }
+    when k == 124 { give 2; }
     when k == 60 { give 1; }
     when k == 62 { give 1; }
     when k >= 262 { when k <= 265 { give 1; } }
@@ -203,8 +204,10 @@ task primary(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Result[
         j <- arguments(t, out, j, depth + 1)?;
         give Ok(emit(out, "array", i, i, j, base));
     }
-    when one(k, 45, 33, Star) {
-        j <- expr(t, out, j + 1, depth + 1, 4)?;
+    vary prefix = one(k, 45, 33, Star);
+    when k == 126 { prefix <- true; }
+    when prefix {
+        j <- expr(t, out, j + 1, depth + 1, 8)?;
         give Ok(emit(out, "unary", i, i, j, base));
     }
     when k == 38 {
@@ -366,7 +369,7 @@ task statement(t: []lexer::Token, out: mut []Event, i: i64, depth: i64) -> Resul
     when k != Id {
         when k != Star { give Err(lexer::issue(202, t[i].pos)); }
     }
-    j <- expr(t, out, i, depth + 1, 4)?;
+    j <- expr(t, out, i, depth + 1, 8)?;
     bind lhs = out[out[0].base].kind;
     when lhs == "call" {
         j <- need(t, j, Semi)?;

@@ -47,7 +47,9 @@ typedef enum {
   QUAL_ID,
   PTR,
   LP_REAL,
-  LP_RUNE
+  LP_RUNE,
+  LP_SHL,
+  LP_SHR
 } Kind;
 typedef struct {
   int k, pos, len, unit;
@@ -78,7 +80,8 @@ enum {
   WRITE,
   DISCARD,
   LP_BREAK,
-  LP_CONTINUE
+  LP_CONTINUE,
+  LP_BIT_AND
 };
 typedef struct Node Node;
 enum { LIVE, CONSUMED, MAYBE_CONSUMED };

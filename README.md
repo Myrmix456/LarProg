@@ -1358,6 +1358,7 @@ The compiler currently supports the following features.
 These objectives represent the intended direction of development rather than guaranteed release commitments.
 
 The authoritative development plan is maintained in [`ROADMAP.md`](ROADMAP.md).
+The [implementation tracker](docs/progress.md) links each workstream to regression tests and lists the remaining release criteria.
 
 ## Documentation
 

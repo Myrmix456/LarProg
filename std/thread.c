@@ -123,11 +123,13 @@ int64_t larstd_join(int64_t id, int64_t *result) {
 // A negative handle refers to a lightweight work item. A worker owns the
 // item until it publishes done. Only one waiter may consume its result.
 typedef struct Task {
-  struct Task *next, *chain;
+  struct Task *next, *prev, *chain, *parent;
   int64_t id, argument, result;
   int64_t (*fn)(int64_t);
-  int done, joining;
+  int queued, done, joining, skipped;
+  atomic_int requested;
 } Task;
+static _Thread_local Task *running;
 enum { POOL = 4, TASK_BUCKETS = 1024 };
 static Task *pending, *last, *tasks[TASK_BUCKETS];
 static int workers;
@@ -148,14 +150,28 @@ static void wait_task(void) { pthread_cond_wait(&changed, &registry); }
 static void execute_task(Task *t) {
   void *mark = lp_mark();
   int64_t outer = lp_task_id();
+  t->parent = running;
+  running = t;
   lp_set_task_id(t->id);
   t->result = t->fn(t->argument);
   lp_set_task_id(outer);
+  running = t->parent;
   lp_reset(mark);
   enter();
   t->done = 1;
   wake();
   leave();
+}
+
+// Both cancellation and dispatch remove items under the same registry lock.
+// Once dequeued, the worker owns the task until it publishes completion.
+static void unlink_task(Task *t) {
+  if (t->prev) t->prev->next = t->next;
+  else pending = t->next;
+  if (t->next) t->next->prev = t->prev;
+  else last = t->prev;
+  t->next = t->prev = NULL;
+  t->queued = 0;
 }
 
 #ifdef _WIN32
@@ -170,8 +186,7 @@ static void *schedule_loop(void *unused)
     enter();
     while (!pending) wait_task();
     Task *t = pending;
-    pending = t->next;
-    if (!pending) last = NULL;
+    unlink_task(t);
     leave();
     execute_task(t);
   }
@@ -203,6 +218,7 @@ static Task **task_slot(int64_t id) {
 int64_t larstd_schedule(int64_t fn, int64_t argument) {
   Task *t = calloc(1, sizeof *t);
   if (!t) return 0;
+  atomic_init(&t->requested, 0);
   t->fn = (int64_t (*)(int64_t))(uintptr_t)fn;
   t->argument = argument;
   enter();
@@ -219,6 +235,8 @@ int64_t larstd_schedule(int64_t fn, int64_t argument) {
     leave();
     execute_task(t);
   } else {
+    t->queued = 1;
+    t->prev = last;
     if (last) last->next = t;
     else pending = t;
     last = t;
@@ -226,6 +244,34 @@ int64_t larstd_schedule(int64_t fn, int64_t argument) {
     leave();
   }
   return id;
+}
+
+int64_t larstd_cancel_task(int64_t id) {
+  if (id >= 0) return -1;
+  enter();
+  Task *t = *task_slot(id);
+  int status = -1;
+  if (t) {
+    status = 0;
+    if (!t->done && !atomic_exchange_explicit(&t->requested, 1, memory_order_release)) {
+      status = 1;
+      if (t->queued) {
+        unlink_task(t);
+        t->skipped = t->done = 1;
+        wake();
+      }
+    }
+  }
+  leave();
+  return status;
+}
+
+int64_t larstd_cancel_requested(void) {
+  // Inline calls are nested synchronously. An ancestor cannot finish or be
+  // released while a child is polling its cancellation token.
+  for (Task *t = running; t; t = t->parent)
+    if (atomic_load_explicit(&t->requested, memory_order_acquire)) return 1;
+  return 0;
 }
 
 static int64_t future_status(int64_t id, int64_t *result) {
@@ -242,9 +288,14 @@ static int64_t future_status(int64_t id, int64_t *result) {
   }
   t->joining = 1;
   while (!t->done) wait_task();
-  *result = t->result;
+  int skipped = t->skipped;
+  if (!skipped) *result = t->result;
   *task_slot(id) = t->chain;
   leave();
   free(t);
-  return 1;
+  return skipped ? -2 : 1;
+}
+
+int64_t larstd_await_task(int64_t id, int64_t *result) {
+  return id < 0 ? future_status(id, result) : larstd_join(id, result);
 }

@@ -126,7 +126,7 @@ task explain(code: i64) -> Message {
     when code == 417 { give Message("allocator still owns live blocks", "release blocks first"); }
     when code == 418 { give Message("exclusive slice cannot be copied", "use edit(source) to reborrow"); }
     when code == 419 { give Message("overlapping call arguments", "use distinct sources or disjoint constant ranges"); }
-    when code == 420 { give Message("source exclusively borrowed", "use the mutable slice until the block ends"); }
+    when code == 420 { give Message("source exclusively borrowed", "use the mutable slice or wait until its final use"); }
     when code == 421 { give Message("cannot edit text", "use a mutable array or buffer"); }
     when code == 422 { give Message("nested slice is read-only", "edit the source directly"); }
     when code == 423 { give Message("loop would consume an outer owner", "create the owner in the loop or exit with break or give after consuming it"); }
@@ -140,6 +140,7 @@ task explain(code: i64) -> Message {
     when code == 431 { give Message("callback may access borrowed capture", "end the view of shared mutable data before invoking or passing a callback"); }
     when code == 432 { give Message("loop control outside cycle", "use break or continue inside a cycle in this task"); }
     when code == 433 { give Message("unsupported cross-target ABI", "export fixed-width numeric scalars on object-only targets"); }
+    when code == 434 { give Message("bitwise operator requires an integer", "use i64, u8, byte, u32 or usize"); }
     when code == 501 { give Message("cyclic import", "remove the dependency cycle"); }
     when code == 502 { give Message("module limit", "use at most 16384 source files"); }
     when code == 503 { give Message("cannot read module", "check the file path and read permissions"); }

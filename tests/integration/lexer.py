@@ -51,6 +51,7 @@ with tempfile.TemporaryDirectory(dir=".") as temp:
         b"task bind vary give when else cycle unsafe show true false i64 bool record "
         b"text free mut choice match use pub const extern export void c_int",
         b"-> <- == != <= >= ?.[](){}:;,=+-*/%&!<> 123x task2 _",
+        b"1<<2>>3 & ~4 ^ 5 | 6 <<-1 >= << >> <= <- &a",
         b"aa axx b00l C_int c_Int choiCe test txxt whit exampl enum wxyz xyz",
         ("//" + "Ж🙂a" * 8192 + "\nshow \"α中💡\";").encode(),
         b'"" "a\\n\\r\\t\\"\\\\"', '"Ім’я 🌍 世界"// ї\nx'.encode(),

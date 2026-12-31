@@ -115,7 +115,11 @@ void scan_unit(int unit, size_t len) {
           i++;
           break;
         }
-      if (t.k == c && !strchr("?.[](){}:;,=+-*/%&!<>", c))
+      if (t.k == c && (c == '<' || c == '>') && source[i] == c) {
+        t.k = c == '<' ? LP_SHL : LP_SHR;
+        i++;
+      }
+      if (t.k == c && !strchr("?.[](){}:;,=+-*/%&!<>^|~", c))
         FAIL(t, 104, "unknown character",
              "use ASCII identifiers and operators");
     }

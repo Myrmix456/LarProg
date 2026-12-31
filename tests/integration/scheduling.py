@@ -75,6 +75,142 @@ task main() -> i64 {
 }
 """, "99")
 
+    # Hold every pool worker. No timeout or scheduling assumption is required
+    # to cancel work in the middle, front and back of the waiting queue.
+    cancellation = """
+use std.async;
+use std.thread;
+use std.channel;
+use std.sync;
+task gated(id: i64) -> i64 {
+    match sync::load(sync::Mutex(id)) { Ok(n) { give n; } Err(reason) { give -1; } }
+}
+task mark(id: i64) -> i64 {
+    match sync::add(sync::Mutex(id), 1) { Ok(n) { give n; } Err(reason) { give -1; } }
+}
+task observe(id: i64) -> i64 {
+    match channel::send(channel::Channel(id), 7) { Ok(sent) {} Err(reason) { give -1; } }
+    cycle !async::cancel_requested() {}
+    give 42;
+}
+task nested(id: i64) -> i64 {
+    match async::spawn(observe, id) {
+        Err(msg) { give -2; }
+        Ok(child) {
+            match async::await(child) { Ok(n) { give n; } Err(msg) { give -3; } }
+        }
+    }
+}
+task skip(f: async::Future) -> Result[bool, text] {
+    when !async::cancel(f)? { give Err("missed pending job"); }
+    when async::cancel(f)? { give Err("double cancel"); }
+    when !async::poll(f)? { give Err("cancelled job still pending"); }
+    match async::await(f) {
+        Ok(n) { give Err("cancelled job returned a value"); }
+        Err(msg) { when msg != "task cancelled before execution" { give Err(msg); } }
+    }
+    match async::cancel(f) { Ok(b) { give Err("stale cancellation"); } Err(reason) {} }
+    give Ok(true);
+}
+task test() -> Result[i64, text] {
+    bind gate = sync::mutex(9)?;
+    bind count = sync::mutex(0)?;
+    bind locked = sync::lock(gate)?;
+    bind a = async::spawn(gated, gate.id)?;
+    bind b = async::spawn(gated, gate.id)?;
+    bind c = async::spawn(gated, gate.id)?;
+    bind d = async::spawn(gated, gate.id)?;
+    bind first = async::spawn(mark, count.id)?;
+    bind second = async::spawn(mark, count.id)?;
+    bind last = async::spawn(mark, count.id)?;
+    bind x = skip(second)?;
+    bind y = skip(last)?;
+    bind z = skip(first)?;
+    bind survivor = async::spawn(mark, count.id)?;
+    bind unlocked = sync::unlock(gate)?;
+    when async::await(a)? + async::await(b)? + async::await(c)? + async::await(d)? != 36 {
+        give Err("unrelated task lost");
+    }
+    cycle !async::poll(survivor)? {}
+    when async::cancel(survivor)? { give Err("lost completed result"); }
+    when async::await(survivor)? != 1 { give Err("cancelled job executed"); }
+    bind dedicated = async::future(thread::spawn(gated, gate.id)?);
+    match async::cancel(dedicated) { Ok(n) { give Err("dedicated cancellation"); } Err(msg) {} }
+    when async::await(dedicated)? != 9 { give Err("lost dedicated thread"); }
+    bind freed = sync::close(gate)?;
+    bind final = sync::close(count)?;
+    bind ready = channel::bounded(1)?;
+    bind work = async::spawn(nested, ready.id)?;
+    when channel::receive(ready)? != 7 { give Err("invalid ready"); }
+    when !async::cancel(work)? { give Err("request rejected"); }
+    bind result = async::await(work)?;
+    bind closed = channel::close(ready)?;
+    bind released = channel::release(ready)?;
+    when async::cancel_requested() { give Err("leaked cancellation"); }
+    give Ok(result);
+}
+task main() -> i64 {
+    // Reuse the same workers and cycle through the handle registry.
+    // A cancelled task must never contaminate the next job.
+    vary completed = 0;
+    cycle completed < 128 {
+        match test() {
+            Ok(n) { when n != 42 { give 2; } }
+            Err(reason) { show reason; give 1; }
+        }
+        completed <- completed + 1;
+    }
+    show completed;
+    give 0;
+}
+"""
+    for mode in ("c", "larprog"):
+        run(cancellation, "128", mode)
+
+    permits = """
+use std.async;
+use std.sync;
+task worker(id: i64) -> i64 {
+    match sync::acquire(sync::Semaphore(id)) {
+        Ok(done) { give 1; }
+        Err(msg) { give -1; }
+    }
+}
+task test() -> Result[i64, text] {
+    match sync::semaphore(2, 1) { Ok(bad) { give Err("bad limit"); } Err(msg) {} }
+    bind gate = sync::semaphore(1, 1)?;
+    match sync::release(gate) { Ok(ok) { give Err("overflow"); } Err(msg) {} }
+    when !sync::try_acquire(gate)? { give Err("initial permit"); }
+    when sync::try_acquire(gate)? { give Err("underflow"); }
+    bind first = async::spawn(worker, gate.id)?;
+    cycle sync::waiting(gate)? != 1 {}
+    bind second = async::spawn(worker, gate.id)?;
+    cycle sync::waiting(gate)? != 2 {}
+    bind third = async::spawn(worker, gate.id)?;
+    cycle sync::waiting(gate)? != 3 {}
+    bind grant = sync::release(gate)?;
+    when sync::try_acquire(gate)? { give Err("stole permit"); }
+    when sync::waiting(gate)? != 2 { give Err("handoff"); }
+    bind closed = sync::shutdown(gate)?;
+    when async::await(first)? != 1 { give Err("FIFO"); }
+    when async::await(second)? != -1 { give Err("shutdown"); }
+    when async::await(third)? != -1 { give Err("shutdown"); }
+    match sync::try_acquire(gate) { Ok(ok) { give Err("stale handle"); } Err(msg) {} }
+    match sync::shutdown(gate) { Ok(ok) { give Err("double shutdown"); } Err(msg) {} }
+    give Ok(1);
+}
+task main() -> i64 {
+    vary n = 0;
+    cycle n < 64 {
+        match test() { Ok(v) { n <- n + v; } Err(msg) { show msg; give 1; } }
+    }
+    show n;
+    give 0;
+}
+"""
+    for mode in ("c", "larprog"):
+        run(permits, "64", mode)
+
     reject("use std.async; task main() -> i64 { bind f = async::spawn(123, 0); give 0; }", "E391")
     head = """
 task read_pair(a: []i64, b: i64) -> i64 { give a[0] + b; }

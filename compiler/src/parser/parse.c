@@ -216,9 +216,9 @@ static Node *atom(void) {
     need(')', "close expression");
     return n;
   }
-  if (eat('-') || eat('!') || eat('*') || eat('&')) {
+  if (eat('-') || eat('!') || eat('*') || eat('&') || eat('~')) {
     n = node(t.k == '-' ? NEG : t.k == '*' ? DEREF : t.k, t);
-    n->a = t.k == '&' ? node(ID, need(ID, "expected variable")) : expr(4);
+    n->a = t.k == '&' ? node(ID, need(ID, "expected variable")) : expr(8);
     return n;
   }
   if (eat(STR) || eat(NUM) || eat(TRUE_L) || eat(FALSE_L))
@@ -312,9 +312,13 @@ static Node *postfix(Node *base) {
 }
 static int priority(int k) {
   if (k == '*' || k == '/' || k == '%')
-    return 3;
+    return 7;
   if (k == '+' || k == '-')
-    return 2;
+    return 6;
+  if (k == LP_SHL || k == LP_SHR) return 5;
+  if (k == '&') return 4;
+  if (k == '^') return 3;
+  if (k == '|') return 2;
   return k == '<' || k == '>' || (k >= EQ && k <= GE);
 }
 static Node *expr(int min) {
@@ -323,7 +327,7 @@ static Node *expr(int min) {
   while (priority(cur().k) >= min) {
     Token t = tokens[at++];
     int p = priority(t.k);
-    Node *n = node(t.k, t);
+    Node *n = node(t.k == '&' ? LP_BIT_AND : t.k, t);
     n->a = left;
     n->b = expr(p + 1);
     left = n;

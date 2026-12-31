@@ -406,13 +406,34 @@ task local_unit(need: Need, root: text, units: mut []Unit, used: i64, needs: mut
     give Ok(count);
 }
 
+task conflict(edge: Need, root: text, units: []Unit, version: text) -> text {
+    vary origin = root;
+    when edge.parent >= 0 {
+        bind parent = units[edge.parent];
+        origin <- parent.path;
+        when parent.name != "" { origin <- parent.name + "@" + parent.selected.version; }
+    }
+    give "version conflict for " + edge.name + " " + edge.range + " with " + version + " required by " + origin + " as " + edge.alias;
+}
+
 // The immutable prefixes units[:used] and needs[:total] are the decision
 // stack. On a conflict, retry the next candidate by overwriting only the
 // speculative suffix. Integrity and transport errors must propagate.
 task choose(settings: repo::Settings, pins: []text, root: text, units: mut []Unit, used: i64, needs: mut []Need, total: i64, pos: i64, indexes: mut []repo::Index, budget: mut []i64, item: repo::Release) -> Result[i64, text] {
     bind need = needs[pos];
-    when !sem::matches(sem::parse(item.version)?, need.range)? {
-        give Err("version conflict for " + need.name + " " + need.range + " with " + item.version);
+    // All aliases share a release. Reject impossible candidates before
+    // fetching manifests or spending the recursive search budget. Only
+    // inspect the live prefix, never edges left over from a failed branch.
+    bind candidate = sem::parse(item.version)?;
+    vary k = pos;
+    cycle k < total {
+        bind edge = needs[k];
+        when edge.name == need.name {
+            when !sem::matches(candidate, edge.range)? {
+                give Err(conflict(edge, root, units[:used], item.version));
+            }
+        }
+        k <- k + 1;
     }
     when budget[0] == 0 { give Err("registry resolution limit reached"); }
     budget[0] <- budget[0] - 1;
@@ -443,7 +464,7 @@ task solve(settings: repo::Settings, pins: []text, root: text, units: mut []Unit
             when edge.name != "" {
                 bind version = unit.selected.version;
                 when !sem::matches(sem::parse(version)?, edge.range)? {
-                    give Err("version conflict for " + edge.name + " " + edge.range + " with " + version);
+                    give Err(conflict(edge, root, units[:n], version));
                 }
             }
         } else {

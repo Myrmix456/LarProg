@@ -34,10 +34,14 @@ statement = constant | name, "(", [args], ")", ";"
  | "when", expr, block, ["else", block]
  | "cycle", expr, block
  | "unsafe", block ;
-expr = sum, [ ("==" | "!=" | "<" | ">" | "<=" | ">="), sum ] ;
+expr = bit_or, [ ("==" | "!=" | "<" | ">" | "<=" | ">="), bit_or ] ;
+bit_or = bit_xor, { "|", bit_xor } ;
+bit_xor = bit_and, { "^", bit_and } ;
+bit_and = shift, { "&", shift } ;
+shift = sum, { ("<<" | ">>"), sum } ;
 sum = product, { ("+" | "-"), product } ;
 product = unary, { ("*" | "/" | "%"), unary } ;
-unary = ("-" | "!" | "*"), unary | "&", id | atom, {selector | "?"} ;
+unary = ("-" | "!" | "*" | "~"), unary | "&", id | atom, {selector | "?"} ;
 selector = ".", id | "(", [args], ")" | "[", (expr, [":", [expr]] | ":", [expr]), "]" ;
 lambda = "task", "(", [param, {",", param}], ")", "->", type, block ;
 atom = lambda | integer | real | rune | string | "true" | "false" | "(", expr, ")"

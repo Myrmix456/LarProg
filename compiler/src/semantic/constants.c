@@ -100,17 +100,19 @@ void evaluate(Node *n, int depth) {
     }
     return;
   }
-  if (k == NEG || k == '!') {
+  if (k == NEG || k == '!' || k == '~') {
     evaluate(n->a, depth + 1);
-    n->type = k == NEG ? I64 : LP_BOOL;
+    n->type = k == '!' ? LP_BOOL : I64;
     expect(n->a, n->type);
     uint64_t bits =
-        k == NEG ? 0 - (uint64_t)n->a->value : (uint64_t)!n->a->value;
+        k == NEG ? 0 - (uint64_t)n->a->value :
+        k == '~' ? ~(uint64_t)n->a->value : (uint64_t)!n->a->value;
     memcpy(&n->value, &bits, sizeof bits);
     return;
   }
   if (!(k == '+' || k == '-' || k == '*' || k == '/' || k == '%' || k == '<' ||
-        k == '>' || (k >= EQ && k <= GE)))
+        k == '>' || (k >= EQ && k <= GE) || k == LP_BIT_AND || k == '^' ||
+        k == '|' || k == LP_SHL || k == LP_SHR))
     FAIL(n->t, 374, "operation unavailable at compile time",
          "use scalar arithmetic, comparisons, len or bytes");
   evaluate(n->a, depth + 1);
@@ -147,9 +149,18 @@ void evaluate(Node *n, int depth) {
                           : a >= b;
     return;
   }
-  uint64_t x = (uint64_t)a, y = (uint64_t)b,
-           r = k == '+'   ? x + y
-               : k == '-' ? x - y
-                          : x * y;
+  uint64_t x = (uint64_t)a, y = (uint64_t)b, r;
+  unsigned count = (unsigned)(y & 63);
+  switch (k) {
+  case LP_BIT_AND: r = x & y; break;
+  case '^': r = x ^ y; break;
+  case '|': r = x | y; break;
+  case LP_SHL: r = x << count; break;
+  // Sign extension without implementation-defined signed right shifts.
+  case LP_SHR: r = a < 0 ? ~(~x >> count) : x >> count; break;
+  case '+': r = x + y; break;
+  case '-': r = x - y; break;
+  default: r = x * y; break;
+  }
   memcpy(&n->value, &r, sizeof r);
 }

@@ -19,7 +19,9 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         else:
             assert not p.returncode, (args, p)
 
-    src.write_text('export "C" task twice(n: i64) -> i64 { give n * 2; }')
+    src.write_text('export "C" task twice(n: i64) -> i64 { give n * 2; }\n'
+                   'export "C" task mix(x: i64, y: i64) -> i64 { '
+                   'give ((~x & y) | (x << y)) ^ (x >> y); }')
     for target, magic in {
         "wasm32-freestanding": b"\x00asm",
         "x86_64-macos": b"\xcf\xfa\xed\xfe\x07\x00\x00\x01",
@@ -38,13 +40,26 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         obj.unlink()
     backend = (larc.parent / "larc.paths").read_text(encoding="utf8").splitlines()[2]
     if "zig" in Path(backend).stem or shutil.which("wasm-ld"):
-        compile("--target", "wasm32-freestanding", "-O2")
-        assert src.with_suffix(".wasm").read_bytes()[:4] == b"\0asm"
-        if shutil.which("node"):
+        for opt in ("-O0", "-O3"):
+            compile("--target", "wasm32-freestanding", opt)
+            assert src.with_suffix(".wasm").read_bytes()[:4] == b"\0asm"
+            if not shutil.which("node"):
+                continue
             sp.run(["node", "-e", """
 const mod = new WebAssembly.Module(require('fs').readFileSync('kernel.wasm'));
 if (WebAssembly.Module.imports(mod).length) process.exit(1);
-if (new WebAssembly.Instance(mod).exports.twice(21n) !== 42n) process.exit(2);
+const {twice, mix} = new WebAssembly.Instance(mod).exports;
+if (twice(21n) !== 42n) process.exit(2);
+let state = 17n;
+function next() {
+    state = BigInt.asIntN(64, state * 6364136223846793005n + 1442695040888963407n);
+    return state;
+}
+for (let i = 0; i < 10000; i++) {
+    const x = next(), y = i < 257 ? BigInt(i - 128) : next(), k = y & 63n;
+    const expected = BigInt.asIntN(64, ((~x & y) | (x << k)) ^ (x >> k));
+    if (mix(x, y) !== expected) throw Error([i, x, y, expected, mix(x, y)].join(' '));
+}
 """], cwd=work, check=True, timeout=30)
     compile("--target", "riscv64-linux", error="--emit-obj")
     src.write_text('record P { x:i64; } export "C" task bad(p:P) -> i64 { give p.x; }')

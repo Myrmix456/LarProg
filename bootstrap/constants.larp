@@ -136,19 +136,27 @@ pub task evaluate(buf: mut []i64, s: mut []sy::Info, i: i64, depth: i64) -> Resu
     }
     when k == "unary" {
         value <- evaluate(buf, s, a, depth + 1)?;
-        when op == 45 { value <- -value; }
+        when op == 126 { value <- -1 - value; }
+        else { when op == 45 { value <- -value; }
         else {
             when op != 33 { give Err(lexer::issue(374, pos)); }
             ty <- Bool;
             value <- 1 - value;
-        }
+        } }
         when s[a].ty != ty { give Err(lexer::mismatch(pos, scalar_name(ty), scalar_name(s[a].ty))); }
     }
     when k == "binary" {
         bind x = evaluate(buf, s, a, depth + 1)?;
         bind y = evaluate(buf, s, b, depth + 1)?;
         when s[a].ty != s[b].ty { give Err(lexer::mismatch(pos, scalar_name(s[a].ty), scalar_name(s[b].ty))); }
-        when op >= 60 {
+        when lexer::bitwise(op) {
+            when s[a].ty != Int { give Err(lexer::issue(434, pos)); }
+            when op == 38 { value <- x & y; }
+            when op == 94 { value <- x ^ y; }
+            when op == 124 { value <- x | y; }
+            when op == lexer::ShiftLeft { value <- x << y; }
+            when op == lexer::ShiftRight { value <- x >> y; }
+        } else { when op >= 60 {
             ty <- Bool;
             when compare(buf[:], op, x, y, s[a].ty == Text) { value <- 1; }
         }
@@ -158,7 +166,7 @@ pub task evaluate(buf: mut []i64, s: mut []sy::Info, i: i64, depth: i64) -> Resu
                 when op != 43 { give Err(lexer::mismatch(pos, scalar_name(Int), scalar_name(s[a].ty))); }
                 value <- concat(buf, x, y, pos)?;
             } else { value <- numeric(op, x, y, pos)?; }
-        }
+        } }
     }
     when k == "call" {
         when !sy::either(s[i].word, "len", "bytes") { give Err(lexer::issue(374, pos)); }

@@ -291,3 +291,34 @@ pub task dump(s: []Info) -> i64 {
     }
     give 0;
 }
+
+// Entry-file links before specialization. Node IDs stay stable across
+// identifier-only edits even when UTF-8 byte offsets shift. Clients must
+// discard the stream if the remaining compiler checks fail.
+pub task references(s: []Info, root: i64) -> i64 {
+    show "LPREF1";
+    vary i = 1;
+    cycle i < root {
+        bind kind = s[i].kind;
+        vary d = 0;
+        when local(kind) { d <- i; }
+        when global(kind) { d <- i; }
+        when kind == "binding" { when s[s[i].parent].kind == "constant" { d <- 0; } }
+        when kind == "payload" { when s[i].word == "_" { d <- 0; } }
+        when either(kind, "call", "name") { d <- s[i].ref; }
+        when either(kind, "address", "type") { d <- s[i].ref; }
+        when kind == "constraint" { d <- s[i].ref; }
+        when d > 0 {
+            when d < root {
+                show i;
+                show d;
+                show s[i].pos;
+                show s[i].word;
+                show s[d].kind;
+                show s[d].lead;
+            }
+        }
+        i <- i + 1;
+    }
+    give 0;
+}

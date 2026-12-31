@@ -79,17 +79,61 @@ task projection(s: []sy::Info, name: i64) -> i64 {
     give name;
 }
 
+// Local pointer bindings are immutable. Follow copies back to a known
+// address without assuming anything about pointers returned by foreign code.
+task pointed_slot(s: []sy::Info, expr: i64) -> i64 {
+    vary at = expr;
+    cycle s[at].kind == "name" {
+        bind d = s[at].ref;
+        when s[d].kind != "binding" { give 0; }
+        when d >= at { give 0; }
+        at <- d - 1;
+    }
+    when s[at].kind == "address" { give s[at].ref; }
+    give 0;
+}
+
 // A mutable argument excludes reads in subsequent arguments, including
 // references in nested calls and in the bounds of another slice.
 task arguments(s: []sy::Info, t: []ty::Type, call: i64) -> Result[i64, lexer::Issue] {
     vary a = ty::args_start(s, call);
     cycle a != 0 {
         bind tag = t[s[a].ty].tag;
+        when tag == ty::Pointer {
+            bind source = pointed_slot(s, a);
+            when source != 0 {
+                vary later = s[a].next;
+                cycle later != 0 {
+                    when ty::view(t[s[later].ty].tag) {
+                        when root(s, later) == source { give Err(sy::problem(s, later, 419)); }
+                    }
+                    later <- s[later].next;
+                }
+            }
+        }
         when ty::view(tag) {
             bind owner = root(s, a);
             vary b = s[a].next;
             cycle b != 0 {
                 bind pos = s[b].pos;
+                vary ptr = s[b].base;
+                cycle ptr <= b {
+                    when t[s[ptr].ty].tag == ty::Pointer {
+                        when owner != 0 {
+                            when pointed_slot(s, ptr) == owner {
+                                // Reading through *p is compatible with a
+                                // shared view. Passing p itself may write.
+                                bind parent = s[ptr].parent;
+                                vary read_only = false;
+                                when tag == ty::Slice {
+                                    when s[parent].kind == "unary" { read_only <- s[parent].op == 42; }
+                                }
+                                when !read_only { give Err(lexer::issue(419, pos)); }
+                            }
+                        }
+                    }
+                    ptr <- ptr + 1;
+                }
                 when tag != ty::Slice {
                     vary node = s[b].base;
                     cycle node <= b {
@@ -248,7 +292,16 @@ task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64
     }
     when k == "address" { give writable(s, t, s[i].ref, i); }
     when k == "unary" {
-        when s[i].op == 42 { when !s[i].raw { give Err(lexer::issue(402, pos)); } }
+        when s[i].op == 42 {
+            when !s[i].raw { give Err(lexer::issue(402, pos)); }
+            bind slot = pointed_slot(s, a);
+            when slot != 0 {
+                bind parent = s[i].parent;
+                vary write = false;
+                when s[parent].kind == "assign" { write <- s[parent].child == i; }
+                give access(s, t, state, active, slot, i, write);
+            }
+        }
     }
     when k == "slice" {
         when s[i].ty != ty::Text { when root(s, i) == 0 { give Err(lexer::issue(406, pos)); } }
@@ -256,6 +309,21 @@ task inspect(s: []sy::Info, t: []ty::Type, state: []State, active: []i64, i: i64
     when k == "call" {
         vary arg = ty::args_start(s, i);
         cycle arg != 0 {
+            // A mutable parameter grants the callee exclusive access for the
+            // call, even when the argument is a previously named view.
+            when s[i].ref != 0 {
+                when t[s[arg].ty].tag == ty::Pointer {
+                    bind target = pointed_slot(s, arg);
+                    when target != 0 {
+                        bind safe = access(s, t, state, active, target, arg, true)?;
+                    }
+                }
+                when s[arg].kind == "name" {
+                    when t[s[arg].ty].tag == ty::Mutable {
+                        bind safe = access(s, t, state, active, s[arg].ref, arg, true)?;
+                    }
+                }
+            }
             when t[s[arg].ty].tag == ty::Resizable {
                 vary changes = s[arg].kind == "call";
                 when s[i].ref != 0 { changes <- true; }
@@ -341,7 +409,11 @@ task declare(s: []sy::Info, t: []ty::Type, state: mut []State, active: mut []i64
         when tag == ty::Pointer { when s[i].lead == 268 { give Err(lexer::issue(401, pos)); } }
         when !ty::view(tag) { give Ok(0); }
         when s[i].lead == 268 { give Err(lexer::issue(401, pos)); }
-        when tag == ty::Mutable { when op != "edit" { give Err(lexer::issue(418, pos)); } }
+        when tag == ty::Mutable {
+            when s[init].kind != "call" { give Err(lexer::issue(418, pos)); }
+            when s[init].ref != 0 { give Err(lexer::issue(418, pos)); }
+            when op != "edit" { give Err(lexer::issue(418, pos)); }
+        }
         origin <- root(s, init);
         when s[init].kind == "name" {
             when state[origin].origin != 0 { origin <- state[origin].origin; }
@@ -463,8 +535,8 @@ pub task check_body(s: []sy::Info, t: []ty::Type, state: mut []State, active: mu
     vary node = s[fn].base;
     cycle node < fn {
         // Postorder puts each binding before its uses. Resolve their last
-        // enclosing statement. Retain unused guards and reborrowed parents
-        // for the whole block, including reborrows nested inside branches.
+        // enclosing statement. A use in a nested scope covers the whole
+        // enclosing statement, including any loop back edges.
         when s[node].kind == "binding" { state[node].last <- 0; }
         when s[node].kind == "name" {
             bind d = s[node].ref;
@@ -472,11 +544,8 @@ pub task check_body(s: []sy::Info, t: []ty::Type, state: mut []State, active: mu
                 when ty::view(t[s[d].ty].tag) {
                     vary at = node;
                     cycle at != 0 {
-                        when s[at].kind == "binding" {
-                            when ty::view(t[s[at].ty].tag) { state[d].last <- -1; }
-                        }
                         when s[at].parent == s[d].parent {
-                            when state[d].last >= 0 { state[d].last <- at; }
+                            state[d].last <- at;
                             at <- 0;
                         } else { at <- s[at].parent; }
                     }
@@ -492,6 +561,30 @@ pub task check_body(s: []sy::Info, t: []ty::Type, state: mut []State, active: mu
             }
         }
         node <- node + 1;
+    }
+    // Visit children before parents. Extend a view through the last use of
+    // every same-block descendant. Unused guards live until scope exit.
+    // A child in a nested block cannot escape the containing statement.
+    node <- fn;
+    cycle node > s[fn].base {
+        node <- node - 1;
+        when s[node].kind == "binding" {
+            when ty::view(t[s[node].ty].tag) {
+                bind parent = root(s, node - 1);
+                when s[parent].kind == "binding" {
+                    when s[parent].parent == s[node].parent {
+                        when ty::view(t[s[parent].ty].tag) {
+                            when state[node].last <= 0 { state[parent].last <- -1; }
+                            when state[parent].last >= 0 {
+                                when state[parent].last < state[node].last {
+                                    state[parent].last <- state[node].last;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     bind entry = [0];
     vary exits = [0];

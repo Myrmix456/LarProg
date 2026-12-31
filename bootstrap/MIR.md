@@ -38,6 +38,7 @@ A slot is identified by its declaration node. A label belongs to one function. M
 | pack, unpack | Payload or tagged value | Variant ordinal | — |
 | case.tag | Tagged value | — | — |
 | field, field.ptr | Value or address | Member ordinal | — |
+| indirect.ptr | Pointer to the place, with the pointee layout in the result type | — | — |
 | index.ptr, scalar | Sequence base or text | Index | — |
 | deref, materialize | Address or temporary | — | — |
 | slice | Base | Lower bound or zero for start | Upper bound or zero for end |

@@ -11,6 +11,8 @@ with tempfile.TemporaryDirectory() as d:
               b'id['+b'['*200+b'i64'+b';1]'*200+b'](1)', b'alloc(pool,)', b'edit(a[:])[0]']
     seeds += [b"Result[i64, text].Ok(1)" + b"?"*500, b"Ok(?)", b"match", b"Result[Result[i64,bool],text].Err()",
               b"bad::name(1)", b"bad::", b"Result[i64,i64].", b"Result[i64,bool].Err(false)?"]
+    seeds += [b"~"*500+b"1", b"1<<"*512+b"1", b"1 >> -1", b"1 <<-",
+              b"1 | ^ 2", b"true & true", b"1&&x", b"(1<<63) >> 64"]
     for i in range(100):
         seeds.append(rng.randbytes(rng.randrange(200)))
     for data in seeds:

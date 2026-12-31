@@ -1,5 +1,7 @@
 extern "C" task larstd_cell(value: i64) -> i64;
 extern "C" task larstd_sync(id: i64, op: i64, value: i64, out: *i64) -> i64;
+extern "C" task larstd_semaphore(initial: i64, limit: i64) -> i64;
+extern "C" task larstd_permit(id: i64, op: i64) -> i64;
 
 pub record Mutex { id: i64; }
 
@@ -51,4 +53,56 @@ pub task close(m: Mutex) -> Result[bool, text] {
 pub task try_lock(m: Mutex) -> Result[bool, text] {
     bind status = apply(m, 6, 0)?;
     give Ok(status == 1);
+}
+
+pub record Semaphore { id: i64; }
+
+// Create a counting semaphore with a bounded number of free permits.
+pub task semaphore(initial: i64, limit: i64) -> Result[Semaphore, text] {
+    when limit < 1 { give Err("semaphore limit must be positive"); }
+    when initial < 0 { give Err("negative initial permit count"); }
+    when initial > limit { give Err("initial permit count exceeds limit"); }
+    unsafe {
+        bind id = larstd_semaphore(initial, limit);
+        when id == 0 { give Err("cannot allocate semaphore"); }
+        give Ok(Semaphore(id));
+    }
+}
+
+task permit(s: Semaphore, op: i64) -> Result[i64, text] {
+    unsafe {
+        bind status = larstd_permit(s.id, op);
+        when status == -2 { give Err("semaphore limit exceeded"); }
+        when status < 0 { give Err("invalid or shut down semaphore"); }
+        give Ok(status);
+    }
+}
+
+// Block in FIFO order until a permit is assigned or shutdown wakes the caller.
+pub task acquire(s: Semaphore) -> Result[bool, text] {
+    bind status = permit(s, 0)?;
+    give Ok(status == 1);
+}
+
+// Return Ok(false) if there is no free permit.
+pub task try_acquire(s: Semaphore) -> Result[bool, text] {
+    bind status = permit(s, 1)?;
+    give Ok(status == 1);
+}
+
+// Grant a permit directly to the oldest waiter, or increment the free count.
+pub task release(s: Semaphore) -> Result[bool, text] {
+    bind status = permit(s, 2)?;
+    give Ok(status == 1);
+}
+
+// Invalidate all handle copies and wake all unserved waiters with an error.
+pub task shutdown(s: Semaphore) -> Result[bool, text] {
+    bind status = permit(s, 3)?;
+    give Ok(status == 1);
+}
+
+// Snapshot of the number of unserved waiters.
+pub task waiting(s: Semaphore) -> Result[i64, text] {
+    give permit(s, 4);
 }

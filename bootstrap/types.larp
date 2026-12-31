@@ -659,9 +659,9 @@ task intrinsic(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Resul
 
 // A method is resolved in the same module as the constrained task, just
 // like receiver calls inside its body. Check even unused requirements.
-task satisfies(s: []sy::Info, t: mut []Type, scope: i64, id: i64, contract: i64, slots: i64) -> bool {
+task unmet_requirement(s: []sy::Info, t: mut []Type, scope: i64, id: i64, contract: i64, slots: i64) -> text {
     bind item = t[id];
-    when !arity(s, t[:], contract, slots) { give false; }
+    when !arity(s, t[:], contract, slots) { give "wrong number of associated types"; }
     vary member = semantic::skip(s, s[contract].child, "generic");
     cycle member != 0 {
         bind name = s[member].word;
@@ -670,44 +670,46 @@ task satisfies(s: []sy::Info, t: mut []Type, scope: i64, id: i64, contract: i64,
             vary expected = s[member].child;
             when s[method].kind == "task" {
                 bind receiver = s[method].child;
-                when s[receiver].kind != "parameter" { give false; }
-                when s[receiver].ty != id { give false; }
+                when s[receiver].kind != "parameter" { give "missing receiver for " + name; }
+                when s[receiver].ty != id { give "receiver mismatch for " + name; }
                 vary actual = s[receiver].next;
                 cycle s[expected].next != 0 {
-                    when s[actual].kind != "parameter" { give false; }
-                    when s[actual].ty != substitute(t, s[expected].ty, slots) { give false; }
+                    when s[actual].kind != "parameter" { give "too few arguments for " + name; }
+                    when s[actual].ty != substitute(t, s[expected].ty, slots) { give "argument type mismatch for " + name; }
                     expected <- s[expected].next;
                     actual <- s[actual].next;
                 }
-                when s[actual].kind == "parameter" { give false; }
-                when s[method].ty != substitute(t, s[expected].ty, slots) { give false; }
+                when s[actual].kind == "parameter" { give "too many arguments for " + name; }
+                when s[method].ty != substitute(t, s[expected].ty, slots) { give "return type mismatch for " + name; }
             } else {
                 // A closure field is a dynamically selected implementation
                 // carrying its own receiver. Verify its complete signature.
-                when item.tag != Record { give false; }
+                when item.tag != Record { give "missing method " + name; }
                 bind field = sy::find(s, item.a, name);
-                when s[field].kind != "member" { give false; }
+                when s[field].kind != "member" { give "missing method " + name; }
                 bind fn = substitute(t, s[field].ty, item.b);
-                when t[fn].tag != Callable { give false; }
+                when t[fn].tag != Callable { give name + " is not callable"; }
                 vary args = t[fn].b;
                 cycle s[expected].next != 0 {
-                    when args == 0 { give false; }
-                    when t[args].a != substitute(t, s[expected].ty, slots) { give false; }
+                    when args == 0 { give "too few arguments for " + name; }
+                    when t[args].a != substitute(t, s[expected].ty, slots) { give "argument type mismatch for " + name; }
                     args <- t[args].b;
                     expected <- s[expected].next;
                 }
-                when args != 0 { give false; }
-                when t[fn].a != substitute(t, s[expected].ty, slots) { give false; }
+                when args != 0 { give "too many arguments for " + name; }
+                when t[fn].a != substitute(t, s[expected].ty, slots) { give "return type mismatch for " + name; }
             }
         } else {
-            when item.tag != Record { give false; }
+            when item.tag != Record { give "missing field " + name; }
             bind field = sy::find(s, item.a, name);
-            when s[field].kind != "member" { give false; }
-            when substitute(t, s[field].ty, item.b) != substitute(t, s[member].ty, slots) { give false; }
+            when s[field].kind != "member" { give "missing field " + name; }
+            bind provided = substitute(t, s[field].ty, item.b);
+            bind required = substitute(t, s[member].ty, slots);
+            when provided != required { give "field " + name + " expects " + describe(s, t[:], required, 128) + ", found " + describe(s, t[:], provided, 128); }
         }
         member <- s[member].next;
     }
-    give true;
+    give "";
 }
 
 task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
@@ -747,7 +749,12 @@ task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result
         cycle bound != 0 {
             bind id = t[list].a;
             bind slots = substitute(t, defs[s[bound].child].ty, args);
-            when !satisfies(defs, t, s[d].scope, id, s[bound].ref, slots) { give Err(lexer::issue(426, pos)); }
+            bind contract = s[bound].ref;
+            bind problem = unmet_requirement(defs, t, s[d].scope, id, contract, slots);
+            when problem != "" {
+                bind detail = describe(defs, t[:], id, 128) + " requires " + defs[contract].word + ", " + problem;
+                give Err(lexer::Issue(426, pos, detail));
+            }
             bound <- s[bound].next;
         }
         list <- t[list].b;
@@ -866,6 +873,10 @@ task infer(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64
         give Ok(intern(t, Array, x, count));
     }
     when k == "unary" {
+        when op == 126 {
+            when !numeric::integer(x) { give Err(lexer::issue(434, pos)); }
+            give Ok(x);
+        }
         when op == 33 { when x != Bool { give Err(mismatch(s, t[:], pos, Bool, x)); } give Ok(Bool); }
         when op == 42 {
             when t[x].tag != Pointer { give Err(mismatch(s, t[:], pos, Pointer, x)); }
@@ -877,6 +888,12 @@ task infer(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64
         give Ok(Int);
     }
     when k == "binary" {
+        when lexer::bitwise(op) {
+            when !numeric::integer(x) { give Err(lexer::issue(434, pos)); }
+            when lexer::shift(op) { when y == Int { give Ok(x); } }
+            when x != y { give Err(mismatch(s, t[:], pos, x, y)); }
+            give Ok(x);
+        }
         when x != y { give Err(mismatch(s, t[:], pos, x, y)); }
         when numeric::extra(x) {
             when op >= 60 { give Ok(Bool); }

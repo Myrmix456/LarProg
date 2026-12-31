@@ -2,6 +2,7 @@ use symbols as sy;
 use semantic;
 use types as ty;
 use mir;
+use lexer;
 
 use decimal;
 use vectors;
@@ -303,6 +304,30 @@ task binary(t: []ty::Type, c: []mir::Inst, i: i64) -> i64 {
     bind dest = val(i) + " = ";
     bind a = val(r.x);
     bind b = val(r.y);
+    // LLVM requires equal-width operands and a shift count below the
+    // width. Mask before shifting, including for negative i64 counts.
+    when lexer::bitwise(op) {
+        bind kind_name = numeric::native(r.id);
+        vary instr = "and";
+        when op == 94 { instr <- "xor"; }
+        when op == 124 { instr <- "or"; }
+        vary right = b;
+        when lexer::shift(op) {
+            instr <- "shl";
+            when op == lexer::ShiftRight {
+                instr <- "lshr";
+                when r.id == ty::Int { instr <- "ashr"; }
+            }
+            when numeric::width(c[r.y].id) > numeric::width(r.id) {
+                right <- "%narrow" + n;
+                show right + " = trunc i64 " + b + " to " + kind_name;
+            }
+            show "%shift" + n + " = and " + kind_name + " " + right + ", " + num(8 * numeric::width(r.id) - 1);
+            right <- "%shift" + n;
+        }
+        show dest + instr + " " + kind_name + " " + a + ", " + right;
+        give 0;
+    }
     when numeric::extra(c[r.x].id) { give numeric::binary(c[r.x].id, op, n, dest, a, b); }
     when c[r.x].id == ty::Text {
         bind args = "(ptr " + a + ", ptr " + b + ")";
@@ -441,6 +466,12 @@ task upper(c: []mir::Inst, i: i64, depth: i64) -> i64 {
         when c[r.y].id == numeric::U32 { give 4294967295; }
     }
     when r.op != "binary" { give -1; }
+    // AND with a nonnegative literal clears the sign bit and cannot
+    // produce a value above the mask, regardless of the other operand.
+    when r.z == 38 {
+        when c[r.y].op == "imm" { when c[r.y].x >= 0 { give c[r.y].x; } }
+        when c[r.x].op == "imm" { when c[r.x].x >= 0 { give c[r.x].x; } }
+    }
     bind a = upper(c, r.x, depth + 1);
     when a < 0 { give -1; }
     when r.z == 37 {
@@ -803,6 +834,7 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
     when op == "call" { give invoke(t, c, i); }
     when op == "load" { show dst + "load " + name + ", ptr " + slot(r.x); give 0; }
     when sy::either(op, "slot", "address") { show dst + "getelementptr i8, ptr " + slot(r.x) + ", i64 0"; give 0; }
+    when op == "indirect.ptr" { show dst + "getelementptr i8, ptr " + a + ", i64 0"; give 0; }
     when op == "init" { show "store " + name + " " + b + ", ptr " + slot(r.x); give 0; }
     when sy::either(op, "store", "deref") {
         when storage::indexed(c, r.x, slots) {
@@ -817,6 +849,7 @@ task instruction(s: []sy::Info, t: []ty::Type, c: []mir::Inst, i: i64, inputs: [
     when op == "deref" { show dst + "load " + name + ", ptr " + a; give 0; }
     when op == "binary" { give binary(t, c, i); }
     when op == "unary" {
+        when r.z == 126 { show dst + "xor " + name + " " + a + ", -1"; }
         when r.z == 33 { show dst + "xor i64 " + a + ", 1"; }
         when r.z == 42 { show dst + "load " + name + ", ptr " + a; }
         when r.z == 45 {
