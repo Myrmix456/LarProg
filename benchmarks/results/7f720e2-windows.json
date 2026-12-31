@@ -1,0 +1,2522 @@
+{
+  "schema": 1,
+  "machine": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "arch": "AMD64",
+    "cpu": "Intel64 Family 6 Model 141 Stepping 1, GenuineIntel",
+    "logical_cpus": 16,
+    "python": "3.14.5"
+  },
+  "tools": {
+    "LP": "larc 0.5.0",
+    "Rust": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "Go": "go version go1.26.5 windows/amd64",
+    "Zig": "0.17.1",
+    "backend": "0.17.1"
+  },
+  "created": "2026-12-31T12:30:50.643107+00:00",
+  "quick": false,
+  "warmups": 1,
+  "runs": 6,
+  "builds": {
+    "LP": {
+      "build_ms": 7264.2098,
+      "binary_bytes": 244736,
+      "source_sha256": "0ed972d2a3d26f73655b1479eb69987ab3a43b537f86ea039157a80a3caee536",
+      "steps": [
+        [
+          "larc.exe",
+          "build",
+          "suite.larp",
+          "-O3"
+        ]
+      ],
+      "repeat_ms": [
+        1809.2025,
+        1610.5721,
+        1571.6182
+      ]
+    },
+    "C": {
+      "build_ms": 2727.1676,
+      "binary_bytes": 222720,
+      "source_sha256": "cf284f8915f5e2d9f3e37e1298e742ccc2af9088fb7f5f6e1708c102fa063d52",
+      "steps": [
+        [
+          "zig",
+          "cc",
+          "-O3",
+          "suite.c",
+          "-o",
+          "suite.exe"
+        ]
+      ],
+      "repeat_ms": [
+        3783.4613,
+        3779.047,
+        3142.2466
+      ]
+    },
+    "C++": {
+      "build_ms": 5040.3827,
+      "binary_bytes": 222720,
+      "source_sha256": "cf284f8915f5e2d9f3e37e1298e742ccc2af9088fb7f5f6e1708c102fa063d52",
+      "steps": [
+        [
+          "zig",
+          "cc",
+          "-O3",
+          "-x",
+          "c++",
+          "-std=c++17",
+          "suite.c",
+          "-o",
+          "suite.exe"
+        ]
+      ],
+      "repeat_ms": [
+        4253.2492,
+        3915.2198,
+        4133.265
+      ]
+    },
+    "Rust": {
+      "build_ms": 4016.0077,
+      "binary_bytes": 174080,
+      "source_sha256": "01cd4cee3e38b3cdf06f4b0c0235a7525fc5d2e7cb216fa0982fbf9c56847329",
+      "steps": [
+        [
+          "rustc",
+          "-C",
+          "opt-level=3",
+          "suite.rs",
+          "-o",
+          "suite.exe"
+        ]
+      ],
+      "repeat_ms": [
+        2281.7258,
+        1918.1522,
+        1969.6286
+      ]
+    },
+    "Go": {
+      "build_ms": 42373.748,
+      "binary_bytes": 2607616,
+      "source_sha256": "37aabec129c2874e365cae54bc8f6bb0b46cce603c8c5accc9c59b4a3f104a93",
+      "steps": [
+        [
+          "go",
+          "build",
+          "-o",
+          "suite.exe",
+          "suite.go"
+        ]
+      ],
+      "repeat_ms": [
+        2734.2073,
+        2496.3281,
+        2477.6396
+      ]
+    },
+    "Zig": {
+      "build_ms": 41499.6068,
+      "binary_bytes": 874496,
+      "source_sha256": "9d0da29a18e3fcdf03c251b9c05426f1849dfec3916f4efc9a653993ec25a0c8",
+      "steps": [
+        [
+          "zig",
+          "build-exe",
+          "suite.zig",
+          "-O",
+          "ReleaseFast",
+          "-lc",
+          "-femit-bin=suite.exe"
+        ]
+      ],
+      "repeat_ms": [
+        33913.5122,
+        31076.7498,
+        33156.4711
+      ]
+    }
+  },
+  "cases": {
+    "startup": {
+      "input": "0\n",
+      "answer": 0,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 23.0321,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 22.9265,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 20.9012,
+            "cpu_ms": 0.0,
+            "peak_bytes": 4251648
+          },
+          {
+            "wall_ms": 34.9238,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 21.2342,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 22.5295,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4255744
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 22.2089,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 22.0938,
+            "cpu_ms": 0.0,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 21.6469,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 22.347,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 22.4439,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 21.8225,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4235264
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 23.7612,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 23.9508,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4235264
+          },
+          {
+            "wall_ms": 20.9616,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 22.6129,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 24.1477,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 21.6876,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4243456
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 23.1367,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 22.4234,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4378624
+          },
+          {
+            "wall_ms": 23.5016,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4374528
+          },
+          {
+            "wall_ms": 24.0052,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 51.1885,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4378624
+          },
+          {
+            "wall_ms": 27.6522,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4374528
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 30.9468,
+            "cpu_ms": 31.25,
+            "peak_bytes": 5967872
+          },
+          {
+            "wall_ms": 27.6393,
+            "cpu_ms": 15.625,
+            "peak_bytes": 5963776
+          },
+          {
+            "wall_ms": 27.2705,
+            "cpu_ms": 15.625,
+            "peak_bytes": 5967872
+          },
+          {
+            "wall_ms": 30.4829,
+            "cpu_ms": 15.625,
+            "peak_bytes": 6086656
+          },
+          {
+            "wall_ms": 104.826,
+            "cpu_ms": 46.875,
+            "peak_bytes": 6074368
+          },
+          {
+            "wall_ms": 28.8552,
+            "cpu_ms": 31.25,
+            "peak_bytes": 6045696
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 22.8915,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4272128
+          },
+          {
+            "wall_ms": 22.9292,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 22.3945,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4272128
+          },
+          {
+            "wall_ms": 23.0971,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 58.1041,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 22.2039,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4268032
+          }
+        ]
+      }
+    },
+    "fib": {
+      "input": "380\n",
+      "answer": 39088169,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 21.6457,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 22.8666,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 22.4716,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 19.606,
+            "cpu_ms": 0.0,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 19.4863,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 23.9789,
+            "cpu_ms": 0.0,
+            "peak_bytes": 4259840
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 534.1086,
+            "cpu_ms": 500.0,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 405.351,
+            "cpu_ms": 406.25,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 405.1668,
+            "cpu_ms": 406.25,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 388.613,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 419.8563,
+            "cpu_ms": 406.25,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 403.8745,
+            "cpu_ms": 359.375,
+            "peak_bytes": 4235264
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 456.6891,
+            "cpu_ms": 437.5,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 393.5102,
+            "cpu_ms": 375.0,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 448.9663,
+            "cpu_ms": 437.5,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 397.3812,
+            "cpu_ms": 375.0,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 405.9398,
+            "cpu_ms": 375.0,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 401.4667,
+            "cpu_ms": 406.25,
+            "peak_bytes": 4243456
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 478.6466,
+            "cpu_ms": 437.5,
+            "peak_bytes": 4386816
+          },
+          {
+            "wall_ms": 401.1928,
+            "cpu_ms": 375.0,
+            "peak_bytes": 4374528
+          },
+          {
+            "wall_ms": 397.0031,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4374528
+          },
+          {
+            "wall_ms": 405.4284,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4386816
+          },
+          {
+            "wall_ms": 404.629,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4378624
+          },
+          {
+            "wall_ms": 402.3799,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4374528
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 863.8992,
+            "cpu_ms": 843.75,
+            "peak_bytes": 6045696
+          },
+          {
+            "wall_ms": 776.5666,
+            "cpu_ms": 765.625,
+            "peak_bytes": 6184960
+          },
+          {
+            "wall_ms": 761.3656,
+            "cpu_ms": 765.625,
+            "peak_bytes": 6115328
+          },
+          {
+            "wall_ms": 767.7944,
+            "cpu_ms": 781.25,
+            "peak_bytes": 6033408
+          },
+          {
+            "wall_ms": 762.6612,
+            "cpu_ms": 781.25,
+            "peak_bytes": 6127616
+          },
+          {
+            "wall_ms": 768.7876,
+            "cpu_ms": 750.0,
+            "peak_bytes": 6000640
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 411.7024,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4272128
+          },
+          {
+            "wall_ms": 399.046,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 391.3254,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 401.7645,
+            "cpu_ms": 406.25,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 391.5617,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4272128
+          },
+          {
+            "wall_ms": 428.3528,
+            "cpu_ms": 406.25,
+            "peak_bytes": 4268032
+          }
+        ]
+      }
+    },
+    "math": {
+      "input": "200000001\n",
+      "answer": 2051530347,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 186.9566,
+            "cpu_ms": 171.875,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 186.7106,
+            "cpu_ms": 171.875,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 187.5407,
+            "cpu_ms": 171.875,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 189.2625,
+            "cpu_ms": 187.5,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 186.6195,
+            "cpu_ms": 187.5,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 187.108,
+            "cpu_ms": 171.875,
+            "peak_bytes": 4259840
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 286.8138,
+            "cpu_ms": 281.25,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 297.7604,
+            "cpu_ms": 281.25,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 296.2928,
+            "cpu_ms": 281.25,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 300.1354,
+            "cpu_ms": 296.875,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 296.1773,
+            "cpu_ms": 281.25,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 295.3704,
+            "cpu_ms": 265.625,
+            "peak_bytes": 4243456
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 298.8475,
+            "cpu_ms": 296.875,
+            "peak_bytes": 4235264
+          },
+          {
+            "wall_ms": 290.5612,
+            "cpu_ms": 281.25,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 298.4114,
+            "cpu_ms": 296.875,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 301.4574,
+            "cpu_ms": 296.875,
+            "peak_bytes": 4239360
+          },
+          {
+            "wall_ms": 296.4241,
+            "cpu_ms": 281.25,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 293.3072,
+            "cpu_ms": 296.875,
+            "peak_bytes": 4243456
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 322.3523,
+            "cpu_ms": 328.125,
+            "peak_bytes": 4378624
+          },
+          {
+            "wall_ms": 315.5554,
+            "cpu_ms": 312.5,
+            "peak_bytes": 4399104
+          },
+          {
+            "wall_ms": 316.2968,
+            "cpu_ms": 312.5,
+            "peak_bytes": 4378624
+          },
+          {
+            "wall_ms": 322.1916,
+            "cpu_ms": 312.5,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 317.0719,
+            "cpu_ms": 312.5,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 314.3961,
+            "cpu_ms": 312.5,
+            "peak_bytes": 4378624
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 355.9244,
+            "cpu_ms": 343.75,
+            "peak_bytes": 6107136
+          },
+          {
+            "wall_ms": 342.8376,
+            "cpu_ms": 343.75,
+            "peak_bytes": 6062080
+          },
+          {
+            "wall_ms": 354.417,
+            "cpu_ms": 328.125,
+            "peak_bytes": 6004736
+          },
+          {
+            "wall_ms": 367.5307,
+            "cpu_ms": 359.375,
+            "peak_bytes": 6053888
+          },
+          {
+            "wall_ms": 353.1569,
+            "cpu_ms": 359.375,
+            "peak_bytes": 6004736
+          },
+          {
+            "wall_ms": 348.0509,
+            "cpu_ms": 343.75,
+            "peak_bytes": 5955584
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 281.7976,
+            "cpu_ms": 281.25,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 283.7061,
+            "cpu_ms": 265.625,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 281.245,
+            "cpu_ms": 265.625,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 291.4457,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 279.4729,
+            "cpu_ms": 281.25,
+            "peak_bytes": 4268032
+          },
+          {
+            "wall_ms": 281.6491,
+            "cpu_ms": 281.25,
+            "peak_bytes": 4259840
+          }
+        ]
+      }
+    },
+    "sort": {
+      "input": "160002\n",
+      "answer": 25778615990,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 50.8319,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4251648
+          },
+          {
+            "wall_ms": 43.4345,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4247552
+          },
+          {
+            "wall_ms": 49.9512,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4251648
+          },
+          {
+            "wall_ms": 47.3411,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4251648
+          },
+          {
+            "wall_ms": 46.2138,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4251648
+          },
+          {
+            "wall_ms": 47.3131,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4251648
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 105.4242,
+            "cpu_ms": 93.75,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 110.6994,
+            "cpu_ms": 93.75,
+            "peak_bytes": 4354048
+          },
+          {
+            "wall_ms": 110.9964,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 109.8056,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 108.6574,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4354048
+          },
+          {
+            "wall_ms": 108.8543,
+            "cpu_ms": 93.75,
+            "peak_bytes": 4354048
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 113.2809,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 108.1666,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 108.2346,
+            "cpu_ms": 93.75,
+            "peak_bytes": 4354048
+          },
+          {
+            "wall_ms": 112.9363,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4354048
+          },
+          {
+            "wall_ms": 114.8803,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 114.3814,
+            "cpu_ms": 93.75,
+            "peak_bytes": 4358144
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 132.5953,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4366336
+          },
+          {
+            "wall_ms": 133.6322,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4366336
+          },
+          {
+            "wall_ms": 129.2997,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4497408
+          },
+          {
+            "wall_ms": 134.9896,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4370432
+          },
+          {
+            "wall_ms": 134.5277,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4501504
+          },
+          {
+            "wall_ms": 129.6327,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4362240
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 106.6042,
+            "cpu_ms": 93.75,
+            "peak_bytes": 6197248
+          },
+          {
+            "wall_ms": 103.1964,
+            "cpu_ms": 93.75,
+            "peak_bytes": 6197248
+          },
+          {
+            "wall_ms": 108.6067,
+            "cpu_ms": 109.375,
+            "peak_bytes": 6135808
+          },
+          {
+            "wall_ms": 107.2973,
+            "cpu_ms": 109.375,
+            "peak_bytes": 6135808
+          },
+          {
+            "wall_ms": 113.1342,
+            "cpu_ms": 109.375,
+            "peak_bytes": 6176768
+          },
+          {
+            "wall_ms": 103.9406,
+            "cpu_ms": 93.75,
+            "peak_bytes": 6135808
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 127.5077,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4378624
+          },
+          {
+            "wall_ms": 124.938,
+            "cpu_ms": 109.375,
+            "peak_bytes": 4378624
+          },
+          {
+            "wall_ms": 126.6398,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 128.2918,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 132.9791,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 117.5866,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4378624
+          }
+        ]
+      }
+    },
+    "array": {
+      "input": "5242883\n",
+      "answer": 841602086101,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 25.22,
+            "cpu_ms": 0.0,
+            "peak_bytes": 7946240
+          },
+          {
+            "wall_ms": 27.7417,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7950336
+          },
+          {
+            "wall_ms": 32.7283,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7950336
+          },
+          {
+            "wall_ms": 29.5777,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7946240
+          },
+          {
+            "wall_ms": 33.3907,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7950336
+          },
+          {
+            "wall_ms": 35.5701,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7950336
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 37.4896,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 29.8277,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 37.211,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7925760
+          },
+          {
+            "wall_ms": 38.7444,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 30.4453,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 29.503,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7933952
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 34.3094,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 37.626,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 38.0485,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 38.622,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 37.129,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 36.9613,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7929856
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 38.6304,
+            "cpu_ms": 31.25,
+            "peak_bytes": 8069120
+          },
+          {
+            "wall_ms": 40.214,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8048640
+          },
+          {
+            "wall_ms": 35.3691,
+            "cpu_ms": 31.25,
+            "peak_bytes": 8069120
+          },
+          {
+            "wall_ms": 41.3298,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8073216
+          },
+          {
+            "wall_ms": 42.167,
+            "cpu_ms": 31.25,
+            "peak_bytes": 8077312
+          },
+          {
+            "wall_ms": 39.0815,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8077312
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 42.8483,
+            "cpu_ms": 62.5,
+            "peak_bytes": 11325440
+          },
+          {
+            "wall_ms": 43.2105,
+            "cpu_ms": 31.25,
+            "peak_bytes": 11399168
+          },
+          {
+            "wall_ms": 45.8047,
+            "cpu_ms": 46.875,
+            "peak_bytes": 11288576
+          },
+          {
+            "wall_ms": 43.3517,
+            "cpu_ms": 46.875,
+            "peak_bytes": 11214848
+          },
+          {
+            "wall_ms": 41.9659,
+            "cpu_ms": 31.25,
+            "peak_bytes": 11374592
+          },
+          {
+            "wall_ms": 43.4681,
+            "cpu_ms": 46.875,
+            "peak_bytes": 11472896
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 35.6362,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7954432
+          },
+          {
+            "wall_ms": 36.854,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7958528
+          },
+          {
+            "wall_ms": 29.1108,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7954432
+          },
+          {
+            "wall_ms": 36.6326,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7958528
+          },
+          {
+            "wall_ms": 38.051,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7954432
+          },
+          {
+            "wall_ms": 28.703,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7958528
+          }
+        ]
+      }
+    },
+    "large": {
+      "input": "41943043\n",
+      "answer": 6732849701723,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 154.351,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37310464
+          },
+          {
+            "wall_ms": 148.7941,
+            "cpu_ms": 140.625,
+            "peak_bytes": 37310464
+          },
+          {
+            "wall_ms": 157.1908,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37310464
+          },
+          {
+            "wall_ms": 148.7623,
+            "cpu_ms": 140.625,
+            "peak_bytes": 37310464
+          },
+          {
+            "wall_ms": 156.1475,
+            "cpu_ms": 140.625,
+            "peak_bytes": 37306368
+          },
+          {
+            "wall_ms": 155.4639,
+            "cpu_ms": 140.625,
+            "peak_bytes": 37306368
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 162.8562,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37294080
+          },
+          {
+            "wall_ms": 178.9395,
+            "cpu_ms": 171.875,
+            "peak_bytes": 37294080
+          },
+          {
+            "wall_ms": 169.7313,
+            "cpu_ms": 171.875,
+            "peak_bytes": 37285888
+          },
+          {
+            "wall_ms": 161.288,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37294080
+          },
+          {
+            "wall_ms": 164.3551,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37289984
+          },
+          {
+            "wall_ms": 173.4505,
+            "cpu_ms": 171.875,
+            "peak_bytes": 37294080
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 168.1401,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37289984
+          },
+          {
+            "wall_ms": 176.6218,
+            "cpu_ms": 171.875,
+            "peak_bytes": 37289984
+          },
+          {
+            "wall_ms": 159.2228,
+            "cpu_ms": 140.625,
+            "peak_bytes": 37294080
+          },
+          {
+            "wall_ms": 163.5417,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37294080
+          },
+          {
+            "wall_ms": 165.2211,
+            "cpu_ms": 140.625,
+            "peak_bytes": 37289984
+          },
+          {
+            "wall_ms": 172.6123,
+            "cpu_ms": 171.875,
+            "peak_bytes": 37294080
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 197.2203,
+            "cpu_ms": 187.5,
+            "peak_bytes": 37437440
+          },
+          {
+            "wall_ms": 166.9989,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37433344
+          },
+          {
+            "wall_ms": 167.0489,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37433344
+          },
+          {
+            "wall_ms": 171.7632,
+            "cpu_ms": 171.875,
+            "peak_bytes": 37425152
+          },
+          {
+            "wall_ms": 171.218,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37425152
+          },
+          {
+            "wall_ms": 175.7433,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37416960
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 183.0452,
+            "cpu_ms": 171.875,
+            "peak_bytes": 40714240
+          },
+          {
+            "wall_ms": 180.2941,
+            "cpu_ms": 171.875,
+            "peak_bytes": 40816640
+          },
+          {
+            "wall_ms": 189.5207,
+            "cpu_ms": 187.5,
+            "peak_bytes": 40701952
+          },
+          {
+            "wall_ms": 175.9995,
+            "cpu_ms": 156.25,
+            "peak_bytes": 40710144
+          },
+          {
+            "wall_ms": 187.5812,
+            "cpu_ms": 187.5,
+            "peak_bytes": 40865792
+          },
+          {
+            "wall_ms": 180.5564,
+            "cpu_ms": 171.875,
+            "peak_bytes": 40771584
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 160.7618,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37314560
+          },
+          {
+            "wall_ms": 164.9013,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37314560
+          },
+          {
+            "wall_ms": 162.4069,
+            "cpu_ms": 156.25,
+            "peak_bytes": 37314560
+          },
+          {
+            "wall_ms": 169.1897,
+            "cpu_ms": 140.625,
+            "peak_bytes": 37314560
+          },
+          {
+            "wall_ms": 169.9865,
+            "cpu_ms": 171.875,
+            "peak_bytes": 37318656
+          },
+          {
+            "wall_ms": 159.8224,
+            "cpu_ms": 140.625,
+            "peak_bytes": 37310464
+          }
+        ]
+      }
+    },
+    "text": {
+      "input": "15000004\nLarProg-2026:strings-and-arrays!\n",
+      "answer": 855143765,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 29.9003,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 25.4506,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 29.4058,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 25.4284,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4251648
+          },
+          {
+            "wall_ms": 29.5344,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 27.9677,
+            "cpu_ms": 15.625,
+            "peak_bytes": 4259840
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 41.6938,
+            "cpu_ms": 62.5,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 42.7097,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 40.8534,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 41.2295,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4247552
+          },
+          {
+            "wall_ms": 45.0772,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 43.7666,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4243456
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 42.8366,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 39.5799,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4247552
+          },
+          {
+            "wall_ms": 45.2417,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 42.6716,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 43.1884,
+            "cpu_ms": 62.5,
+            "peak_bytes": 4247552
+          },
+          {
+            "wall_ms": 43.5676,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4243456
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 43.7496,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4390912
+          },
+          {
+            "wall_ms": 43.3999,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4395008
+          },
+          {
+            "wall_ms": 43.5667,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 45.9803,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4390912
+          },
+          {
+            "wall_ms": 45.5177,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4395008
+          },
+          {
+            "wall_ms": 45.0676,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4386816
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 46.9399,
+            "cpu_ms": 31.25,
+            "peak_bytes": 6144000
+          },
+          {
+            "wall_ms": 50.4428,
+            "cpu_ms": 46.875,
+            "peak_bytes": 6094848
+          },
+          {
+            "wall_ms": 47.3273,
+            "cpu_ms": 46.875,
+            "peak_bytes": 6000640
+          },
+          {
+            "wall_ms": 47.2282,
+            "cpu_ms": 46.875,
+            "peak_bytes": 5996544
+          },
+          {
+            "wall_ms": 50.8397,
+            "cpu_ms": 46.875,
+            "peak_bytes": 6164480
+          },
+          {
+            "wall_ms": 48.3708,
+            "cpu_ms": 46.875,
+            "peak_bytes": 6000640
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 41.8389,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4276224
+          },
+          {
+            "wall_ms": 41.876,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4272128
+          },
+          {
+            "wall_ms": 41.7763,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4276224
+          },
+          {
+            "wall_ms": 43.5139,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4276224
+          },
+          {
+            "wall_ms": 42.9778,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4272128
+          },
+          {
+            "wall_ms": 43.4075,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4276224
+          }
+        ]
+      }
+    },
+    "alloc": {
+      "input": "1000005\n",
+      "answer": 2745509984,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 53.0474,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4263936
+          },
+          {
+            "wall_ms": 47.2695,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4263936
+          },
+          {
+            "wall_ms": 47.7591,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4263936
+          },
+          {
+            "wall_ms": 47.5682,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 47.236,
+            "cpu_ms": 46.875,
+            "peak_bytes": 4263936
+          },
+          {
+            "wall_ms": 48.3452,
+            "cpu_ms": 31.25,
+            "peak_bytes": 4259840
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 147.7135,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 149.6675,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 148.7835,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4354048
+          },
+          {
+            "wall_ms": 154.3215,
+            "cpu_ms": 156.25,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 151.5248,
+            "cpu_ms": 156.25,
+            "peak_bytes": 4354048
+          },
+          {
+            "wall_ms": 160.1781,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4358144
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 149.2627,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 148.9372,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4349952
+          },
+          {
+            "wall_ms": 155.8587,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4358144
+          },
+          {
+            "wall_ms": 150.3542,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4354048
+          },
+          {
+            "wall_ms": 149.4591,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4354048
+          },
+          {
+            "wall_ms": 149.1985,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4349952
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 192.6991,
+            "cpu_ms": 187.5,
+            "peak_bytes": 4481024
+          },
+          {
+            "wall_ms": 175.3297,
+            "cpu_ms": 171.875,
+            "peak_bytes": 4493312
+          },
+          {
+            "wall_ms": 175.661,
+            "cpu_ms": 171.875,
+            "peak_bytes": 4476928
+          },
+          {
+            "wall_ms": 179.3324,
+            "cpu_ms": 156.25,
+            "peak_bytes": 4493312
+          },
+          {
+            "wall_ms": 178.1496,
+            "cpu_ms": 156.25,
+            "peak_bytes": 4476928
+          },
+          {
+            "wall_ms": 188.1875,
+            "cpu_ms": 171.875,
+            "peak_bytes": 4481024
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 312.5747,
+            "cpu_ms": 359.375,
+            "peak_bytes": 16146432
+          },
+          {
+            "wall_ms": 275.0239,
+            "cpu_ms": 453.125,
+            "peak_bytes": 12230656
+          },
+          {
+            "wall_ms": 284.313,
+            "cpu_ms": 375.0,
+            "peak_bytes": 15708160
+          },
+          {
+            "wall_ms": 277.0656,
+            "cpu_ms": 390.625,
+            "peak_bytes": 12173312
+          },
+          {
+            "wall_ms": 290.9686,
+            "cpu_ms": 453.125,
+            "peak_bytes": 12378112
+          },
+          {
+            "wall_ms": 278.6124,
+            "cpu_ms": 406.25,
+            "peak_bytes": 12161024
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 155.0106,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 160.6423,
+            "cpu_ms": 156.25,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 146.6994,
+            "cpu_ms": 125.0,
+            "peak_bytes": 4378624
+          },
+          {
+            "wall_ms": 149.886,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4378624
+          },
+          {
+            "wall_ms": 154.2204,
+            "cpu_ms": 140.625,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 158.5203,
+            "cpu_ms": 156.25,
+            "peak_bytes": 4378624
+          }
+        ]
+      }
+    },
+    "threads": {
+      "input": "120000006\n",
+      "answer": 1708978381,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 129.3281,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4296704
+          },
+          {
+            "wall_ms": 125.2124,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4292608
+          },
+          {
+            "wall_ms": 131.8968,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4292608
+          },
+          {
+            "wall_ms": 135.0367,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4292608
+          },
+          {
+            "wall_ms": 129.9708,
+            "cpu_ms": 218.75,
+            "peak_bytes": 4296704
+          },
+          {
+            "wall_ms": 121.3698,
+            "cpu_ms": 218.75,
+            "peak_bytes": 4292608
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 188.0623,
+            "cpu_ms": 343.75,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 194.7761,
+            "cpu_ms": 359.375,
+            "peak_bytes": 4263936
+          },
+          {
+            "wall_ms": 193.4026,
+            "cpu_ms": 343.75,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 185.0864,
+            "cpu_ms": 328.125,
+            "peak_bytes": 4263936
+          },
+          {
+            "wall_ms": 192.6045,
+            "cpu_ms": 343.75,
+            "peak_bytes": 4263936
+          },
+          {
+            "wall_ms": 192.7413,
+            "cpu_ms": 359.375,
+            "peak_bytes": 4255744
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 192.3806,
+            "cpu_ms": 343.75,
+            "peak_bytes": 4263936
+          },
+          {
+            "wall_ms": 190.574,
+            "cpu_ms": 359.375,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 197.232,
+            "cpu_ms": 359.375,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 192.8001,
+            "cpu_ms": 359.375,
+            "peak_bytes": 4263936
+          },
+          {
+            "wall_ms": 188.419,
+            "cpu_ms": 359.375,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 199.2483,
+            "cpu_ms": 375.0,
+            "peak_bytes": 4263936
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 206.1196,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4440064
+          },
+          {
+            "wall_ms": 188.2033,
+            "cpu_ms": 312.5,
+            "peak_bytes": 4448256
+          },
+          {
+            "wall_ms": 205.959,
+            "cpu_ms": 375.0,
+            "peak_bytes": 4431872
+          },
+          {
+            "wall_ms": 197.486,
+            "cpu_ms": 359.375,
+            "peak_bytes": 4444160
+          },
+          {
+            "wall_ms": 202.3474,
+            "cpu_ms": 390.625,
+            "peak_bytes": 4444160
+          },
+          {
+            "wall_ms": 208.3318,
+            "cpu_ms": 375.0,
+            "peak_bytes": 4444160
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 208.9144,
+            "cpu_ms": 375.0,
+            "peak_bytes": 6115328
+          },
+          {
+            "wall_ms": 219.9545,
+            "cpu_ms": 406.25,
+            "peak_bytes": 6029312
+          },
+          {
+            "wall_ms": 227.4189,
+            "cpu_ms": 421.875,
+            "peak_bytes": 6029312
+          },
+          {
+            "wall_ms": 232.8039,
+            "cpu_ms": 406.25,
+            "peak_bytes": 6197248
+          },
+          {
+            "wall_ms": 232.2358,
+            "cpu_ms": 437.5,
+            "peak_bytes": 6250496
+          },
+          {
+            "wall_ms": 228.3353,
+            "cpu_ms": 437.5,
+            "peak_bytes": 6070272
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 174.5924,
+            "cpu_ms": 312.5,
+            "peak_bytes": 4280320
+          },
+          {
+            "wall_ms": 174.5998,
+            "cpu_ms": 312.5,
+            "peak_bytes": 4284416
+          },
+          {
+            "wall_ms": 179.8391,
+            "cpu_ms": 312.5,
+            "peak_bytes": 4284416
+          },
+          {
+            "wall_ms": 180.081,
+            "cpu_ms": 328.125,
+            "peak_bytes": 4280320
+          },
+          {
+            "wall_ms": 179.4996,
+            "cpu_ms": 328.125,
+            "peak_bytes": 4280320
+          },
+          {
+            "wall_ms": 181.9544,
+            "cpu_ms": 343.75,
+            "peak_bytes": 4276224
+          }
+        ]
+      }
+    },
+    "text-long": {
+      "input": "150000004\nLarProg-2026:strings-and-arrays!\n",
+      "answer": 279537456,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 101.6989,
+            "cpu_ms": 93.75,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 99.6631,
+            "cpu_ms": 78.125,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 100.9075,
+            "cpu_ms": 93.75,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 99.9924,
+            "cpu_ms": 93.75,
+            "peak_bytes": 4255744
+          },
+          {
+            "wall_ms": 99.3318,
+            "cpu_ms": 93.75,
+            "peak_bytes": 4259840
+          },
+          {
+            "wall_ms": 96.8425,
+            "cpu_ms": 78.125,
+            "peak_bytes": 4259840
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 248.8498,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4247552
+          },
+          {
+            "wall_ms": 249.3669,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 246.3252,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 249.0592,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4247552
+          },
+          {
+            "wall_ms": 246.86,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 248.6932,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4243456
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 246.135,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4247552
+          },
+          {
+            "wall_ms": 246.1427,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 240.9443,
+            "cpu_ms": 218.75,
+            "peak_bytes": 4247552
+          },
+          {
+            "wall_ms": 241.2066,
+            "cpu_ms": 203.125,
+            "peak_bytes": 4243456
+          },
+          {
+            "wall_ms": 247.4352,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4247552
+          },
+          {
+            "wall_ms": 244.2102,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4239360
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 253.3198,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4386816
+          },
+          {
+            "wall_ms": 251.4723,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4386816
+          },
+          {
+            "wall_ms": 249.8509,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 250.7999,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4382720
+          },
+          {
+            "wall_ms": 250.7214,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4390912
+          },
+          {
+            "wall_ms": 236.2571,
+            "cpu_ms": 218.75,
+            "peak_bytes": 4386816
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 259.177,
+            "cpu_ms": 250.0,
+            "peak_bytes": 6123520
+          },
+          {
+            "wall_ms": 248.6233,
+            "cpu_ms": 250.0,
+            "peak_bytes": 6000640
+          },
+          {
+            "wall_ms": 254.6857,
+            "cpu_ms": 250.0,
+            "peak_bytes": 6062080
+          },
+          {
+            "wall_ms": 255.63,
+            "cpu_ms": 218.75,
+            "peak_bytes": 6033408
+          },
+          {
+            "wall_ms": 259.6419,
+            "cpu_ms": 281.25,
+            "peak_bytes": 6057984
+          },
+          {
+            "wall_ms": 253.2986,
+            "cpu_ms": 250.0,
+            "peak_bytes": 6037504
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 242.3941,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4272128
+          },
+          {
+            "wall_ms": 244.9405,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4272128
+          },
+          {
+            "wall_ms": 244.4913,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4272128
+          },
+          {
+            "wall_ms": 242.7649,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4276224
+          },
+          {
+            "wall_ms": 237.2654,
+            "cpu_ms": 234.375,
+            "peak_bytes": 4276224
+          },
+          {
+            "wall_ms": 245.248,
+            "cpu_ms": 250.0,
+            "peak_bytes": 4272128
+          }
+        ]
+      }
+    },
+    "map": {
+      "input": "5242918\n",
+      "answer": 8797233879136,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 22.3309,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7946240
+          },
+          {
+            "wall_ms": 23.1623,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7946240
+          },
+          {
+            "wall_ms": 24.4438,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7946240
+          },
+          {
+            "wall_ms": 24.8128,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7950336
+          },
+          {
+            "wall_ms": 24.0662,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7950336
+          },
+          {
+            "wall_ms": 25.8417,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7942144
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 51.2835,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 50.4,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 48.4217,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 52.728,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 49.2987,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 53.5352,
+            "cpu_ms": 78.125,
+            "peak_bytes": 7929856
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 50.2092,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 49.9036,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7925760
+          },
+          {
+            "wall_ms": 50.5879,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 53.1359,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 47.6804,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 47.071,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7933952
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 50.9487,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8085504
+          },
+          {
+            "wall_ms": 52.626,
+            "cpu_ms": 62.5,
+            "peak_bytes": 8077312
+          },
+          {
+            "wall_ms": 53.5984,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8073216
+          },
+          {
+            "wall_ms": 62.8534,
+            "cpu_ms": 62.5,
+            "peak_bytes": 8073216
+          },
+          {
+            "wall_ms": 51.744,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8073216
+          },
+          {
+            "wall_ms": 53.7189,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8073216
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 93.721,
+            "cpu_ms": 78.125,
+            "peak_bytes": 11218944
+          },
+          {
+            "wall_ms": 98.8777,
+            "cpu_ms": 78.125,
+            "peak_bytes": 11313152
+          },
+          {
+            "wall_ms": 107.4174,
+            "cpu_ms": 140.625,
+            "peak_bytes": 11235328
+          },
+          {
+            "wall_ms": 112.6721,
+            "cpu_ms": 125.0,
+            "peak_bytes": 11288576
+          },
+          {
+            "wall_ms": 102.1945,
+            "cpu_ms": 93.75,
+            "peak_bytes": 11296768
+          },
+          {
+            "wall_ms": 101.5808,
+            "cpu_ms": 93.75,
+            "peak_bytes": 11313152
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 64.9294,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7958528
+          },
+          {
+            "wall_ms": 67.8207,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7958528
+          },
+          {
+            "wall_ms": 71.519,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7958528
+          },
+          {
+            "wall_ms": 67.8672,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7958528
+          },
+          {
+            "wall_ms": 65.5583,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7954432
+          },
+          {
+            "wall_ms": 68.6046,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7954432
+          }
+        ]
+      }
+    },
+    "reduce": {
+      "input": "5242919\n",
+      "answer": 26391802301280,
+      "samples": {
+        "LP": [
+          {
+            "wall_ms": 23.3847,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7946240
+          },
+          {
+            "wall_ms": 27.371,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7950336
+          },
+          {
+            "wall_ms": 21.7905,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7950336
+          },
+          {
+            "wall_ms": 23.3328,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7946240
+          },
+          {
+            "wall_ms": 26.8593,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7950336
+          },
+          {
+            "wall_ms": 21.8563,
+            "cpu_ms": 15.625,
+            "peak_bytes": 7946240
+          }
+        ],
+        "C": [
+          {
+            "wall_ms": 46.5338,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 47.2649,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 46.163,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 47.8501,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 47.4051,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 53.7823,
+            "cpu_ms": 31.25,
+            "peak_bytes": 7929856
+          }
+        ],
+        "C++": [
+          {
+            "wall_ms": 51.9849,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 52.2889,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 44.5822,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 51.0583,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7929856
+          },
+          {
+            "wall_ms": 52.0903,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7933952
+          },
+          {
+            "wall_ms": 46.6113,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7933952
+          }
+        ],
+        "Rust": [
+          {
+            "wall_ms": 56.3504,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8077312
+          },
+          {
+            "wall_ms": 54.4349,
+            "cpu_ms": 62.5,
+            "peak_bytes": 8085504
+          },
+          {
+            "wall_ms": 47.3781,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8073216
+          },
+          {
+            "wall_ms": 61.4536,
+            "cpu_ms": 31.25,
+            "peak_bytes": 8081408
+          },
+          {
+            "wall_ms": 55.699,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8077312
+          },
+          {
+            "wall_ms": 61.2113,
+            "cpu_ms": 46.875,
+            "peak_bytes": 8085504
+          }
+        ],
+        "Go": [
+          {
+            "wall_ms": 105.5478,
+            "cpu_ms": 109.375,
+            "peak_bytes": 11288576
+          },
+          {
+            "wall_ms": 110.0889,
+            "cpu_ms": 93.75,
+            "peak_bytes": 11456512
+          },
+          {
+            "wall_ms": 104.0672,
+            "cpu_ms": 125.0,
+            "peak_bytes": 11325440
+          },
+          {
+            "wall_ms": 109.2534,
+            "cpu_ms": 109.375,
+            "peak_bytes": 11354112
+          },
+          {
+            "wall_ms": 110.7781,
+            "cpu_ms": 109.375,
+            "peak_bytes": 11325440
+          },
+          {
+            "wall_ms": 112.0541,
+            "cpu_ms": 109.375,
+            "peak_bytes": 11243520
+          }
+        ],
+        "Zig": [
+          {
+            "wall_ms": 66.9837,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7954432
+          },
+          {
+            "wall_ms": 68.577,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7958528
+          },
+          {
+            "wall_ms": 82.9075,
+            "cpu_ms": 46.875,
+            "peak_bytes": 7958528
+          },
+          {
+            "wall_ms": 73.935,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7954432
+          },
+          {
+            "wall_ms": 68.2932,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7958528
+          },
+          {
+            "wall_ms": 69.0484,
+            "cpu_ms": 62.5,
+            "peak_bytes": 7958528
+          }
+        ]
+      }
+    }
+  }
+}
