@@ -49,7 +49,8 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         body = json.dumps(msg, ensure_ascii=False).encode()
         data.extend(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
 
-    message("initialize", {"capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True}}}}, 1)
+    message("initialize", {"rootUri": work.as_uri(),
+            "capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True}}}}, 1)
     message("initialized")
     message("textDocument/didOpen", {"textDocument": dict(uri=uri, version=1, text=source)})
     message("textDocument/completion", cursor, 2)
@@ -143,6 +144,43 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
             "contentChanges": [{"text": "\n".join(broken)}]})
     probe(39, position_in(broken, 1, len(broken[1])))
     message("textDocument/didClose", {"textDocument": ident})
+    # One unopened importer, two aliases, a same-named export in a different
+    # module and a stale on-disk implementation of the open dependency.
+    peer = work / "peer.larp"
+    peer.write_text("use values as a; use values as b;\n"
+                    "task pair() -> i64 { give a::current() + b::current(); }\n")
+    (work / "nested").mkdir()
+    shadow = work / "nested" / "values.larp"
+    shadow.write_text("pub task current() -> i64 { give 0; }")
+    sibling = work / "other.larp"
+    sibling.write_text("use nested.values; task test() -> i64 { give values::current(); }")
+    nested = work / "nested" / "consumer.larp"
+    nested.write_text("use values; pub task read_value() -> i64 { give values::current(); }")
+    app = work / "app.larp"
+    app.write_text("use nested.consumer; task main() -> i64 { give consumer::read_value(); }")
+    modified = ["use values as lib;", "task main() -> i64 {",
+                '    show "😀 lib::current"; show lib::current(); // lib::current', "    give 0;", "}"]
+    point = position_in(modified, 2, modified[2].index("current()") + 2)
+    definition = dict(textDocument=dict(uri=dep.as_uri()), position={"line": 1, "character": 11})
+    def references(number, selection, include=True):
+        message("textDocument/references", dict(selection, context={"includeDeclaration": include}), number)
+
+    message("textDocument/didOpen", {"textDocument": dict(uri=uri, version=1, text="\r\n".join(modified))})
+    references(50, point)
+    revision = "// 😀\r\npub task current() -> i64 { give 55; }"
+    message("textDocument/didOpen", {"textDocument": dict(uri=dep.as_uri(), version=1, text=revision)})
+    references(51, point)
+    references(52, definition, False)
+    message("textDocument/definition", point, 53)
+    message("textDocument/didChange", {"textDocument": dict(uri=dep.as_uri(), version=2),
+            "contentChanges": [{"text": revision.replace("55", "false")}]})
+    references(54, point)
+    message("textDocument/didChange", {"textDocument": dict(uri=dep.as_uri(), version=3),
+            "contentChanges": [{"text": revision}]})
+    references(55, point)
+    message("textDocument/didClose", {"textDocument": dict(uri=dep.as_uri())})
+    references(56, point)
+    message("textDocument/didClose", {"textDocument": ident})
     message("shutdown", number=6)
     message("exit")
     result = run("lsp", data=bytes(data))
@@ -202,4 +240,12 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     assert error["code"] == "E302", error
     assert error["range"]["start"]["character"] == len(line.split("missing")[0].encode("utf-16-le")) // 2, error
     assert src.read_text() == source
-    assert set(work.glob("*.larp")) == {src, dep, unused, abi}
+    assert responses[50] == responses[54] == responses[56] == []
+    assert responses[51] == responses[55]
+    assert [r["uri"] for r in responses[51]] == [uri, nested.as_uri(), peer.as_uri(), peer.as_uri(), dep.as_uri()]
+    assert responses[52] == responses[51][:-1]
+    assert responses[53] == responses[51][-1]
+    assert responses[53]["range"]["start"] == {"line": 1, "character": 9}
+    assert responses[51][0]["range"]["start"]["character"] == point["position"]["character"] - 2
+    assert "current" not in dep.read_text()
+    assert set(work.glob("*.larp")) == {src, dep, unused, abi, peer, sibling, app}

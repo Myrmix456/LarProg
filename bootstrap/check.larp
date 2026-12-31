@@ -76,7 +76,7 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     stamp <- profiler::step(stamp, "symbols");
     when dump == 1 { give Ok(symbols::dump(table[:])); }
     bind references = semantic::analyze(edit(table), units[1].root, library)?;
-    when dump == 2 { bind indexed = symbols::references(table[:], units[1].root); }
+    when dump >= 2 { bind indexed = symbols::references(table[:], units, dump == 3); }
     stamp <- profiler::step(stamp, "semantic");
     vary pool = heap[types::Type](len(nodes) * 8 + 16);
     vary strings = heap(len(data) + constants::Extra);
@@ -216,16 +216,17 @@ task run() -> Result[i64, text] {
                 dump <- 1;
                 recognized <- true;
             }
-            when option == "--references" {
+            when symbols::either(option, "--references", "--project-references") {
                 when dump != 0 { give Err("choose one output mode"); }
                 dump <- 2;
+                when option == "--project-references" { dump <- 3; }
                 pretty <- true;
                 recognized <- true;
             }
             when option == "--lib" { library <- true; recognized <- true; }
             when option == "--freestanding" { standalone <- true; recognized <- true; }
             when option == "--object" { object <- true; library <- true; recognized <- true; }
-            when !recognized { give Err("usage: check FILE [--std DIR] [--diagnostics] [--profile] [--lib | --freestanding] [--fmt | --symbols | --references | --mir | --llvm]"); }
+            when !recognized { give Err("usage: check FILE [--std DIR] [--diagnostics] [--profile] [--lib | --freestanding] [--fmt | --symbols | --references | --project-references | --mir | --llvm]"); }
         }
         i <- i + 1;
     }

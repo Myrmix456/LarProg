@@ -1,5 +1,6 @@
 """LarProg documents, static analysis and an LSP 3.x server over stdio."""
 import json
+import os
 from pathlib import Path
 import re
 import subprocess as sp
@@ -18,7 +19,7 @@ DECL = re.compile(r'\b(?:(pub|export)\s+)?(task|record|choice|trait|const|bind|v
 # Comments and literals end at the line boundary even while typing. Track
 # whether a quote closed so a cursor just after it is back in code.
 HIDE = re.compile(r"""//[^\r\n]*|(?P<quote>["'])(?:\\[^\r\n]?|(?!(?P=quote))[^\\\r\n])*(?P<closed>(?P=quote))?""")
-IMPORT = re.compile(r"\buse\s+(\w+(?:\.\w+)*)(?:\s+as\s+(\w+))?\s*;")
+IMPORT = re.compile(r"\buse\s+(\w+(?:\s*\.\s*\w+)*)(?:\s+as\s+(\w+))?\s*;", re.ASCII)
 DIAG = re.compile(r"^(.+):(\d+):(\d+): (E\d+) (.+)$")
 SYMBOL = {"task": 12, "record": 23, "choice": 10, "trait": 11, "const": 14, "bind": 13, "vary": 13}
 COMPLETION = {"task": 3, "record": 22, "choice": 13, "trait": 8, "const": 21, "bind": 6, "vary": 6}
@@ -74,18 +75,18 @@ class Link(NamedTuple):
     lead: int
 
 
-def links(output, source):
-    rows = output.decode("utf8").splitlines()
-    if not rows or rows[0] != "LPREF1" or (len(rows)-1) % 6:
+def link_rows(rows):
+    if len(rows) % 6:
         raise ValueError("unexpected larc-check reference format")
-    result = {}
-    for i in range(1, len(rows), 6):
+    for i in range(0, len(rows), 6):
         node, target, offset, name, kind, lead = rows[i:i+6]
-        item = Link(int(node), int(target), int(offset), name, kind, int(lead))
-        if not name or not source.startswith(name.encode("ascii"), item.offset):
-            raise ValueError("source and compiler positions disagree")
-        result[item.node] = item
-    return result
+        yield Link(int(node), int(target), int(offset), name, kind, int(lead))
+
+
+def validate(item, source):
+    if not item.name or item.offset < 0 or not source.startswith(item.name.encode("ascii"), item.offset):
+        raise ValueError("source and compiler positions disagree")
+    return item
 
 
 def ranges(text, sites):
@@ -175,8 +176,16 @@ def analyze(path, text):
         flags.append("--lib")
     source, result = run_buffer(path, text, [CHECKER], flags)
     if not result.returncode:
-        index = links(result.stdout, text.encode("utf8"))
+        rows = result.stdout.decode("utf8").splitlines()
+        if not rows or rows[0] != "LPREF1":
+            raise ValueError("unexpected larc-check reference format")
+        raw = text.encode("utf8")
+        index = {s.node: validate(s, raw) for s in link_rows(rows[1:])}
         return index, list(warnings(text, index))
+    return None, [diagnostic(result, source, text)]
+
+
+def diagnostic(result, source, text, paths=None):
     # A failed type or ownership check may follow a partial reference stream.
     error = (result.stderr or result.stdout).decode("utf8", "replace").splitlines()
     message = next((line for line in error if DIAG.match(line)), "Compiler check failed")
@@ -187,7 +196,9 @@ def analyze(path, text):
         line = text.split("\n")[row]
         start = units(line.encode("utf8")[:int(match[3])-1].decode("utf8", "replace"))
         diag.update(range=span(row, start, 1), code=match[4], message=match[5])
-    return None, [diag]
+    elif match and paths and Path(match[1]) in paths:
+        diag["message"] = str(paths[Path(match[1])]) + message[len(match[1]):]
+    return diag
 
 
 def at_position(text, position, index):
@@ -200,14 +211,177 @@ def at_position(text, position, index):
     return next((s for s in index.values() if s.offset <= offset <= s.offset + len(s.name)), None)
 
 
-def refactor(method, params, path, text, index, item, version, versioned):
-    uri = params["textDocument"]["uri"]
-    if method == "textDocument/references":
-        if item is None:
+def imports(text):
+    for match in IMPORT.finditer(mask(text)):
+        parts = re.split(r"\s*\.\s*", match[1])
+        std = parts[0] == "std" and len(parts) > 1
+        yield match[2] or parts[-1], std, Path(*(parts[1:] if std else parts)).with_suffix(".larp")
+
+
+class Graph:
+    """IDs belong to one compiler invocation. File and byte position survive a new entry."""
+    def __init__(self, output, paths, sources):
+        rows = output.decode("utf8").splitlines()
+        if not rows or rows[0] != "LPREF2":
+            raise ValueError("unexpected larc-check project reference format")
+        stop = 2 + int(rows[1]) * 3
+        units = [(int(rows[i]), int(rows[i + 1]), paths[Path(rows[i + 2])])
+                 for i in range(2, stop, 3)]
+        self.files = {path: {} for _, _, path in units}
+        self.declarations = {}
+        current = 0
+        raw = sources[units[0][2]].encode("utf8")
+        for item in link_rows(rows[stop:]):
+            while item.node > units[current][0]:
+                current += 1
+                raw = sources[units[current][2]].encode("utf8")
+            _, base, path = units[current]
+            local = validate(item._replace(offset=item.offset - base), raw)
+            self.files[path][item.node] = local
+            if item.node == item.target:
+                self.declarations[item.node] = (path, local)
+
+
+class Project:
+    """One consistent source snapshot per request, including every open buffer."""
+    def __init__(self, opened, roots):
+        self.uris = {file_path(uri): uri for uri in opened}
+        self.sources = {path: opened[uri] for path, uri in self.uris.items()}
+        self.roots = roots
+        self.edges = {}
+        self.graphs = {}
+        self.inputs = {}
+
+    def read(self, path):
+        if path not in self.sources:
+            self.sources[path] = path.read_bytes().decode("utf8")
+        return self.sources[path]
+
+    def dependencies(self, path):
+        if path not in self.edges:
+            self.edges[path] = list(imports(self.read(path)))
+        return self.edges[path]
+
+    def check(self, entry):
+        if entry in self.graphs:
+            return self.graphs[entry]
+        # The compiler resolves every dotted import relative to the entry,
+        # including those inside subdirectories. Keep std in its own tree.
+        with tempfile.TemporaryDirectory() as work:
+            base, lib = Path(work) / "src", Path(work) / "std"
+            source = base / entry.name
+            paths = {}
+            todo = [(source, entry)]
+            while todo:
+                dest, path = todo.pop()
+                if dest in paths:
+                    continue
+                paths[dest] = path
+                try:
+                    data = self.read(path)
+                except (OSError, UnicodeError):
+                    if path == entry:
+                        raise
+                    continue  # Let the checker diagnose the missing import.
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data.encode("utf8"))
+                for _, std, relative in self.dependencies(path):
+                    dep = ((LIB if std else entry.parent) / relative).resolve()
+                    todo.append(((lib if std else base) / relative, dep))
+            args = [CHECKER, source, "--std", lib, "--project-references"]
+            if not re.search(r"\btask\s+main\s*\(", mask(self.sources[entry])):
+                args.append("--lib")
+            result = sp.run(args, cwd=work, stdin=sp.DEVNULL, capture_output=True, timeout=30)
+            self.inputs[entry] = set(paths.values())
+            if result.returncode:
+                value = None, [diagnostic(result, source, self.sources[entry], paths)]
+            else:
+                graph = Graph(result.stdout, paths, self.sources)
+                value = graph, list(warnings(self.sources[entry], graph.files[entry]))
+            self.graphs[entry] = value
+            return value
+
+    def entries(self):
+        candidates = set(self.uris)
+        for root in self.roots:
+            for folder, dirs, names in os.walk(root):
+                dirs[:] = [d for d in dirs if d not in (".git", ".lar-cache", "node_modules", "build")
+                           and not d.startswith(".larc-") and not (Path(folder) / d).is_symlink()]
+                for name in names:
+                    path = Path(folder) / name
+                    if path.suffix in (".larp", ".lar") and not path.is_symlink() and path.is_file():
+                        candidates.add(path)
+        return sorted(candidates)
+
+    def reachable(self, entry):
+        """Walk potential imports only to select checker inputs, never to infer a link."""
+        todo, seen = [entry], set()
+        while todo:
+            path = todo.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            try:
+                deps = [((LIB if std else entry.parent) / rel).resolve()
+                        for _, std, rel in self.dependencies(path)]
+            except (OSError, UnicodeError):
+                continue
+            yield path, deps
+            todo.extend(deps)
+
+    def context(self, path):
+        graph, errors = self.check(path)
+        if graph:
+            return graph, errors
+        # A submodule can import siblings relative to the application entry
+        # and fail as an isolated library. Prefer an open, checked application.
+        for entry in self.uris:
+            if entry.parent == path.parent or entry.parent not in path.parents:
+                continue
+            if any(path in deps for _, deps in self.reachable(entry)):
+                parent, _ = self.check(entry)
+                self.inputs[path].update(self.inputs[entry])
+                if parent and path in parent.files:
+                    return parent, list(warnings(self.sources[path], parent.files[path]))
+        return None, errors
+
+    def references(self, graph, item, include):
+        if item is None or item.target not in graph.declarations:
             return []
-        include = params["context"]["includeDeclaration"]
-        refs = [s for s in index.values() if s.target == item.target and (include or s.node != s.target)]
-        return [dict(uri=uri, range=r) for r in ranges(text, refs)]
+        owner, decl = graph.declarations[item.target]
+        sites = {}
+
+        def collect(current):
+            # Compare declaration locations, never AST numbers between graphs.
+            targets = {s.node for s in current.files.get(owner, {}).values()
+                       if s.node == s.target and (s.offset, s.name, s.kind) ==
+                       (decl.offset, decl.name, decl.kind)}
+            for path, index in current.files.items():
+                for site in index.values():
+                    if site.target in targets and (include or site.node != site.target):
+                        sites.setdefault(path, {})[site.offset] = site
+
+        collect(graph)
+        if decl.lead == 286:  # Only pub declarations are visible to other modules.
+            covered = set()
+            for entry in self.entries():
+                try:
+                    if not any(owner in deps and (entry.parent, path) not in covered
+                               and decl.name in self.sources[path]
+                               for path, deps in self.reachable(entry)):
+                        continue
+                    other, _ = self.check(entry)
+                    if other:
+                        collect(other)
+                        covered.update((entry.parent, path) for path in other.files)
+                except (OSError, UnicodeError):
+                    continue  # Concurrently removed or unreadable source.
+        return [dict(uri=self.uris.get(path, path.as_uri()), range=r)
+                for path in sorted(sites) for r in ranges(self.sources[path], sites[path].values())]
+
+
+def refactor(method, params, path, text, index, item, version, versioned, opened):
+    uri = params["textDocument"]["uri"]
     supported = item and item.kind in ("binding", "parameter", "payload")
     if method == "textDocument/prepareRename":
         return next(ranges(text, [item])) if supported else None
@@ -229,9 +403,10 @@ def refactor(method, params, path, text, index, item, version, versioned):
     updated.extend(original[start:])
     # Type checks alone cannot detect accidental capture of a same-typed
     # reference. Verify every previous node still resolves to its declaration.
-    after, issues = analyze(path, updated.decode("utf8"))
-    if after is None:
+    graph, issues = Project({**opened, uri: updated.decode("utf8")}, ()).context(path)
+    if graph is None:
         raise ValueError(issues[0]["message"])
+    after = graph.files[path]
     if index.keys() != after.keys() or any(
         after[node] != expected.get(node, old._replace(offset=after[node].offset))
         for node, old in index.items()
@@ -279,7 +454,7 @@ def read_message():
     return json.loads(sys.stdin.buffer.read(size))
 
 
-def lookup(path, data, position, opened):
+def lookup(path, data, position, project):
     line = data.split("\n")[position["line"]]
     left = line.encode("utf-16-le")[:2 * position["character"]].decode("utf-16-le", "ignore")
     for token in HIDE.finditer(line):
@@ -291,21 +466,22 @@ def lookup(path, data, position, opened):
     word = before[2] + re.match(r"\w*", line[len(left):])[0]
     alias = before[1]
     if alias:
-        for item in IMPORT.finditer(mask(data)):
-            parts = item[1].split(".")
-            if alias == (item[2] or parts[-1]):
-                std = parts[0] == "std" and len(parts) > 1
-                base = LIB if std else path.parent
-                dep = base.joinpath(*(parts[1:] if std else parts)).with_suffix(".larp")
-                uri = dep.as_uri()
-                contents = opened[uri] if uri in opened else dep.read_text(encoding="utf8")
+        for name, std, relative in project.dependencies(path):
+            if alias == name:
+                dep = ((LIB if std else path.parent) / relative).resolve()
+                uri = project.uris.get(dep, dep.as_uri())
+                contents = project.read(dep)
                 return uri, word, [s for s in symbols(contents) if s["public"]]
         return path.as_uri(), word, []
     return path.as_uri(), word, list(symbols(data))
 
 
-def handle(method, p, opened, checked, versioned):
+def handle(method, p, opened, checked, versioned, roots):
     if method == "initialize":
+        folders = [f["uri"] for f in p.get("workspaceFolders") or []]
+        for uri in folders or [p.get("rootUri")]:
+            if uri and urlsplit(uri).scheme == "file":
+                roots.add(file_path(uri))
         return {"capabilities": {"textDocumentSync": 1, "hoverProvider": True,
                 "documentSymbolProvider": True, "definitionProvider": True, "referencesProvider": True,
                 "documentFormattingProvider": True,
@@ -320,8 +496,7 @@ def handle(method, p, opened, checked, versioned):
         opened.pop(uri, None)
         checked.pop(uri, None)
         send(method="textDocument/publishDiagnostics", params=dict(uri=uri, diagnostics=[]))
-        return
-    if method.endswith(("/didOpen", "/didChange")):
+    elif method.endswith(("/didOpen", "/didChange")):
         version = doc.get("version")
         previous, _ = checked.get(uri, (None, None))
         if (method.endswith("/didChange") and previous is not None
@@ -329,14 +504,19 @@ def handle(method, p, opened, checked, versioned):
             return
         data = doc["text"] if "text" in doc else p["contentChanges"][-1]["text"]
         opened[uri] = data
-        # Invalidate old links even if analysis of this revision times out.
-        checked[uri] = (version, None)
-        index, errors = analyze(path, data)
-        checked[uri] = (version, index)
-        send(method="textDocument/publishDiagnostics",
-             params=dict(uri=uri, diagnostics=errors, version=version))
+        checked[uri] = (version, set())
+    project = Project(opened, roots)
+    if method.endswith(("/didOpen", "/didChange", "/didClose")):
+        for document, (version, deps) in checked.items():
+            if document != uri and path not in deps:
+                continue
+            entry = file_path(document)
+            graph, errors = project.context(entry)
+            checked[document] = (version, project.inputs[entry])
+            send(method="textDocument/publishDiagnostics",
+                 params=dict(uri=document, diagnostics=errors, version=version))
         return
-    data = opened[uri] if uri in opened else path.read_bytes().decode("utf8")
+    data = project.read(path)
     if method == "textDocument/formatting":
         return format_document(path, data)
     if method.endswith("/documentSymbol"):
@@ -344,23 +524,26 @@ def handle(method, p, opened, checked, versioned):
                      selectionRange=s["range"]) for s in symbols(data)]
     if method in ("textDocument/references", "textDocument/prepareRename",
                   "textDocument/rename", "textDocument/definition", "textDocument/hover"):
-        version, index = checked.get(uri, (None, None))
-        if uri not in checked:
-            index, _ = analyze(path, data)
+        version, _ = checked.get(uri, (None, None))
+        graph, _ = project.context(path)
+        index = graph.files[path] if graph else None
         selected = at_position(data, p["position"], index) if index else None
+        if method == "textDocument/references":
+            return project.references(graph, selected, p["context"]["includeDeclaration"])
         if method not in ("textDocument/definition", "textDocument/hover"):
-            return refactor(method, p, path, data, index, selected, version, versioned)
-        if selected and selected.target in index:
-            declaration = index[selected.target]
+            return refactor(method, p, path, data, index, selected, version, versioned, opened)
+        if selected and selected.target in graph.declarations:
+            owner, declaration = graph.declarations[selected.target]
             if method == "textDocument/definition":
-                return dict(uri=uri, range=next(ranges(data, [declaration])))
+                return dict(uri=project.uris.get(owner, owner.as_uri()),
+                            range=next(ranges(project.sources[owner], [declaration])))
             if declaration.kind in ("binding", "parameter", "payload"):
                 kind = {267: "bind", 268: "vary", 287: "const"}.get(declaration.lead, declaration.kind)
                 return {"contents": {"language": "larprog", "value": kind + " " + declaration.name},
                         "range": next(ranges(data, [selected]))}
     elif method != "textDocument/completion":
         return None
-    target, word, found = lookup(path, data, p["position"], opened)
+    target, word, found = lookup(path, data, p["position"], project)
     if method.endswith("/completion"):
         items = [dict(label=s["name"], kind=COMPLETION[s["kind"]], detail=s["signature"],
                       documentation=s["doc"]) for s in found]
@@ -381,6 +564,7 @@ def handle(method, p, opened, checked, versioned):
 def serve():
     opened = {}
     checked = {}
+    roots = set()
     versioned = False
     stopped = False
     while True:
@@ -395,7 +579,7 @@ def serve():
             if method == "initialize":
                 workspace = params.get("capabilities", {}).get("workspace", {})
                 versioned = workspace.get("workspaceEdit", {}).get("documentChanges", False)
-            result = handle(method, params, opened, checked, versioned)
+            result = handle(method, params, opened, checked, versioned, roots)
             if "id" in msg:
                 send(id=msg["id"], result=result)
         except (ValueError, KeyError, OSError, IndexError, sp.TimeoutExpired) as exc:

@@ -292,11 +292,25 @@ pub task dump(s: []Info) -> i64 {
     give 0;
 }
 
-// Entry-file links before specialization. Node IDs stay stable across
+// Links before specialization. Node IDs stay stable across
 // identifier-only edits even when UTF-8 byte offsets shift. Clients must
 // discard the stream if the remaining compiler checks fail.
-pub task references(s: []Info, root: i64) -> i64 {
-    show "LPREF1";
+pub task references(s: []Info, units: []modules::Unit, project: bool) -> i64 {
+    vary root = units[1].root;
+    when project {
+        // Each module ends at its root node. Positions in the link stream
+        // are byte offsets in the shared arena, relative to raw per file.
+        show "LPREF2";
+        show len(units) - 1;
+        vary unit = 1;
+        cycle unit < len(units) {
+            show units[unit].root;
+            show units[unit].raw;
+            show units[unit].path;
+            unit <- unit + 1;
+        }
+        root <- len(s);
+    } else { show "LPREF1"; }
     vary i = 1;
     cycle i < root {
         bind kind = s[i].kind;
