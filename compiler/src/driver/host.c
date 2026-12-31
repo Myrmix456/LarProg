@@ -211,6 +211,46 @@ int64_t larhost_exec(int64_t mode, const char *path) {
 }
 
 int64_t larhost_zig(void) { return HAS_ZIG; }
+
+// Only the single-threaded driver changes directory. Each component is
+// checked before descent. On failure the caller exits without further IO.
+int64_t larhost_member(const char *path) {
+  static char root[32768];
+  if (!root[0]) {
+#ifdef _WIN32
+    if (!_getcwd(root, sizeof root)) return -1;
+#else
+    if (!getcwd(root, sizeof root)) return -1;
+#endif
+  }
+  if (!*path) {
+#ifdef _WIN32
+    return _chdir(root);
+#else
+    return chdir(root);
+#endif
+  }
+  for (;;) {
+    size_t n = strcspn(path, "/");
+    char name[256];
+    if (!n || n >= sizeof name || path[n-1] == '.' || path[n-1] == ' ' ||
+        strcspn(path, ":\\") < n)
+      return -1;
+    memcpy(name, path, n);
+    name[n] = 0;
+#ifdef _WIN32
+    DWORD attr = GetFileAttributesA(name);
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !(attr & FILE_ATTRIBUTE_DIRECTORY) || _chdir(name)) return -1;
+#else
+    struct stat st;
+    if (lstat(name, &st) || !S_ISDIR(st.st_mode) || chdir(name)) return -1;
+#endif
+    if (!path[n]) return 0;
+    path += n + 1;
+  }
+}
+
 int64_t larhost_arm64(void) {
 #if defined(__linux__) && defined(__aarch64__)
   return 1;

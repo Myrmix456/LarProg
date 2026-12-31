@@ -20,6 +20,7 @@ extern "C" task larhost_windows() -> i64;
 extern "C" task larhost_arm64() -> i64;
 extern "C" task larhost_pid() -> i64;
 extern "C" task larhost_mkdir(path: text) -> i64;
+extern "C" task larhost_member(path: text) -> i64;
 extern "C" task larhost_rmdir(path: text) -> i64;
 extern "C" task larhost_remove(path: text) -> i64;
 extern "C" task larhost_rename(src: text, dst: text) -> i64;
@@ -55,6 +56,7 @@ pub task windows() -> bool { unsafe { give larhost_windows() != 0; } }
 pub task arm64() -> bool { unsafe { give larhost_arm64() != 0; } }
 pub task pid() -> i64 { unsafe { give larhost_pid(); } }
 pub task mkdir(dir: text) -> i64 { unsafe { give larhost_mkdir(dir); } }
+pub task member(dir: text) -> i64 { unsafe { give larhost_member(dir); } }
 pub task rmdir(dir: text) -> i64 { unsafe { give larhost_rmdir(dir); } }
 pub task remove(file: text) -> i64 { unsafe { give larhost_remove(file); } }
 pub task rename(src: text, dst: text) -> i64 { unsafe { give larhost_rename(src, dst); } }

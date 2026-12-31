@@ -90,7 +90,7 @@ receiver signatures and closure fields. Each occurrence of a slot must
 agree, including inside nested generic types. An unused slot requires an
 explicit argument. Inference is local to each bound. In the example below
 `Source + Named` infers the same item type as `Source[i64] + Named`.
-Task type arguments such as `[Point]` remain explicit.
+The native compiler infers omitted task and record type arguments from operands. Supply the entire list explicitly when a parameter appears only in the result or a bound. The C17 seed still requires explicit arguments.
 
 ```larp
 trait Source { type Item; task value() -> Item; }
@@ -221,7 +221,7 @@ compare the compiler's scalar lowering on the same input.
 
 | Command | Result |
 |---|---|
-| `larc lsp` | Local stdio server with diagnostics, hover, completion, symbols, definitions, workspace references and checked local rename |
+| `larc lsp` | Local stdio server with diagnostics, hover, completion, symbols, definitions, workspace references and checked local and cross-file rename |
 | `larc doc FILE.larp` | Public declarations and preceding line comments as Markdown on stdout |
 | `larc lint FILE.larp` | Compiler validation and warnings about bindings with no resolved uses |
 | `larc debug FILE.larp` | Console line stepping on the main thread of the entry file |
@@ -234,7 +234,10 @@ Coverage counts generated code locations and can revisit a line within a
 single expression. It does not report branch coverage. The [VS Code client](../editors/vscode)
 starts the language server. The server checks a temporary copy of the import graph with open buffers overlaid. Completion and document symbols use a lexical index.
 Cross-file references and unused-binding warnings use the compiler's name
-resolution. Rename supports local bindings, parameters and pattern bindings.
-It rechecks the edited buffer and rejects changes that capture another name.
-Graphs that fail compiler checks may be missing from results. Tool scripts use the Python interpreter recorded
+resolution. Rename supports local bindings, parameters, pattern bindings and
+public tasks, records, choices, traits and constants in workspace roots.
+It rechecks proposed edits together and rejects name capture or conflicting
+resolutions across entry points. Invalid candidate importers can block a
+rename. Reference searches omit invalid graphs. See the [editor guide](../editors/vscode/README.md)
+for search boundaries and file version handling. Tool scripts use the Python interpreter recorded
 by CMake. See [package publication](registry.md#publishing-a-library).

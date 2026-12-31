@@ -141,6 +141,9 @@ task explain(code: i64) -> Message {
     when code == 432 { give Message("loop control outside cycle", "use break or continue inside a cycle in this task"); }
     when code == 433 { give Message("unsupported cross-target ABI", "export fixed-width numeric scalars on object-only targets"); }
     when code == 434 { give Message("bitwise operator requires an integer", "use i64, u8, byte, u32 or usize"); }
+    when code == 435 { give Message("expected a deferred task call", "use defer release(handle); with a named task or closure"); }
+    when code == 436 { give Message("deferred argument cannot outlive its loan", "pass a value instead of a pointer, owner or borrowed view"); }
+    when code == 437 { give Message("cannot infer generic arguments", "provide explicit types or check repeated type parameters"); }
     when code == 501 { give Message("cyclic import", "remove the dependency cycle"); }
     when code == 502 { give Message("module limit", "use at most 16384 source files"); }
     when code == 503 { give Message("cannot read module", "check the file path and read permissions"); }

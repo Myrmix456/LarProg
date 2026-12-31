@@ -167,6 +167,15 @@ task flow(s: []sy::Info, i: i64) -> Result[bool, lexer::Issue] {
     when k == "discard" {
         when s[s[a].ref].kind != "extern" { give Err(sy::problem(s, i, 381)); }
     }
+    when k == "defer" {
+        when s[i].word != "defer" { give Err(sy::problem(s, i, 202)); }
+        when s[a].kind != "call" { give Err(sy::problem(s, a, 435)); }
+        bind target = s[a].ref;
+        when target == 0 { give Err(sy::problem(s, a, 435)); }
+        when !sy::function(s[target].kind) {
+            when !sy::local(s[target].kind) { give Err(sy::problem(s, a, 435)); }
+        }
+    }
     give Ok(false);
 }
 

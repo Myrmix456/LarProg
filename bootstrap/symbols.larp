@@ -27,10 +27,11 @@ pub record Info {
     number: i64;
     known: bool;
     ty: i64;
+    type_args: i64;
 }
 
 pub task empty() -> Info {
-    give Info("", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, 0, false, 0);
+    give Info("", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, 0, false, 0, 0);
 }
 
 pub task problem(s: []Info, i: i64, code: i64) -> lexer::Issue {

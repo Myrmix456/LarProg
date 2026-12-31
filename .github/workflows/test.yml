@@ -147,3 +147,33 @@ jobs:
           name: preview-sdk-${{ matrix.os }}-${{ github.sha }}
           path: build/dist/*
           if-no-files-found: error
+
+  preview-install:
+    name: Install preview on fresh runner (${{ matrix.os }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022]
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-sdk-${{ matrix.os }}-${{ github.sha }}
+      - name: Check archive and exercise installer without a source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          archives=(larprog-preview-*.zip)
+          test "${#archives[@]}" -eq 1
+          archive="${archives[0]}"
+          sha256sum -c "$archive.sha256"
+          python -m zipfile -e "$archive" extracted
+          export LARPROG_SDK_BACKEND=/usr/bin/clang
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export LARPROG_SDK_BACKEND="C:/Program Files/LLVM/bin/clang.exe"
+          fi
+          python -I extracted/verify_sdk.py "$archive"

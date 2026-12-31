@@ -178,6 +178,9 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     message("textDocument/didChange", {"textDocument": dict(uri=dep.as_uri(), version=3),
             "contentChanges": [{"text": revision}]})
     references(55, point)
+    # nested/consumer.larp also resolves values to nested/values.larp when
+    # checked by itself. A text edit would silently change one of its targets.
+    message("textDocument/rename", dict(point, newName="latest"), 57)
     message("textDocument/didClose", {"textDocument": dict(uri=dep.as_uri())})
     references(56, point)
     message("textDocument/didClose", {"textDocument": ident})
@@ -221,7 +224,8 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     assert change["textDocument"] == {"uri": uri, "version": 3}
     assert change["edits"] == [dict(range=s["range"], newText="counter") for s in responses[7]]
     assert responses[11] == responses[7][0]
-    assert set(rejected) == {12, 13, 14, 15}, rejected
+    assert set(rejected) == {12, 13, 14, 15, 57}, rejected
+    assert "ambiguous" in rejected[57]["message"], rejected
     assert responses[16] is None
     param_edits = responses[17]["documentChanges"][0]["edits"]
     assert [s["range"]["start"]["line"] for s in param_edits] == [2, 2]
@@ -249,3 +253,99 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     assert responses[51][0]["range"]["start"]["character"] == point["position"]["character"] - 2
     assert "current" not in dep.read_text()
     assert set(work.glob("*.larp")) == {src, dep, unused, abi, peer, sibling, app}
+
+    # Test the edit as a client: apply every returned range, recheck and
+    # execute the result, and ensure the server never wrote to disk itself.
+    for versioned in (True, False):
+        project = work / ("versioned" if versioned else "legacy")
+        project.mkdir()
+        lib = project / "api.larp"
+        client = project / "main.larp"
+        importer = project / "other.larp"
+        lib_source = ('pub task current() -> i64 { give 21; }\r\npub const Reserved = 5;\r\n'
+                      'pub record Number { value: i64; }\r\npub choice Status { Ready; Empty; }\r\n'
+                      'pub trait HasValue { value: i64; }\r\n')
+        lib.write_bytes(lib_source.encode())
+        importer.write_bytes(b"use api as a; use api as b;\r\npub task double() -> i64 { "
+                             b"give a::current() + b::current(); }\r\n")
+        client.write_text("invalid disk buffer")
+        opened_source = ('use api; use other;\r\ntask main() -> i64 {\r\n'
+                         '    show "😀 current"; show api::current(); // current\r\n'
+                         '    show other::double();\r\n'
+                         '    bind s = api::Status.Ready;\r\n'
+                         '    bind n = api::Number(api::Reserved); show get[api::Number](n);\r\n'
+                         '    give 0;\r\n}\r\n'
+                         'task get[T: api::HasValue](x: T) -> i64 { give x.value; }')
+        data.clear()
+        message("initialize", {"rootUri": project.as_uri(),
+                "capabilities": {"workspace": {"workspaceEdit": {"documentChanges": versioned}}}}, 1)
+        uri = client.as_uri()
+        ident = {"uri": uri}
+        message("textDocument/didOpen", {"textDocument": dict(uri=uri, version=17, text=opened_source)})
+        lines = opened_source.splitlines()
+        point = position_in(lines, 2, lines[2].index("current()") + 1)
+        message("textDocument/prepareRename", point, 2)
+        message("textDocument/rename", dict(point, newName="exported_value"), 3)
+        message("textDocument/rename", dict(point, newName="Reserved"), 4)
+        message("textDocument/rename", dict(point, newName="main"), 7)
+        exports = ("Reserved", "Number", "Status", "HasValue")
+        if versioned:
+            # Start from declarations in an unsaved module, including a type
+            # used both as a constructor and as a generic type argument.
+            ident = {"uri": lib.as_uri()}
+            revision = "// pending\r\n" + lib_source
+            message("textDocument/didOpen", {"textDocument": dict(ident, version=9, text=revision)})
+            for idx, name in enumerate(exports, 2):
+                lines = revision.splitlines()
+                target = position_in(lines, idx, lines[idx].index(name))
+                message("textDocument/rename", dict(target, newName=name + "V2"), idx + 10)
+            message("textDocument/didClose", {"textDocument": ident})
+            external = (work / "external.larp").as_uri()
+            message("textDocument/didOpen", {"textDocument": dict(uri=external, version=1,
+                    text="use versioned.api; task test() -> i64 { give api::current(); }")})
+            message("textDocument/rename", dict(point, newName="external_edit"), 8)
+            message("textDocument/didClose", {"textDocument": {"uri": external}})
+        message("textDocument/didOpen", {"textDocument": dict(uri=importer.as_uri(), version=1,
+                text="use api; task bad() -> i64 { give api::current() + false; }")})
+        message("textDocument/rename", dict(point, newName="broken_importer"), 5)
+        message("shutdown", number=6)
+        message("exit")
+        rest = run("lsp", data=bytes(data)).stdout
+        replies = {}
+        while rest:
+            header, rest = rest.split(b"\r\n\r\n", 1)
+            size = int(header.partition(b":")[2])
+            msg = json.loads(rest[:size])
+            rest = rest[size:]
+            if "id" in msg:
+                replies[msg["id"]] = msg
+        assert replies[2]["result"]["start"]["character"] == point["position"]["character"] - 1
+        assert all("error" in replies[key] for key in (4, 5, 7)), replies
+        response = replies[3]["result"]
+        if versioned:
+            assert "outside the workspace" in replies[8]["error"]["message"], replies[8]
+            for key, name in enumerate(exports, 12):
+                changes = replies[key]["result"]["documentChanges"]
+                assert {e["textDocument"]["uri"]: (e["textDocument"]["version"], len(e["edits"]))
+                        for e in changes} == {uri: (17, 2 if name == "Number" else 1), lib.as_uri(): (9, 1)}
+                assert all(edit["newText"] == name + "V2" for e in changes for edit in e["edits"])
+            changes = response["documentChanges"]
+            assert {e["textDocument"]["uri"]: e["textDocument"]["version"] for e in changes} == {
+                uri: 17, lib.as_uri(): None, importer.as_uri(): None}
+            edits = {e["textDocument"]["uri"]: e["edits"] for e in changes}
+        else:
+            edits = response["changes"]
+        assert client.read_text() == "invalid disk buffer" and lib.read_bytes() == lib_source.encode()
+        assert len(edits) == 3 and len(edits[importer.as_uri()]) == 2
+        for path in (client, lib, importer):
+            contents = opened_source if path == client else path.read_bytes().decode()
+            rows = contents.splitlines(keepends=True)
+            for change in reversed(edits[path.as_uri()]):
+                start, end = (change["range"][key] for key in ("start", "end"))
+                idx = start["line"]
+                raw = rows[idx].encode("utf-16-le")
+                a, b = 2 * start["character"], 2 * end["character"]
+                assert raw[a:b].decode("utf-16-le") == "current"
+                rows[idx] = (raw[:a] + change["newText"].encode("utf-16-le") + raw[b:]).decode("utf-16-le")
+            path.write_bytes("".join(rows).encode())
+        assert run("run", client).stdout.decode().splitlines() == ["😀 current", "21", "42", "5"]

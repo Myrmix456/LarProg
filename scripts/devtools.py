@@ -13,7 +13,7 @@ from urllib.request import url2pathname
 DRIVER = Path(sys.argv[1])
 CHECKER = DRIVER.with_name("larc-check" + DRIVER.suffix)
 LIB = Path(__file__).resolve().parents[1] / "std"
-KEYWORDS = "task pub bind vary give show when else cycle break continue match choice record trait unsafe use const".split()
+KEYWORDS = "task pub bind vary give show when else cycle break continue defer match choice record trait unsafe use const".split()
 # String literals (including the C ABI marker) are blanked before matching.
 DECL = re.compile(r'\b(?:(pub|export)\s+)?(task|record|choice|trait|const|bind|vary)\s+([A-Za-z_]\w*)')
 # Comments and literals end at the line boundary even while typing. Track
@@ -241,6 +241,17 @@ class Graph:
             if item.node == item.target:
                 self.declarations[item.node] = (path, local)
 
+    def sites(self, owner, decl, include=True):
+        # Node IDs are local to one graph. Anchor at the declaration's
+        # physical file, byte position and spelling across entry points.
+        targets = {s.node for s in self.files.get(owner, {}).values()
+                   if s.node == s.target and (s.offset, s.name, s.kind) ==
+                   (decl.offset, decl.name, decl.kind)}
+        for path, index in self.files.items():
+            for site in index.values():
+                if site.target in targets and (include or site.node != site.target):
+                    yield path, site
+
 
 class Project:
     """One consistent source snapshot per request, including every open buffer."""
@@ -310,7 +321,7 @@ class Project:
                 for name in names:
                     path = Path(folder) / name
                     if path.suffix in (".larp", ".lar") and not path.is_symlink() and path.is_file():
-                        candidates.add(path)
+                        candidates.add(path.resolve())
         return sorted(candidates)
 
     def reachable(self, entry):
@@ -352,14 +363,8 @@ class Project:
         sites = {}
 
         def collect(current):
-            # Compare declaration locations, never AST numbers between graphs.
-            targets = {s.node for s in current.files.get(owner, {}).values()
-                       if s.node == s.target and (s.offset, s.name, s.kind) ==
-                       (decl.offset, decl.name, decl.kind)}
-            for path, index in current.files.items():
-                for site in index.values():
-                    if site.target in targets and (include or site.node != site.target):
-                        sites.setdefault(path, {})[site.offset] = site
+            for path, site in current.sites(owner, decl, include):
+                sites.setdefault(path, {})[site.offset] = site
 
         collect(graph)
         if decl.lead == 286:  # Only pub declarations are visible to other modules.
@@ -379,43 +384,112 @@ class Project:
         return [dict(uri=self.uris.get(path, path.as_uri()), range=r)
                 for path in sorted(sites) for r in ranges(self.sources[path], sites[path].values())]
 
+    def rename_graphs(self, owner, decl, selected):
+        """Check importers before editing, including alternate entry roots."""
+        graphs = {entry: graph for entry, (graph, _) in self.graphs.items() if graph is selected}
+        candidates = {}
+        mentions = {}
+        identifier = re.compile(rf"\b{re.escape(decl.name)}\b", re.ASCII)
+        for entry in self.entries():
+            imports_owner = False
+            reachable = set()
+            for path, deps in self.reachable(entry):
+                reachable.add(path)
+                if owner in deps:
+                    if path not in mentions:
+                        mentions[path] = bool(identifier.search(mask(self.sources[path])))
+                    imports_owner |= mentions[path]
+            candidates[entry] = reachable
+            if imports_owner and entry not in graphs:
+                graph, errors = self.check(entry)
+                if graph is None:
+                    raise ValueError(f"cannot check importer {entry}: {errors[0]['message']}")
+                graphs[entry] = graph
+        # A submodule can resolve the same import to different files when
+        # compiled independently. Check every valid context using that file.
+        changed = {path for graph in graphs.values() for path, _ in graph.sites(owner, decl)}
+        for entry, reachable in candidates.items():
+            if entry not in graphs and changed.intersection(reachable):
+                graph, _ = self.check(entry)
+                if graph is not None:
+                    graphs[entry] = graph
+        return graphs
 
-def refactor(method, params, path, text, index, item, version, versioned, opened):
-    uri = params["textDocument"]["uri"]
-    supported = item and item.kind in ("binding", "parameter", "payload")
+
+def editable(path, roots):
+    return any(root in path.parents for root in roots) and LIB.resolve() not in path.parents
+
+
+def refactor(method, params, path, project, graph, item, checked, versioned):
+    text = project.sources[path]
+    declaration = graph.declarations.get(item.target) if item else None
+    local = item and item.kind in ("binding", "parameter", "payload")
+    public = (declaration and item.lead == 286 and item.name != "main" and item.kind in
+              ("task", "record", "choice", "constant", "trait") and
+              editable(declaration[0], project.roots) and editable(path, project.roots))
     if method == "textDocument/prepareRename":
-        return next(ranges(text, [item])) if supported else None
-    if not supported:
-        raise ValueError("select a checked local variable, parameter or pattern binding")
+        return next(ranges(text, [item])) if local or public else None
+    if not declaration or not (local or public):
+        raise ValueError("select a checked local or a public declaration in the workspace")
     name = params["newName"]
     if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name) or name == "_":
         raise ValueError("invalid LarProg identifier")
-    sites = sorted((s for s in index.values() if s.target == item.target), key=lambda s: s.offset)
-    original = text.encode("utf8")
-    updated = bytearray()
-    expected = {}
-    start = 0
-    for site in sites:
-        updated.extend(original[start:site.offset])
-        expected[site.node] = site._replace(offset=len(updated), name=name)
-        updated.extend(name.encode("ascii"))
-        start = site.offset + len(site.name)
-    updated.extend(original[start:])
-    # Type checks alone cannot detect accidental capture of a same-typed
-    # reference. Verify every previous node still resolves to its declaration.
-    graph, issues = Project({**opened, uri: updated.decode("utf8")}, ()).context(path)
-    if graph is None:
-        raise ValueError(issues[0]["message"])
-    after = graph.files[path]
-    if index.keys() != after.keys() or any(
-        after[node] != expected.get(node, old._replace(offset=after[node].offset))
-        for node, old in index.items()
-    ):
-        raise ValueError("rename changes the meaning of another reference")
-    edits = [dict(range=r, newText=name) for r in ranges(text, sites)]
+    if public and name == "main":
+        raise ValueError("rename cannot create an application entry point")
+    owner, decl = declaration
+    if public:
+        graphs = project.rename_graphs(owner, decl, graph)
+    else:
+        graphs = {entry: g for entry, (g, _) in project.graphs.items() if g is graph}
+    sites = {}
+    for current in graphs.values():
+        for file, site in current.sites(owner, decl):
+            if public and not editable(file, project.roots):
+                raise ValueError(f"rename would modify a file outside the workspace: {file}")
+            sites.setdefault(file, {})[site.offset] = site
+
+    updated = Project({}, project.roots)
+    updated.sources.update(project.sources)
+    edits = {}
+    for file, positions in sorted(sites.items()):
+        raw = project.sources[file].encode("utf8")
+        ordered = sorted(positions.values(), key=lambda s: s.offset)
+        parts = []
+        start = 0
+        for site in ordered:
+            parts.extend((raw[start:site.offset], name.encode("ascii")))
+            start = site.offset + len(site.name)
+        updated.sources[file] = b"".join([*parts, raw[start:]]).decode("utf8")
+        uri = project.uris.get(file, file.as_uri())
+        edits[uri] = [dict(range=r, newText=name) for r in ranges(project.sources[file], ordered)]
+
+    # Compile each edited overlay from the same entry. Identifier-only
+    # changes preserve node IDs; compare every target, including untouched uses.
+    for entry, before in graphs.items():
+        expected = {(file, site.offset) for file, site in before.sites(owner, decl)}
+        for file in before.files.keys() & sites.keys():
+            if any((file, offset) not in expected for offset in sites[file]):
+                raise ValueError(f"ambiguous reference across import roots: {file}")
+        after, issues = updated.check(entry)
+        if after is None:
+            raise ValueError(issues[0]["message"])
+        if before.files.keys() != after.files.keys():
+            raise ValueError("rename changes the import graph")
+        for file, index in before.files.items():
+            actual = after.files[file]
+            if index.keys() != actual.keys():
+                raise ValueError("rename changes the set of references")
+            for node, old in index.items():
+                spelling = name if (file, old.offset) in expected else old.name
+                if actual[node] != old._replace(offset=actual[node].offset, name=spelling):
+                    raise ValueError("rename changes the meaning of another reference")
+    for file in set().union(*(g.files for g in graphs.values())):
+        if file not in project.uris and file.read_bytes() != project.sources[file].encode("utf8"):
+            raise ValueError(f"file changed during rename: {file}")
     if versioned:
-        return {"documentChanges": [dict(textDocument=dict(uri=uri, version=version), edits=edits)]}
-    return {"changes": {uri: edits}}
+        return {"documentChanges": [dict(textDocument=dict(uri=uri, version=checked.get(uri, (None,))[0]),
+                                         edits=changes) for uri, changes in edits.items()]}
+    return {"changes": edits}
 
 
 def documents(path, text):
@@ -524,14 +598,13 @@ def handle(method, p, opened, checked, versioned, roots):
                      selectionRange=s["range"]) for s in symbols(data)]
     if method in ("textDocument/references", "textDocument/prepareRename",
                   "textDocument/rename", "textDocument/definition", "textDocument/hover"):
-        version, _ = checked.get(uri, (None, None))
         graph, _ = project.context(path)
         index = graph.files[path] if graph else None
         selected = at_position(data, p["position"], index) if index else None
         if method == "textDocument/references":
             return project.references(graph, selected, p["context"]["includeDeclaration"])
         if method not in ("textDocument/definition", "textDocument/hover"):
-            return refactor(method, p, path, data, index, selected, version, versioned, opened)
+            return refactor(method, p, path, project, graph, selected, checked, versioned)
         if selected and selected.target in graph.declarations:
             owner, declaration = graph.declarations[selected.target]
             if method == "textDocument/definition":

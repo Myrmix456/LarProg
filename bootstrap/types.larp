@@ -758,12 +758,56 @@ task unmet_requirement(s: []sy::Info, t: mut []Type, scope: i64, id: i64, contra
     give "";
 }
 
+task accepts_pointer(t: []Type, expected: i64, actual: i64) -> bool {
+    when t[expected].tag != Pointer { give false; }
+    when t[expected].a != Void { give false; }
+    give t[actual].tag == Pointer;
+}
+
+// Called after typing the operands, also for each concrete instantiation.
+// The signature must come from defs, even for calls to the current task.
+pub task call_arguments(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
+    bind d = s[i].ref;
+    vary arg = s[i].child;
+    when s[arg].kind == "types" { give Ok(s[arg].ty); }
+    when d == 0 { give Ok(0); }
+    vary p = defs[d].child;
+    when defs[p].kind != "generic" { give Ok(0); }
+    vary count = 0;
+    cycle defs[p].kind == "generic" {
+        count <- count + 1;
+        p <- defs[p].next;
+    }
+    vary slots = [0, 0, 0, 0, 0, 0, 0, 0];
+    cycle sy::either(defs[p].kind, "member", "parameter") {
+        when arg == 0 {
+            when defs[d].kind == "record" { give Err(sy::problem(s, i, 321)); }
+            give Err(sy::problem(s, i, 308));
+        }
+        when !accepts_pointer(t[:], defs[p].ty, s[arg].ty) {
+            when !matches_member(t[:], defs[p].ty, s[arg].ty, edit(slots)) {
+                give Err(sy::problem(s, arg, 437));
+            }
+        }
+        arg <- s[arg].next;
+        p <- defs[p].next;
+    }
+    vary list = 0;
+    cycle count > 0 {
+        count <- count - 1;
+        bind id = slots[count];
+        when id == 0 { give Err(sy::problem(s, i, 437)); }
+        when !plain(t[id].tag) { give Err(sy::problem(s, i, 405)); }
+        list <- intern(t, List, id, list);
+    }
+    give Ok(list);
+}
+
 task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64, lexer::Issue] {
     bind pos = s[i].pos;
     bind d = s[i].ref;
     bind actual = args_start(s, i);
-    vary args = 0;
-    when actual != s[i].child { args <- s[s[i].child].ty; }
+    bind args = s[i].type_args;
     when d == 0 { give intrinsic(s, t, i, args, actual); }
     when sy::local(s[d].kind) {
         when args != 0 { give Err(lexer::issue(343, pos)); }
@@ -819,9 +863,7 @@ task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result
         }
         bind expected = substitute(t, defs[p].ty, args);
         vary matches = s[arg].ty == expected;
-        when t[expected].tag == Pointer {
-            when t[expected].a == Void { matches <- t[s[arg].ty].tag == Pointer; }
-        }
+        when accepts_pointer(t[:], expected, s[arg].ty) { matches <- true; }
         when !matches { give Err(mismatch(s, t[:], pos, expected, s[arg].ty)); }
         arg <- s[arg].next;
         p <- s[p].next;
@@ -832,7 +874,7 @@ task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result
     }
     when ctor { give Ok(intern(t, Record, d, args)); }
     when defs[d].ty == Void {
-        when s[s[i].parent].kind != "discard" { give Err(lexer::issue(380, pos)); }
+        when !sy::either(s[s[i].parent].kind, "discard", "defer") { give Err(lexer::issue(380, pos)); }
     }
     give Ok(substitute(t, defs[d].ty, args));
 }
@@ -974,6 +1016,15 @@ task infer(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result[i64
         give Ok(x);
     }
     when k == "constant" { give Ok(x); }
+    when k == "defer" {
+        // A delayed call cannot extend the lifetime of a raw pointer or
+        // retain a mutable view after the ordinary call-site loan ends.
+        vary arg = args_start(s, a);
+        cycle arg != 0 {
+            when !plain(t[s[arg].ty].tag) { give Err(sy::problem(s, arg, 436)); }
+            arg <- s[arg].next;
+        }
+    }
     when k == "assign" {
         bind left = s[a].ref;
         when s[left].kind == "constant" { give Err(sy::problem(s, a, 378)); }
@@ -1072,6 +1123,10 @@ pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, 
         }
         bind fn = sy::outer(s[:], i);
         when s[s[fn].child].kind != "generic" {
+            when s[i].kind == "call" {
+                bind args = call_arguments(s[:], s[:], t, i)?;
+                s[i].type_args <- args;
+            }
             bind id = checked_type(s[:], s[:], t, i)?;
             s[i].ty <- id;
         }

@@ -17,6 +17,7 @@ record Meta { name: text; version: text; library: bool; count: i64; registry: te
 record Need { parent: i64; alias: text; path: text; name: text; range: text; }
 pub record Unit { alias: text; path: text; source: text; line: text; name: text; selected: repo::Release; }
 pub record Plan { name: text; library: bool; count: i64; }
+pub record Member { path: text; name: text; library: bool; test: bool; }
 
 pub task empty() -> Unit { give Unit("", "", "", "", "", repo::empty()); }
 
@@ -207,6 +208,62 @@ task read_file(path: text) -> Result[text, text] {
         Ok(data) { give Ok(data); }
         Err(msg) { give Err(path + ": " + msg); }
     }
+}
+
+// A workspace groups independent package roots. Package names are unique
+// even on file systems accepting different spellings of the same path.
+pub task members(out: mut []Member) -> Result[i64, text] {
+    bind data = read_file("Lar.workspace")?;
+    when bytes(data) > 65536 { give Err("Lar.workspace exceeds 64 KiB"); }
+    vary edges = heap[Edge](Limit, Edge("", ""));
+    vary used = 0;
+    vary pos = 0;
+    bind n = len(data);
+    cycle pos < n {
+        bind start = pos;
+        cycle pos < n {
+            when data[pos] == 10 { break; }
+            pos <- pos + 1;
+        }
+        bind line = trim(data[start:pos]);
+        pos <- pos + 1;
+        when line != "" {
+            when line[0] != 35 {
+                bind test = string::starts_with(line, "test ");
+                vary path = "";
+                when test { path <- trim(line[5:]); }
+                else {
+                    when !string::starts_with(line, "package ") { give Err("expected package PATH or test PATH in Lar.workspace"); }
+                    path <- trim(line[8:]);
+                }
+                when used == len(out) { give Err("too many workspace members"); }
+                when !relative(path) { give Err("invalid workspace path: " + path); }
+                when h::member(path) != 0 { give Err("invalid workspace directory: " + path); }
+                bind file = read_file(Manifest);
+                when h::member("") != 0 { give Err("cannot restore workspace directory"); }
+                match file {
+                    Err(msg) { give Err(path + "/" + msg); }
+                    Ok(source) {
+                        match parse(source, edit(edges)) {
+                            Err(msg) { give Err(path + ": " + msg); }
+                            Ok(meta) {
+                                when test { when meta.library { give Err("test must be a binary: " + path); } }
+                                vary j = 0;
+                                cycle j < used {
+                                    when out[j].name == meta.name { give Err("duplicate workspace package: " + meta.name); }
+                                    j <- j + 1;
+                                }
+                                out[used] <- Member(path, meta.name, meta.library, test);
+                                used <- used + 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    when used == 0 { give Err("empty Lar.workspace"); }
+    give Ok(used);
 }
 
 task write_file(path: text, data: text) -> Result[i64, text] {

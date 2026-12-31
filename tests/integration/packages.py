@@ -84,3 +84,57 @@ task main() -> i64 {
                   ":reset\nbind x = 99;\nx\n:quit\n")
     assert session.stdout.splitlines() == ["42", "8", "99"], session
     assert session.stderr
+
+with tempfile.TemporaryDirectory(prefix="lar workspace ", dir=".") as scratch:
+    root = Path(scratch).resolve()
+    members = root / "my packages"
+    members.mkdir()
+    lib, app, suite = (members / name for name in ("shared", "client", "suite"))
+    run(members, "new", lib.name, "--lib")
+    for path in (app, suite):
+        run(members, "new", path.name)
+        run(path, "add", "base", "../shared")
+        (path / "src/main.larp").write_text("""
+use base;
+task main() -> i64 { show base::answer(); give 0; }
+""")
+    manifest = root / "Lar.workspace"
+    packages = "package my packages/shared\npackage my packages/client\n"
+    listing = "# explicit test entry\n\ntest my packages/suite\n" + packages
+    for invalid, problem in [
+        ("# empty", "empty"),
+        ("package ../outside", "invalid"),
+        ("package my packages/../my packages/client", "invalid"),
+        ("test my packages/shared", "binary"),
+        ("package my packages/client\n" + packages, "duplicate"),
+        ("unknown x", "expected"),
+    ]:
+        manifest.write_text(invalid)
+        assert problem in run(root, "workspace", "check", status=1).stderr
+    if sys.platform != "win32":
+        (root / "alias").symlink_to(members, target_is_directory=True)
+        manifest.write_text("package alias/shared")
+        assert "invalid" in run(root, "workspace", "check", status=1).stderr
+    manifest.write_text(packages)
+    assert "no test packages" in run(root, "workspace", "test", status=1).stderr
+    manifest.write_bytes(listing.replace("\n", "\r\n").encode())
+    run(root, "workspace", "check", "--locked", "--offline")
+    run(root, "workspace", "build", "-O2")
+    binary = app / ("client" + larc.suffix)
+    assert sp.check_output([binary], cwd=app, timeout=10).strip() == b"42"
+    assert not (suite / ("suite" + larc.suffix)).exists()
+    assert run(root, "workspace", "test", "-O2").stdout == "42\n"
+    lock = app / "Lar.lock"
+    original = lock.read_bytes()
+    lock.write_bytes(b"stale")
+    p = run(root, "workspace", "test", status=1)
+    assert not p.stdout and "stale" in p.stderr and "my packages/client" in p.stderr
+    assert lock.read_bytes() == b"stale"
+    lock.unlink()
+    assert "missing" in run(root, "workspace", "build", status=1).stderr
+    assert not lock.exists()
+    lock.write_bytes(original)
+    (suite / "src/main.larp").write_text("task main() -> i64 { give 9; }")
+    assert "my packages/suite" in run(root, "workspace", "test", status=1).stderr
+    for member in (lib, app, suite):
+        assert not list(member.glob(".larc-*"))

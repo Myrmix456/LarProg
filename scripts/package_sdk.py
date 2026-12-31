@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess as sp
+import sys
 import tempfile
 import zipfile
 
@@ -14,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build(driver, output, report):
     paths = driver.with_name("larc.paths").read_text(encoding="utf8").splitlines()
+    if len(paths) != 9 or paths[0] != "LarProgPaths1" or paths[6] == "BinarySDK":
+        raise ValueError("package from a source build with a complete LarProgPaths1")
     if Path(paths[1]).resolve() != ROOT:
         raise ValueError("driver belongs to another source tree")
     revision = sp.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -36,7 +39,11 @@ def build(driver, output, report):
                      for name in ("larc", "larc-check") for ext in (driver.suffix, ".ll")}
         if report:
             data = json.loads(report.read_text(encoding="utf8"))
-            if (data["independent_builds"] != 2 or data["artifacts"] != artifacts
+            plan = Path(paths[7]).parent / "tests.txt"
+            tests = [block.splitlines()[0] for block in plan.read_text(encoding="utf8").strip().split("\n\n")]
+            if (data["platform"] != sys.platform or set(tests) != set(data["tests"])
+                    or len(tests) != len(data["tests"])
+                    or data["independent_builds"] != 2 or data["artifacts"] != artifacts
                     or data["generations"] != ["stage3", "stage4"] or not data["tests"]
                     or any(row["exit"] != 0 for row in data["tests"].values())):
                 raise ValueError("Stage 4 report does not match these binaries")
@@ -55,6 +62,7 @@ def build(driver, output, report):
                     shutil.copyfile(path, copy)
         shutil.copyfile(ROOT / "LICENSE", payload / "LICENSE")
         shutil.copyfile(ROOT / "scripts/install_sdk.py", bundle / "install.py")
+        shutil.copyfile(ROOT / "tests/sdk.py", bundle / "verify_sdk.py")
         shutil.copyfile(ROOT / "docs/install.md", bundle / "README.md")
         metadata = dict(platform=host(), backend=kind, version=version, revision=revision,
                         stage4=bool(report), files=inventory(payload),

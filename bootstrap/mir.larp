@@ -65,8 +65,7 @@ task invoke(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64) -> 
     bind d = s[i].ref;
     bind id = s[i].ty;
     bind first = ty::args_start(s, i);
-    vary args = 0;
-    when first != s[i].child { args <- s[s[i].child].ty; }
+    bind args = s[i].type_args;
     vary op = "call";
     when s[i].kind == "array" { op <- "array"; }
     else {
@@ -91,11 +90,26 @@ task invoke(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64) -> 
         when v[a] != 0 { out[v[a]].next <- v[s[a].next]; }
         a <- s[a].next;
     }
+    bind delayed = s[s[i].parent].kind == "defer";
     when sy::local(s[d].kind) {
         bind pair = emit(out, "load", i, s[d].ty, d, 0, 0);
+        when delayed { give pair; }
         give emit(out, "apply", i, id, pair, v[first], 0);
     }
+    when delayed { give 0; }
     give emit(out, op, i, id, d, v[first], args);
+}
+
+// Each exit gets a fresh instruction, sharing only dominating SSA operands.
+// The specialization pass can therefore resolve each edge independently.
+pub task deferred(s: []sy::Info, v: []i64, out: mut []Inst, i: i64) -> i64 {
+    bind first = ty::args_start(s, i);
+    bind target = s[i].ref;
+    when sy::local(s[target].kind) {
+        give emit(out, "apply", i, s[i].ty, v[i], v[first], 0);
+    }
+    bind args = s[i].type_args;
+    give emit(out, "call", i, s[i].ty, target, v[first], args);
 }
 
 pub task value(s: []sy::Info, t: []ty::Type, v: []i64, out: mut []Inst, i: i64, ptr: bool) -> i64 {

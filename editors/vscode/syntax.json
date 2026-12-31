@@ -26,7 +26,7 @@
     },
     {
       "name": "keyword.control.larprog",
-      "match": "\\b(?:use|pub|give|when|else|match|cycle|break|continue|unsafe|extern|export)\\b"
+      "match": "\\b(?:use|pub|give|when|else|match|cycle|break|continue|defer(?=\\s+[a-zA-Z_])|unsafe|extern|export)\\b"
     },
     {
       "name": "storage.type.larprog",

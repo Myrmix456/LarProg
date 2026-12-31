@@ -2,6 +2,12 @@
 
 [check.larp](check.larp) runs name resolution, flow analysis, type checking and ownership analysis before calling [lower::generate](lower.larp). The generator takes a read-only symbol table, a read-only type pool and a caller-owned mutable slice of [mir::Inst](mir.larp). It returns the instruction count or a source issue. No C lowering function participates in this pass.
 
+## Scope exits and specialization
+
+The type checker records the resolved argument list on each call after checking its operands. Generic bodies repeat this step for each concrete instance using the original declaration as the pattern. Explicit and inferred calls use the same specialization queue.
+
+A deferred call evaluates its operands in the registration block. Its entry shares the persistent cleanup stack with owner bindings. Each outgoing edge emits its own call or apply instruction referencing those dominating values. A failed operand exits through the previous stack. No runtime stack allocation or new opcode is required.
+
 ## Reading the dump
 
 Run `larc run bootstrap/check.larp -O2 -- examples/result.larp --mir` from the repository root. The first line is `LPMIR1`. The second line gives the number of instructions. Each instruction then occupies seven lines in this order.

@@ -62,6 +62,10 @@ pub task instantiate(s: []sy::Info, t: mut []ty::Type, concrete: mut []sy::Info,
     // from concrete parameters before lowering any instruction in this job.
     i <- s[job.fn].base;
     cycle i <= job.fn {
+        when s[i].kind == "call" {
+            bind args = ty::call_arguments(concrete[:], s, t, i)?;
+            concrete[i].type_args <- args;
+        }
         bind actual = ty::checked_type(concrete[:], s, t, i)?;
         concrete[i].ty <- actual;
         i <- i + 1;

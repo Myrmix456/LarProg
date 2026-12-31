@@ -15,8 +15,20 @@ From the extracted folder, use a new directory without administrator rights.
 
 ```sh
 python install.py install "/path/to/larprog-preview"
+python install.py verify "/path/to/larprog-preview"
 python install.py install "/another/version" --backend "/path/to/zig"
 ```
+
+Installation compiles and runs a program using `std.math` in a temporary
+directory before moving the SDK into place. Keep the matching extracted
+archive for verification and removal. `verify` compares the installed files
+with the manifest and checks the local configuration, Python and backend
+executable hashes recorded at installation. It also checks the report and
+compiler hashes for archives built with Stage 4 evidence. Run it again after
+upgrading the machine. Reinstall into another directory if a tool has changed.
+This procedure assumes a trusted archive and a private installation directory.
+It cannot authenticate the local receipt or detect changes to external
+libraries, SDK headers or the linker's environment.
 
 Add the printed bin directory to PATH for the current shell. Try
 `larc --version` and `larc run hello.larp` with the following source.
@@ -29,7 +41,22 @@ Keep the installation in place. Its configuration records absolute local
 paths. Use a separate directory for an update, test your applications, then
 switch PATH. Switch back to roll back. Remove the old PATH entry and run
 `python install.py remove "/path/to/larprog-preview"` from the extracted
-archive. Removal stops if files were added, changed or lost.
+archive. Removal checks the installed file list against that release and
+stops if files were added, changed or lost, or if links are present. Extra
+empty directories are preserved. Avoid concurrent changes during removal.
+
+To repeat the SDK acceptance test on another host without a checkout, verify
+the ZIP against a trusted SHA-256 first. Keep its original name and adjacent
+`.zip.sha256` file. From the extracted directory, run the following command.
+
+```sh
+python -I verify_sdk.py "/path/to/larprog-preview-REVISION-PLATFORM.zip"
+```
+
+Set `LARPROG_SDK_BACKEND` to an absolute backend path for this test if the
+version on PATH differs. The test only installs into temporary directories.
+It checks two installations side by side, rollback, compilation, linting,
+corrupt files, relocation and safe removal.
 
 The binary SDK excludes the C seed and CTest suite. Use a source build for
 `--compiler=c` and `larc test`. Optional features may require SQLite,

@@ -95,6 +95,42 @@ Commit `Lar.toml` and `Lar.lock` together and keep the referenced sources availa
 
 See the [resolver](../bootstrap/packages.larp) and [package integration tests](../tests/integration/packages.py) for conflict handling, lock invalidation and argument forwarding.
 
+## Workspaces
+
+Group existing packages by placing a UTF-8 `Lar.workspace` at their common
+root. Each line declares a package directory or marks a binary package as a
+test. The test binary uses the same manifest, dependency and exit-code rules
+as an ordinary application. Give the test package its own `src/main.larp`
+and use `larc add` inside it to reference libraries under test.
+
+```text
+# Relative directories, including spaces, are written without quotes.
+package libraries/core
+package desktop client
+test tests/integration
+```
+
+Run these commands from the directory containing `Lar.workspace`.
+
+| Command | Behavior |
+|---|---|
+| `larc workspace check` | Check all packages, including test binaries, in declaration order. |
+| `larc workspace build -O2` | Check all packages, then build each ordinary binary in its directory. Libraries are compiled into binaries that use them. |
+| `larc workspace test -O2` | Check all packages, then run each test binary in its own directory. A missing test entry or the first nonzero exit fails the command. |
+
+Every action uses `--offline --locked` automatically. Both flags can also be
+specified explicitly. Each member keeps its own `Lar.lock`, registry cache
+and dependency graph. Run `larc lock` separately inside affected packages
+after an intentional dependency change. Workspace builds stop on a stale
+lock before building any binaries. Failures during linking or test execution
+do not roll back earlier successful actions. Only run tests from trusted
+projects. Offline resolution does not restrict network access for test code.
+
+Use unique package names, up to 127 members and a workspace file up to
+64 KiB. Separate directory components with `/`. Empty components, symbolic
+links, junctions, `.`, `..`, and components ending with a dot or space are
+rejected. Workspace commands currently execute sequentially.
+
 ## Interactive sessions
 
 Start `larc repl`, then enter one complete line at a time.

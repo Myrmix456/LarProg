@@ -44,6 +44,7 @@ task usage(status: i64) -> i64 {
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
     show "larc new DIRECTORY [--lib] | add ALIAS PATH | add NAME@RANGE | lock | update";
     show "larc build|run|check [.] [--locked] [--offline] [options]   (use Lar.toml)";
+    show "larc workspace check|build|test [-O0|-O1|-O2|-O3|-Os]   (Lar.workspace, locked and offline)";
     show "larc lsp | doc FILE | lint FILE | debug FILE | coverage FILE";
     show "larc publish DIRECTORY|HTTPS_URL [--dry-run]";
     show "larc repl   (one line per entry, :reset or :quit)";
@@ -679,6 +680,68 @@ task project(args: []text) -> i64 {
     }
 }
 
+task member_command(path: text, args: []text) -> i64 {
+    when h::member(path) != 0 { give fail("invalid workspace directory: " + path); }
+    bind status = project(args);
+    when h::member("") != 0 { give fail("cannot restore workspace directory"); }
+    when status != 0 { give fail("workspace " + args[0] + " failed in " + path); }
+    give 0;
+}
+
+// Verify every member before replacing binaries or executing any tests.
+// Each action resolves the lock again, so a preceding test cannot silently
+// change a dependency which a subsequent test compiles.
+task workspace(args: []text) -> i64 {
+    when len(args) < 2 { give usage(1); }
+    bind cmd = args[1];
+    when cmd != "check" { when cmd != "build" { when cmd != "test" { give usage(1); } } }
+    vary opt = "";
+    vary i = 2;
+    cycle i < len(args) {
+        bind arg = args[i];
+        when arg != "--locked" {
+            when arg != "--offline" {
+                when cmd == "check" { give usage(1); }
+                when opt != "" { give usage(1); }
+                when !optimization(arg) { give usage(1); }
+                opt <- arg;
+            }
+        }
+        i <- i + 1;
+    }
+    vary units = heap[pkg::Member](pkg::Limit, pkg::Member("", "", false, false));
+    vary count = 0;
+    match pkg::members(edit(units)) {
+        Err(msg) { give fail(msg); }
+        Ok(n) { count <- n; }
+    }
+    bind check = ["check", "--locked", "--offline"];
+    i <- 0;
+    cycle i < count {
+        when member_command(units[i].path, check[:]) != 0 { give 1; }
+        i <- i + 1;
+    }
+    when cmd == "check" { give 0; }
+    when opt == "" { opt <- "-O0"; }
+    vary action = "build";
+    when cmd == "test" { action <- "run"; }
+    bind execute = [action, "--locked", "--offline", opt];
+    i <- 0;
+    vary ran = false;
+    cycle i < count {
+        bind unit = units[i];
+        when !unit.library {
+            when unit.test == (cmd == "test") {
+                when member_command(unit.path, execute[:]) != 0 { give 1; }
+                ran <- true;
+            }
+        }
+        i <- i + 1;
+    }
+    when cmd == "test" { when !ran { give fail("no test packages in Lar.workspace"); } }
+    give 0;
+}
+
 // Each successful declaration extends the source of the next cell.
 // Expressions and failed declarations are never replayed.
 task repl() -> i64 {
@@ -752,6 +815,7 @@ task main() -> i64 {
     when tool {
         ignored <- h::path(h::Python, "");
         ignored <- h::arg("-I");
+        ignored <- h::arg("-B");
         ignored <- h::path(h::Root, "/scripts/devtools.py");
         ignored <- h::path(h::Sibling, "larc" + suffix(h::windows(), false));
         give forward(args[:], 0);
@@ -759,11 +823,13 @@ task main() -> i64 {
     when args[0] == "publish" {
         ignored <- h::path(h::Python, "");
         ignored <- h::arg("-I");
+        ignored <- h::arg("-B");
         ignored <- h::path(h::Root, "/scripts/publish.py");
         ignored <- h::path(h::Sibling, "larc" + suffix(h::windows(), false));
         give forward(args[:], 1);
     }
     when args[0] == "selfhost" { give selfhost(args[:]); }
+    when args[0] == "workspace" { give workspace(args[:]); }
     when args[0] == "new" {
         when n < 2 { give usage(1); }
         when n > 3 { give usage(1); }
