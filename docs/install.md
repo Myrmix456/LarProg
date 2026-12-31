@@ -56,7 +56,8 @@ python -I verify_sdk.py "/path/to/larprog-preview-REVISION-PLATFORM.zip"
 Set `LARPROG_SDK_BACKEND` to an absolute backend path for this test if the
 version on PATH differs. The test only installs into temporary directories.
 It checks two installations side by side, rollback, compilation, linting,
-corrupt files, relocation and safe removal.
+formatting, a C bridge, LSP initialization and shutdown, a locked offline
+workspace with a local dependency, corrupt files, relocation and safe removal.
 
 The binary SDK excludes the C seed and CTest suite. Use a source build for
 `--compiler=c` and `larc test`. Optional features may require SQLite,

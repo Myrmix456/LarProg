@@ -23,8 +23,8 @@ with tempfile.TemporaryDirectory() as temp:
     metadata = json.loads((work / "source/manifest.json").read_bytes())
     first, second = work / "first sdk", work / "new sdk"
 
-    def run(*args, fail=False):
-        p = sp.run(args, cwd=work, capture_output=True, timeout=180)
+    def run(*args, fail=False, folder=work, data=b''):
+        p = sp.run(args, cwd=folder, input=data, capture_output=True, timeout=180)
         if (p.returncode != 0) != fail:
             raise RuntimeError((args, p.returncode, p.stdout, p.stderr))
         return p
@@ -64,6 +64,50 @@ with tempfile.TemporaryDirectory() as temp:
     assert b"source build" in run(driver, "test", fail=True).stderr
     assert b"source build" in run(driver, "check", src, "--compiler=c", fail=True).stderr
     run(driver, "lint", src)
+    run(driver, "check", src)
+    src.write_bytes(run(driver, "fmt", src).stdout)
+    assert run(driver, "fmt", src).stdout == src.read_bytes()
+
+    # Build and run a C bridge from the installed driver, without any
+    # compiler source, CMake files or objects from the build directory.
+    bridge = work / "bridge.c"
+    bridge.write_text("long long plus_one(long long x) { return x + 1; }")
+    src.write_text('extern "C" task plus_one(x: i64) -> i64;\n'
+                   'task main() -> i64 { unsafe { show plus_one(41); } give 0; }')
+    run(driver, "build", src, "--link", bridge.name)
+    assert run(src.with_suffix(driver.suffix)).stdout.strip() == b"42"
+
+    # A working SDK needs the stdio server as well as a launchable compiler.
+    def frame(method, number=None, **params):
+        request = dict(jsonrpc="2.0", method=method, params=params)
+        if number is not None:
+            request["id"] = number
+        body = json.dumps(request).encode()
+        return f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+
+    client = (frame("initialize", 1, rootUri=work.as_uri(), capabilities={}) +
+              frame("initialized") + frame("shutdown", 2) + frame("exit"))
+    replies = run(driver, "lsp", data=client).stdout
+    received = {}
+    while replies:
+        header, replies = replies.split(b"\r\n\r\n", 1)
+        size = int(header.split(b":", 1)[1])
+        message = json.loads(replies[:size])
+        replies = replies[size:]
+        if "id" in message:
+            received[message["id"]] = message["result"]
+    assert received[1]["capabilities"]["renameProvider"] and received[2] is None
+
+    run(driver, "new", "base", "--lib")
+    run(driver, "new", "client")
+    project = work / "client"
+    run(driver, "add", "base", "../base", folder=project)
+    (project / "src/main.larp").write_text(
+        "use base; task main() -> i64 { show base::answer(); give 0; }")
+    (work / "Lar.workspace").write_text("package base\ntest client\n")
+    lock = (project / "Lar.lock").read_bytes()
+    assert run(driver, "workspace", "test").stdout.strip() == b"42"
+    assert (project / "Lar.lock").read_bytes() == lock
     setup("verify", first)
     tamper(first / "bin/larc.paths", "verify")
     tamper(first / "LICENSE", "remove")

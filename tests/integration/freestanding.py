@@ -76,6 +76,12 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
             rv.write_text("task main() -> i64 { bind n = 0; give 42 / n; }")
             run(larc, "build", rv, "--freestanding", "--target", "riscv64-linux", "-O2")
             assert b"division" in run(emulator, image, status=2).stderr
+        print("LP-COVERAGE riscv-link passed")
+        print("LP-COVERAGE riscv-runtime", "passed" if emulator else "skipped-no-qemu")
+    else:
+        print("LP-COVERAGE riscv-link skipped-no-cross-toolchain")
+        print("LP-COVERAGE riscv-runtime skipped-no-cross-toolchain")
+    print("LP-COVERAGE cross-images", "passed" if "--cross" in sys.argv else "skipped-no-zig")
     if "--cross" in sys.argv:
         other = "x86_64-linux" if windows else "x86_64-windows"
         run(larc, "build", example, "--freestanding", "--target", other, "-O2")

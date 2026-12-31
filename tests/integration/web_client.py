@@ -65,7 +65,7 @@ def reject_self_signed(client):
     if not openssl:
         candidate = Path(os.environ.get("ProgramW6432", "C:/Program Files")) / "Git/usr/bin/openssl.exe"
         if not candidate.is_file():
-            print("TLS fixture skipped (no OpenSSL command)")
+            print("LP-COVERAGE tls-self-signed skipped-no-openssl")
             return
         openssl = str(candidate)
     sp.run([openssl, "req", "-x509", "-nodes", "-newkey", "rsa:2048",
@@ -83,6 +83,7 @@ def reject_self_signed(client):
             assert run(client, f"https://127.0.0.1:{server.server_port}/\n", 1) == (
                 "HTTP transport or TLS failure\n")
             assert connected.is_set(), "expected an actual TLS handshake"
+            print("LP-COVERAGE tls-self-signed passed")
         finally:
             server.shutdown()
 
@@ -171,6 +172,7 @@ task main() -> i64 {
         with socket.socket(socket.AF_INET6) as probe:
             probe.bind(("::1", 0))
     except OSError:
-        print("IPv6 loopback unavailable")
+        print("LP-COVERAGE ipv6-loopback skipped-no-loopback")
     else:
+        print("LP-COVERAGE ipv6-loopback passed")
         assert run(udp, "::1\n") == "76\n\nЖ\n6\n"

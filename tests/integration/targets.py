@@ -61,6 +61,11 @@ for (let i = 0; i < 10000; i++) {
     if (mix(x, y) !== expected) throw Error([i, x, y, expected, mix(x, y)].join(' '));
 }
 """], cwd=work, check=True, timeout=30)
+        print("LP-COVERAGE wasm-link passed")
+        print("LP-COVERAGE wasm-runtime", "passed" if shutil.which("node") else "skipped-no-node")
+    else:
+        print("LP-COVERAGE wasm-link skipped-no-linker")
+        print("LP-COVERAGE wasm-runtime skipped-no-linker")
     compile("--target", "riscv64-linux", error="--emit-obj")
     src.write_text('record P { x:i64; } export "C" task bad(p:P) -> i64 { give p.x; }')
     compile("--emit-obj", "--target", "aarch64-macos", error="E433")

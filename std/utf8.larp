@@ -14,6 +14,11 @@ pub task width(code: i64) -> i64 {
 
 // For malformed sequences report the first byte of the invalid scalar.
 pub task next(src: []i64, at: i64) -> Result[Scalar, Error] {
+    give sequence(src, at, false);
+}
+
+// A partial read uses -1 only for a prefix which can still be completed.
+task sequence(src: []i64, at: i64, partial: bool) -> Result[Scalar, Error] {
     when at < 0 { give Err(Error(at, "invalid cursor")); }
     when at >= len(src) { give Err(Error(at, "invalid cursor")); }
     bind first = src[at];
@@ -27,10 +32,21 @@ pub task next(src: []i64, at: i64) -> Result[Scalar, Error] {
     vary code = first & (127 >> size);
     vary j = 1;
     cycle j < size {
-        when j >= len(src) - at { give Err(Error(at, "truncated sequence")); }
+        when j >= len(src) - at {
+            when partial { give Ok(Scalar(-1, at)); }
+            give Err(Error(at, "truncated sequence"));
+        }
         bind unit = src[at + j];
         when unit < 128 { give Err(Error(at, "invalid continuation")); }
         when unit > 191 { give Err(Error(at, "invalid continuation")); }
+        when partial {
+            when j == 1 {
+                when first == 224 { when unit < 160 { give Err(Error(at, "invalid scalar encoding")); } }
+                when first == 237 { when unit >= 160 { give Err(Error(at, "invalid scalar encoding")); } }
+                when first == 240 { when unit < 144 { give Err(Error(at, "invalid scalar encoding")); } }
+                when first == 244 { when unit >= 144 { give Err(Error(at, "invalid scalar encoding")); } }
+            }
+        }
         code <- (code << 6) | (unit & 63);
         j <- j + 1;
     }
@@ -98,4 +114,86 @@ pub task encode(dst: mut []i64, src: []i64) -> Result[i64, Error] {
         i <- i + 1;
     }
     give Ok(at);
+}
+
+// offset counts all accepted bytes, including the unfinished suffix.
+// No slice of the caller's chunk is retained.
+pub record Decoder { offset: i64; used: i64; pending: [i64; 3]; }
+pub record Chunk { state: Decoder; written: i64; }
+
+pub task decoder() -> Decoder { give Decoder(0, 0, [0, 0, 0]); }
+
+task valid_state(state: Decoder) -> bool {
+    when state.used < 0 { give false; }
+    when state.used > 3 { give false; }
+    when state.offset < state.used { give false; }
+    when state.used == 0 { give true; }
+    match sequence(state.pending[:state.used], 0, true) {
+        Ok(item) { give item.value == -1; }
+        Err(e) { give false; }
+    }
+}
+
+pub task finish(state: Decoder) -> Result[i64, Error] {
+    when !valid_state(state) { give Err(Error(state.offset, "invalid decoder state")); }
+    when state.used != 0 { give Err(Error(state.offset - state.used, "truncated sequence")); }
+    give Ok(state.offset);
+}
+
+task process_chunk(state: Decoder, dst: mut []i64, src: []i64, write_values: bool) -> Result[Chunk, Error] {
+    bind end = state.offset + len(src);
+    vary at = 0;
+    vary n = 0;
+    vary pending = [0, 0, 0];
+    when state.used > 0 {
+        vary prefix = [0, 0, 0, 0];
+        vary j = 0;
+        cycle j < state.used { prefix[j] <- state.pending[j]; j <- j + 1; }
+        cycle j < 4 {
+            when j - state.used == len(src) { break; }
+            prefix[j] <- src[j - state.used];
+            j <- j + 1;
+        }
+        match sequence(prefix[:j], 0, true) {
+            Err(e) { give Err(Error(state.offset - state.used, e.reason)); }
+            Ok(item) {
+                when item.value < 0 {
+                    cycle at < j { pending[at] <- prefix[at]; at <- at + 1; }
+                    give Ok(Chunk(Decoder(end, j, pending), 0));
+                }
+                at <- item.next - state.used;
+                when write_values { dst[0] <- item.value; }
+                n <- 1;
+            }
+        }
+    }
+    cycle at < len(src) {
+        match sequence(src, at, true) {
+            Err(e) { give Err(Error(state.offset + at, e.reason)); }
+            Ok(item) {
+                when item.value < 0 {
+                    vary k = 0;
+                    cycle at < len(src) {
+                        pending[k] <- src[at];
+                        at <- at + 1;
+                        k <- k + 1;
+                    }
+                    give Ok(Chunk(Decoder(end, k, pending), n));
+                }
+                when write_values { dst[n] <- item.value; }
+                n <- n + 1;
+                at <- item.next;
+            }
+        }
+    }
+    give Ok(Chunk(Decoder(end, 0, pending), n));
+}
+
+pub task feed(state: Decoder, dst: mut []i64, src: []i64) -> Result[Chunk, Error] {
+    when !valid_state(state) { give Err(Error(state.offset, "invalid decoder state")); }
+    when state.offset > 9223372036854775807 - len(src) { give Err(Error(state.offset, "size overflow")); }
+    bind plan = process_chunk(state, dst, src, false)?;
+    when plan.written > len(dst) { give Err(Error(len(dst), "destination too small")); }
+    when plan.written == 0 { give Ok(plan); }
+    give process_chunk(state, dst, src, true);
 }

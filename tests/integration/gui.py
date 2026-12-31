@@ -45,3 +45,4 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
             expected += ["gui: cannot open window"]
         assert p.returncode == (0 if available else 1), (mode, p)
         assert p.stdout.splitlines() == expected, (mode, p)
+    print("LP-COVERAGE window", "passed" if available else "skipped-no-sdl2")

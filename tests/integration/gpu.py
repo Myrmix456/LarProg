@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
         lines = result.stdout.splitlines()
         assert lines[0] in ("OpenCL GPU", "CPU"), lines
         assert lines[1:] == ["16", "-19", "42", "12"], lines
-        print(mode, lines[0])
+        print("LP-COVERAGE opencl-" + mode, "passed" if lines[0] == "OpenCL GPU" else "cpu-fallback")
     fallback = sp.run([larc, "run", source, "-O3"], cwd=scratch, capture_output=True,
                       env=dict(os.environ, LARPROG_DISABLE_GPU="1"), text=True, timeout=120)
     assert not fallback.returncode and fallback.stdout.splitlines() == ["CPU", "16", "-19", "42", "12"], fallback

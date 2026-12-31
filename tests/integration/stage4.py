@@ -13,6 +13,33 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
+# Record optional paths alongside stream hashes. A successful fallback
+# must remain distinguishable from execution on the intended device.
+OPTIONAL = {
+    "integration/web_client": {"tls-self-signed", "ipv6-loopback"},
+    "integration/gpu": {"opencl-c", "opencl-larprog"},
+    "integration/gui": {"window"},
+    "integration/targets": {"wasm-link", "wasm-runtime"},
+    "integration/freestanding": {"riscv-link", "riscv-runtime", "cross-images"},
+}
+
+
+def coverage(baseline):
+    checks = {}
+    for suite, expected in OPTIONAL.items():
+        seen = {}
+        for line in baseline[suite][1].splitlines():
+            if line.startswith(b"LP-COVERAGE "):
+                _, name, status = line.decode("ascii").split()
+                if name in seen or name not in expected:
+                    raise ValueError(f"{suite}: unexpected coverage entry {name}")
+                seen[name] = status
+        if seen.keys() != expected:
+            raise ValueError(f"{suite}: missing coverage entries {sorted(expected - seen.keys())}")
+        checks[suite] = seen
+    return checks
+
+
 def replay(item, driver, installed, work):
     name, *command = item
     # Stage 0 unit tests use the same reference programs in both runs.
@@ -88,6 +115,7 @@ def verify(installed, manifest, work, artifacts, baseline):
         previous = driver
     return {
         "generations": ["stage3", "stage4"],
+        "optional_checks": coverage(baseline),
         "artifacts": {name: digest(data) for name, data in artifacts.items()},
         "tests": {name: {"exit": code, "stdout": digest(out), "stderr": digest(err)}
                   for name, (code, out, err) in baseline.items()},
@@ -117,6 +145,9 @@ if __name__ == "__main__":
         verify(second, second_plan, folder, artifacts, baseline)
         result["independent_builds"] = 2
         result["platform"] = sys.platform
+    for suite, checks in result["optional_checks"].items():
+        for name, status in checks.items():
+            print(f"{suite} {name}: {status}")
     report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf8")
     print(f"Identical artifacts and {len(result['tests'])} matching test results in two trees. "
           f"SHA-256 report: {report}")

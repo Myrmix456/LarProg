@@ -92,17 +92,18 @@ task main() -> i64 {
     depth = 13
     chain = ["pub task step0[T](x: T) -> i64 { give x.value; }"]
     for level in range(1, depth):
+        args = "[T]" if level % 2 else ""
         chain.append(f"pub task step{level}[T](x: T) -> i64 {{ "
-                     f"give step{level - 1}[T](x) + {level}; }}")
+                     f"give step{level - 1}{args}(x) + {level}; }}")
     (work / "kernel.larp").write_text("\n".join(chain))
     for n in range(partitions * width):
         lines = ["use kernel;", "record Row { value: i64; }"]
         lines.append(f"task op0() -> i64 {{ give {n}; }}")
         for level in range(1, depth - 1):
             lines.append(f"task op{level}() -> i64 {{ give op{level - 1}() + 1; }}")
-        call = f"kernel::step{depth - 1}[Row](r)"
+        call = f"kernel::step{depth - 1}"
         lines.append(f"pub task sum() -> i64 {{ bind r = Row(op{depth - 2}()); "
-                     f"give {call} + {call}; }}")
+                     f"give {call}[Row](r) + {call}(r); }}")
         (work / f"leaf{n}.larp").write_text("\n".join(lines))
     expr = " + ".join(f"part{i}::sum()" for i in range(partitions))
     main.write_text(imports + "task main() -> i64 { show " + expr + "; give 0; }")
