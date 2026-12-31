@@ -657,11 +657,48 @@ task intrinsic(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Resul
     give Ok(intern(t, Slice, item.a, 0));
 }
 
+// Match a trait type against a concrete member. Only parameters on the
+// requirement side bind. Nominal declarations and array lengths are values,
+// not type IDs. Every occurrence of a slot must agree within this bound.
+task matches_member(t: []Type, pattern: i64, actual: i64, inferred: mut []i64) -> bool {
+    when pattern == actual { give true; }
+    when pattern == 0 { give false; }
+    when actual == 0 { give false; }
+    bind p = t[pattern];
+    bind a = t[actual];
+    when p.tag == Param {
+        when inferred[p.a] == 0 { inferred[p.a] <- actual; }
+        give inferred[p.a] == actual;
+    }
+    when p.tag != a.tag { give false; }
+    when p.tag == Int { give false; }
+    when p.tag >= Record {
+        when p.tag <= Choice {
+            when p.a != a.a { give false; }
+            give matches_member(t, p.b, a.b, inferred);
+        }
+    }
+    when !matches_member(t, p.a, a.a, inferred) { give false; }
+    when p.tag > List { give p.b == a.b; }
+    give matches_member(t, p.b, a.b, inferred);
+}
+
 // A method is resolved in the same module as the constrained task, just
 // like receiver calls inside its body. Check even unused requirements.
 task unmet_requirement(s: []sy::Info, t: mut []Type, scope: i64, id: i64, contract: i64, slots: i64) -> text {
     bind item = t[id];
-    when !arity(s, t[:], contract, slots) { give "wrong number of associated types"; }
+    // The parser limits generic declarations to eight parameters.
+    vary inferred = [0, 0, 0, 0, 0, 0, 0, 0];
+    when slots != 0 {
+        when !arity(s, t[:], contract, slots) { give "wrong number of associated types"; }
+        vary list = slots;
+        vary index = 0;
+        cycle list != 0 {
+            inferred[index] <- t[list].a;
+            list <- t[list].b;
+            index <- index + 1;
+        }
+    }
     vary member = semantic::skip(s, s[contract].child, "generic");
     cycle member != 0 {
         bind name = s[member].word;
@@ -675,12 +712,12 @@ task unmet_requirement(s: []sy::Info, t: mut []Type, scope: i64, id: i64, contra
                 vary actual = s[receiver].next;
                 cycle s[expected].next != 0 {
                     when s[actual].kind != "parameter" { give "too few arguments for " + name; }
-                    when s[actual].ty != substitute(t, s[expected].ty, slots) { give "argument type mismatch for " + name; }
+                    when !matches_member(t[:], s[expected].ty, s[actual].ty, edit(inferred)) { give "argument type mismatch for " + name; }
                     expected <- s[expected].next;
                     actual <- s[actual].next;
                 }
                 when s[actual].kind == "parameter" { give "too many arguments for " + name; }
-                when s[method].ty != substitute(t, s[expected].ty, slots) { give "return type mismatch for " + name; }
+                when !matches_member(t[:], s[expected].ty, s[method].ty, edit(inferred)) { give "return type mismatch for " + name; }
             } else {
                 // A closure field is a dynamically selected implementation
                 // carrying its own receiver. Verify its complete signature.
@@ -692,22 +729,31 @@ task unmet_requirement(s: []sy::Info, t: mut []Type, scope: i64, id: i64, contra
                 vary args = t[fn].b;
                 cycle s[expected].next != 0 {
                     when args == 0 { give "too few arguments for " + name; }
-                    when t[args].a != substitute(t, s[expected].ty, slots) { give "argument type mismatch for " + name; }
+                    when !matches_member(t[:], s[expected].ty, t[args].a, edit(inferred)) { give "argument type mismatch for " + name; }
                     args <- t[args].b;
                     expected <- s[expected].next;
                 }
                 when args != 0 { give "too many arguments for " + name; }
-                when t[fn].a != substitute(t, s[expected].ty, slots) { give "return type mismatch for " + name; }
+                when !matches_member(t[:], s[expected].ty, t[fn].a, edit(inferred)) { give "return type mismatch for " + name; }
             }
         } else {
             when item.tag != Record { give "missing field " + name; }
             bind field = sy::find(s, item.a, name);
             when s[field].kind != "member" { give "missing field " + name; }
             bind provided = substitute(t, s[field].ty, item.b);
-            bind required = substitute(t, s[member].ty, slots);
-            when provided != required { give "field " + name + " expects " + describe(s, t[:], required, 128) + ", found " + describe(s, t[:], provided, 128); }
+            when !matches_member(t[:], s[member].ty, provided, edit(inferred)) {
+                bind required = substitute(t, s[member].ty, slots);
+                give "field " + name + " expects " + describe(s, t[:], required, 128) + ", found " + describe(s, t[:], provided, 128);
+            }
         }
         member <- s[member].next;
+    }
+    vary formal = s[contract].child;
+    vary index = 0;
+    cycle s[formal].kind == "generic" {
+        when inferred[index] == 0 { give "cannot infer associated type " + s[formal].word; }
+        index <- index + 1;
+        formal <- s[formal].next;
     }
     give "";
 }
@@ -723,9 +769,14 @@ task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result
         when args != 0 { give Err(lexer::issue(343, pos)); }
         give applied(s, t[:], s[d].ty, actual, pos);
     }
-    when s[d].word == "spawn" {
-        vary threaded = sy::find(s, s[d].scope, "larstd_spawn") != 0;
-        when sy::find(s, s[d].scope, "larstd_schedule") != 0 { threaded <- true; }
+    when sy::either(s[d].word, "spawn", "spawn_in") {
+        vary threaded = false;
+        when s[d].word == "spawn_in" {
+            threaded <- sy::find(s, s[d].scope, "larstd_schedule_in") != 0;
+        } else {
+            threaded <- sy::find(s, s[d].scope, "larstd_spawn") != 0;
+            when sy::find(s, s[d].scope, "larstd_schedule") != 0 { threaded <- true; }
+        }
         when threaded {
             bind worker = s[actual].ref;
             bind param = s[worker].child;

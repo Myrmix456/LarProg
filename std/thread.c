@@ -16,11 +16,16 @@ typedef struct WaitNode {
 } WaitNode;
 static _Thread_local WaitNode *caller;
 
-static int begin_wait(WaitNode *target) {
+static int can_wait(WaitNode *target) {
   if (!caller) return 1;
   for (WaitNode *p = target; p; p = p->waiting)
     if (p == caller) return 0;
-  caller->waiting = target;
+  return 1;
+}
+
+static int begin_wait(WaitNode *target) {
+  if (!can_wait(target)) return 0;
+  if (caller) caller->waiting = target;
   return 1;
 }
 
@@ -147,9 +152,12 @@ int64_t larstd_join(int64_t id, int64_t *result) {
 
 // A negative handle refers to a lightweight work item. A worker owns the
 // item until it publishes done. Only one waiter may consume its result.
+typedef struct Group Group;
 typedef struct Task {
   WaitNode wait;
   struct Task *next, *prev, *chain, *parent;
+  Group *group;
+  struct Task *older, *newer;
   int64_t id, argument, result;
   int64_t (*fn)(int64_t);
   int queued, done, joining, skipped;
@@ -158,6 +166,15 @@ typedef struct Task {
 static _Thread_local Task *running;
 enum { POOL = 4, TASK_BUCKETS = 1024 };
 static Task *pending, *last, *tasks[TASK_BUCKETS];
+// Group membership and the task registry share one lock. A completed
+// task remains a member until an individual join or the final drain.
+struct Group {
+  int64_t id;
+  int sealed, draining;
+  Task *members;
+  Group *next;
+};
+static Group *groups[TASK_BUCKETS];
 static int workers;
 void *lp_mark(void);
 int64_t lp_task_id(void);
@@ -173,17 +190,18 @@ static void wake(void) { pthread_cond_broadcast(&changed); }
 static void wait_task(void) { pthread_cond_wait(&changed, &registry); }
 #endif
 
-static void execute_task(Task *t) {
+static void execute_task(Task *t, int inherit) {
   void *mark = lp_mark();
   int64_t outer = lp_task_id();
   WaitNode *outer_caller = caller;
   caller = &t->wait;
-  t->parent = running;
+  Task *outer_task = running;
+  t->parent = inherit ? outer_task : NULL;
   running = t;
   lp_set_task_id(t->id);
   t->result = t->fn(t->argument);
   lp_set_task_id(outer);
-  running = t->parent;
+  running = outer_task;
   lp_reset(mark);
   enter();
   caller = outer_caller;
@@ -218,7 +236,7 @@ static void *schedule_loop(void *unused)
     Task *t = pending;
     unlink_task(t);
     leave();
-    execute_task(t);
+    execute_task(t, 0);
   }
   return 0;
 }
@@ -245,14 +263,35 @@ static Task **task_slot(int64_t id) {
   return slot;
 }
 
-int64_t larstd_schedule(int64_t fn, int64_t argument) {
+static Group **group_slot(int64_t id) {
+  Group **slot = &groups[(uint64_t)id % TASK_BUCKETS];
+  while (*slot && (*slot)->id != id) slot = &(*slot)->next;
+  return slot;
+}
+
+int64_t larstd_group(void) {
+  Group *g = calloc(1, sizeof *g);
+  if (!g) return 0;
+  enter();
+  int64_t id = -next_id();
+  if (id) {
+    g->id = id;
+    *group_slot(id) = g;
+  }
+  leave();
+  if (!id) free(g);
+  return id;
+}
+
+static int64_t schedule(int64_t fn, int64_t argument, int64_t group) {
   Task *t = calloc(1, sizeof *t);
   if (!t) return 0;
   atomic_init(&t->requested, 0);
   t->fn = (int64_t (*)(int64_t))(uintptr_t)fn;
   t->argument = argument;
   enter();
-  int64_t id = -next_id();
+  Group *g = group ? *group_slot(group) : NULL;
+  int64_t id = group && (!g || g->sealed) ? 0 : -next_id();
   if (!id || !start_workers()) {
     leave();
     free(t);
@@ -260,12 +299,18 @@ int64_t larstd_schedule(int64_t fn, int64_t argument) {
   }
   t->id = id;
   *task_slot(id) = t;
+  if (g) {
+    t->group = g;
+    t->older = g->members;
+    if (t->older) t->older->newer = t;
+    g->members = t;
+  }
   if (running) {
     // The parent synchronously depends on this fresh, unblocked child
     // until execute_task returns. Include this edge in cycle detection.
     caller->waiting = &t->wait;
     leave();
-    execute_task(t);
+    execute_task(t, 1);
   } else {
     t->queued = 1;
     t->prev = last;
@@ -278,24 +323,89 @@ int64_t larstd_schedule(int64_t fn, int64_t argument) {
   return id;
 }
 
+int64_t larstd_schedule(int64_t fn, int64_t argument) {
+  return schedule(fn, argument, 0);
+}
+
+int64_t larstd_schedule_in(int64_t fn, int64_t argument, int64_t group) {
+  return group < 0 ? schedule(fn, argument, group) : 0;
+}
+
+static int request_cancel(Task *t) {
+  if (t->done || atomic_exchange_explicit(&t->requested, 1, memory_order_release))
+    return 0;
+  if (t->queued) {
+    unlink_task(t);
+    t->skipped = t->done = 1;
+  }
+  return 1;
+}
+
 int64_t larstd_cancel_task(int64_t id) {
   if (id >= 0) return -1;
   enter();
   Task *t = *task_slot(id);
-  int status = -1;
-  if (t) {
-    status = 0;
-    if (!t->done && !atomic_exchange_explicit(&t->requested, 1, memory_order_release)) {
-      status = 1;
-      if (t->queued) {
-        unlink_task(t);
-        t->skipped = t->done = 1;
-        wake();
-      }
-    }
-  }
+  int status = t ? request_cancel(t) : -1;
+  if (status == 1 && t->skipped) wake();
   leave();
   return status;
+}
+
+int64_t larstd_cancel_group(int64_t id) {
+  enter();
+  Group *g = *group_slot(id);
+  if (!g) { leave(); return -1; }
+  g->sealed = 1;
+  int64_t count = 0;
+  for (Task *t = g->members; t; t = t->older) count += request_cancel(t);
+  if (count) wake();
+  leave();
+  return count;
+}
+
+int64_t larstd_finish_group(int64_t id) {
+  enter();
+  Group *g = *group_slot(id);
+  if (!g || g->draining) { leave(); return -1; }
+  // An existing join owns its result. Do not steal it or wait for our
+  // own completion, including through a chain of inline children.
+  for (Task *t = g->members; t; t = t->older) {
+    if (t->joining || !can_wait(&t->wait)) { leave(); return -1; }
+  }
+  g->draining = g->sealed = 1;
+  int64_t count = 0;
+  for (Task *t = g->members; t; t = t->older) {
+    ++count;
+    if (t->done) continue;
+    // Dependencies may have changed during an earlier wait. Delay all
+    // consumption until success so a rejected drain never loses results.
+    if (!begin_wait(&t->wait)) {
+      g->draining = 0;
+      leave();
+      return -1;
+    }
+    if (running && t->queued) {
+      // Help a queued member without inheriting an unrelated waiter's
+      // cancellation token. The draining claim keeps every member alive.
+      unlink_task(t);
+      leave();
+      execute_task(t, 0);
+      enter();
+    } else {
+      while (!t->done) wait_task();
+      end_wait();
+    }
+  }
+  *group_slot(id) = g->next;
+  for (Task *t = g->members; t; t = t->older) *task_slot(t->id) = t->chain;
+  leave();
+  while (g->members) {
+    Task *t = g->members;
+    g->members = t->older;
+    free(t);
+  }
+  free(g);
+  return count;
 }
 
 int64_t larstd_cancel_requested(void) {
@@ -309,7 +419,7 @@ int64_t larstd_cancel_requested(void) {
 static int64_t future_status(int64_t id, int64_t *result) {
   enter();
   Task *t = *task_slot(id);
-  if (!t || t->joining || lp_task_id() == id) {
+  if (!t || t->joining || (t->group && t->group->draining) || lp_task_id() == id) {
     leave();
     return -1;
   }
@@ -328,6 +438,11 @@ static int64_t future_status(int64_t id, int64_t *result) {
   int skipped = t->skipped;
   if (!skipped) *result = t->result;
   *task_slot(id) = t->chain;
+  if (t->group) {
+    if (t->newer) t->newer->older = t->older;
+    else t->group->members = t->older;
+    if (t->older) t->older->newer = t->newer;
+  }
   leave();
   free(t);
   return skipped ? -2 : 1;

@@ -2,8 +2,13 @@ use std.thread;
 
 // A Future and the Thread it wraps refer to one result. Await it once.
 pub record Future { worker: thread::Thread; }
+pub record Group { id: i64; }
 
 extern "C" task larstd_schedule(worker: i64, argument: i64) -> i64;
+extern "C" task larstd_group() -> i64;
+extern "C" task larstd_schedule_in(worker: i64, argument: i64, group_id: i64) -> i64;
+extern "C" task larstd_cancel_group(id: i64) -> i64;
+extern "C" task larstd_finish_group(id: i64) -> i64;
 extern "C" task larstd_cancel_task(id: i64) -> i64;
 extern "C" task larstd_cancel_requested() -> i64;
 extern "C" task larstd_await_task(id: i64, result: *i64) -> i64;
@@ -14,6 +19,41 @@ pub task spawn(worker: i64, argument: i64) -> Result[Future, text] {
         bind id = larstd_schedule(worker, argument);
         when id == 0 { give Err("cannot schedule task"); }
         give Ok(Future(thread::Thread(id)));
+    }
+}
+
+// Finish every successful group, even after cancellation or submission failure.
+pub task group() -> Result[Group, text] {
+    unsafe {
+        bind id = larstd_group();
+        when id == 0 { give Err("cannot allocate task group"); }
+        give Ok(Group(id));
+    }
+}
+
+pub task spawn_in(worker: i64, argument: i64, target: Group) -> Result[Future, text] {
+    unsafe {
+        bind id = larstd_schedule_in(worker, argument, target.id);
+        when id == 0 { give Err("cannot submit to task group"); }
+        give Ok(Future(thread::Thread(id)));
+    }
+}
+
+// Seal the group and report how many new requests were made.
+pub task cancel_group(target: Group) -> Result[i64, text] {
+    unsafe {
+        bind n = larstd_cancel_group(target.id);
+        when n < 0 { give Err("invalid task group"); }
+        give Ok(n);
+    }
+}
+
+// Consume all uncollected futures and release the group in one operation.
+pub task finish(target: Group) -> Result[i64, text] {
+    unsafe {
+        bind n = larstd_finish_group(target.id);
+        when n < 0 { give Err("invalid, busy or cyclic task group"); }
+        give Ok(n);
     }
 }
 

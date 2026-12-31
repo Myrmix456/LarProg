@@ -59,6 +59,78 @@ receive from a channel, arrange to close the channel as part of shutdown.
 The [scheduler tests](../tests/integration/scheduling.py) cover queue
 removal, repeated requests, inline children and preserving completed results.
 
+## Task groups
+
+Use a group when several pool jobs must finish before their caller releases
+shared resources. One coordinator owns the final wait. Other threads may
+submit jobs or request cancellation through copies of the group handle.
+
+| Operation | Return type | Behavior |
+| --- | --- | --- |
+| `async::group()` | `Result[Group, text]` | Create an empty group. |
+| `async::spawn_in(worker, n, group)` | `Result[Future, text]` | Register a job before dispatch. Both compilers check the worker signature. |
+| `async::cancel_group(group)` | `Result[i64, text]` | Stop accepting jobs and return the number of new cancellation requests. Repeating the request returns zero while the group exists. |
+| `async::finish(group)` | `Result[i64, text]` | Stop accepting jobs, wait for the remaining members, discard their results, release the group and return the number of futures consumed. |
+
+Collect individual results with `async::await` before calling `finish`.
+Each such join removes its member, including a skipped job that returns
+the cancellation error. A successful `finish` invalidates every copy of
+the group and its remaining futures. Finish empty and cancelled groups too.
+Group cleanup is explicit, including on early returns.
+
+```larp
+use std.async;
+
+task twice(n: i64) -> i64 { give n * 2; }
+
+task calculate(g: async::Group) -> Result[i64, text] {
+    bind a = async::spawn_in(twice, 10, g)?;
+    bind b = async::spawn_in(twice, 11, g)?;
+    give Ok(async::await(a)? + async::await(b)?);
+}
+
+task run() -> Result[i64, text] {
+    bind g = async::group()?;
+    bind outcome = calculate(g);
+    match outcome {
+        Err(msg) {
+            bind requested = async::cancel_group(g);
+            bind drained = async::finish(g)?;
+            give Err(msg);
+        }
+        Ok(total) {
+            bind drained = async::finish(g)?;
+            give Ok(total);
+        }
+    }
+}
+
+task main() -> i64 {
+    match run() {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}
+```
+
+Submission and sealing share a lock. A racing submission either joins the
+group before the seal or fails without dispatch. Coordinate submitters
+before finishing if they need to collect individual results. A finish
+already in progress refuses competing joins, polls and another finish.
+Cancellation remains available during the wait. If an individual join
+already owns a member, finish fails and leaves that join intact. A member
+cannot finish its own group. A rejected cyclic wait consumes no futures.
+If the cycle arose after the wait started, the group stays sealed and its
+owner can retry after the dependency is resolved.
+
+Cancellation follows the same queued and running rules as individual jobs.
+An inline child sees a parent's cancellation request. Nested submissions
+only join a group when explicitly passed to `spawn_in`. A waiting pool
+worker may run a queued group member itself. Such a helper does not pass
+its own cancellation request to the unrelated job. Blocking calls still
+require an application shutdown protocol. The group does not manage
+dedicated threads or file and network operations.
+
 ## Dedicated threads
 
 Use `std.async` when a worker can run independently while the caller continues

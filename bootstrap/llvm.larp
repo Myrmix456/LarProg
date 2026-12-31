@@ -146,7 +146,7 @@ task external_region(t: []ty::Type, id: i64) -> bool {
 // A foreign destination can outlive every caller, even one with no pointer
 // parameters. Walk reverse call edges once per reachable symbol. Lambda
 // instances sharing a source node conservatively share the same summary.
-task foreign_writes(t: []ty::Type, c: []mir::Inst, keep: mut []i64) -> i64 {
+task foreign_writes(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, keep: mut []i64, largest: i64) -> i64 {
     vary head = heap(len(keep));
     vary caller = heap(len(c));
     vary link = heap(len(c));
@@ -157,17 +157,23 @@ task foreign_writes(t: []ty::Type, c: []mir::Inst, keep: mut []i64) -> i64 {
     cycle i < len(c) {
         bind row = c[i];
         when sy::function(row.op) { owner <- row.x; }
-        // Symbol zero joins indirect calls to possible closure targets.
-        // An unrelated foreign call alone must not pin all closure users.
+        // Each interned signature gets a distinct dispatch node above
+        // the symbol range, including specialized task symbols.
         vary target = -1;
         vary source = owner;
         vary escapes = false;
-        when sy::either(row.op, "apply", "apply.field") { target <- 0; }
-        when row.op == "close" { source <- 0; target <- c[row.x].x; }
-        when row.op == "closure" { source <- 0; target <- c[row.y].x; }
+        when row.op == "apply" { target <- largest + c[row.x].id; }
+        when row.op == "apply.field" {
+            bind record_type = t[c[row.x].id];
+            bind field = sy::find(s, record_type.a, s[row.node].word);
+            bind signature = ty::substitute(t, s[field].ty, record_type.b);
+            target <- largest + signature;
+        }
+        when row.op == "close" { source <- largest + row.id; target <- c[row.x].x; }
+        when row.op == "closure" { source <- largest + row.id; target <- c[row.y].x; }
         when row.op == "call" {
             target <- row.x;
-            when t[row.id].tag == ty::Pointer { escapes <- external_region(t, row.id); }
+            when t[row.id].tag == ty::Pointer { escapes <- external_region(t[:], row.id); }
         }
         when target >= 0 {
             caller[i] <- source;
@@ -1012,9 +1018,10 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
         when c[i].op == "string" { bind done = literal(buf, c[i].x, i); }
         i <- i + 1;
     }
-    when !foreign { largest <- 0; }
-    vary keep = heap(largest + 1);
-    when foreign { bind marked = foreign_writes(t[:], c, edit(keep)); }
+    vary nodes = 1;
+    when foreign { nodes <- largest + t[0].a + 1; }
+    vary keep = heap(nodes);
+    when foreign { bind marked = foreign_writes(s, t, c, edit(keep), largest); }
     when entry != 0 {
         when standalone {
             show "define i32 @lp_start() {";

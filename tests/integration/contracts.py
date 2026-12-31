@@ -16,7 +16,7 @@ record Action { apply: Closure[i64, i64]; }
 task dispatch[T: Operation](action: T) -> i64 { give action.apply(6); }
 task label(p: Point) -> text { give "point"; }
 task value(p: Point) -> i64 { give p.x; }
-task extract[T: req::Source[i64] + Named](p: T) -> i64 { give p.value(); }
+task extract[T: req::Source + Named](p: T) -> i64 { give p.value(); }
 task forward[V, T: req::Source[V]](p: T) -> V { give p.value(); }
 task exercise() -> Result[i64, text] {
     bind hash = task(p: Point) -> i64 { give -1; };
@@ -62,9 +62,39 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     for opt in ("-O0", "-O3"):
         p = sp.run([larc, "run", src, opt], cwd=work, text=True, capture_output=True, timeout=90)
         assert not p.returncode and p.stdout.splitlines() == ["42", "13", "42", "17", "36", "77", "238"], p
-    for bad in (source.replace("Source[i64]", "Source[text]"), source.replace("Source[i64]", "Source"),
+    for bad in (source.replace("Source +", "Source[text] +"), source.replace("Source +", "Source[i64, text] +"),
                 source.replace("task apply(i64)", "task apply(text)"),
                 source.replace("task label() -> text", "task label() -> i64")):
         src.write_text(bad)
         p = sp.run([larc, "check", src], cwd=work, text=True, capture_output=True, timeout=30)
         assert p.returncode == 1 and "E426" in p.stderr, p
+
+    # Distinct specializations and bounds must not share inferred slots.
+    inferred = """
+record Box[T] { data: T; }
+record Mapper[T, U] { from: Box[T]; convert: Closure[U, T]; to: U; }
+trait Mapping { type Input; type Output; from: Box[Input]; task convert(Input) -> Output; to: Output; }
+trait Target { type Value; to: Value; }
+task accept[M: Mapping + Target](m: M) -> i64 { give 42; }
+task main() -> i64 {
+    bind a = Mapper[i64, text](Box[i64](1), task(x: i64) -> text { give "ok"; }, "end");
+    bind b = Mapper[text, i64](Box[text]("a"), task(x: text) -> i64 { give len(x); }, 3);
+    show accept[Mapper[i64, text]](a);
+    show accept[Mapper[text, i64]](b);
+    give 0;
+}
+"""
+    for bound in ("Mapping + Target", "Target + Mapping"):
+        src.write_text(inferred.replace("Mapping + Target", bound))
+        p = sp.run([larc, "run", src, "-O2"], cwd=work, text=True, capture_output=True, timeout=90)
+        assert not p.returncode and p.stdout.splitlines() == ["42", "42"], p
+    for old, new, detail in [
+        ("convert(Input)", "convert(Output)", "return type mismatch"),
+        ("to: Output", "to: Input", "field to"),
+        ("Box[Input]", "Box[text]", "field from"),
+        ("type Output;", "type Output; type Unused;", "cannot infer associated type Unused"),
+        ("Mapping +", "Mapping[i64] +", "wrong number"),
+    ]:
+        src.write_text(inferred.replace(old, new))
+        p = sp.run([larc, "check", src], cwd=work, text=True, capture_output=True, timeout=30)
+        assert p.returncode == 1 and "E426" in p.stderr and detail in p.stderr, (old, p)

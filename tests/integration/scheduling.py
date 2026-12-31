@@ -167,6 +167,212 @@ task main() -> i64 {
     for mode in ("c", "larprog"):
         run(cancellation, "128", mode)
 
+    groups = """
+use std.async;
+use std.thread;
+use std.channel;
+use std.sync;
+task gated(id: i64) -> i64 {
+    match sync::load(sync::Mutex(id)) { Ok(n) { give n; } Err(reason) { give -1; } }
+}
+task mark(id: i64) -> i64 {
+    match sync::add(sync::Mutex(id), 1) { Ok(n) { give n; } Err(reason) { give -1; } }
+}
+task observe(id: i64) -> i64 {
+    match channel::send(channel::Channel(id), 7) { Ok(sent) {} Err(reason) { give -1; } }
+    cycle !async::cancel_requested() {}
+    give 42;
+}
+task nested(id: i64) -> i64 {
+    match async::spawn(observe, id) {
+        Err(msg) { give -2; }
+        Ok(child) {
+            match async::await(child) { Ok(n) { give n; } Err(msg) { give -3; } }
+        }
+    }
+}
+task drain(id: i64) -> i64 {
+    match async::finish(async::Group(id)) { Ok(n) { give n; } Err(msg) { give -1; } }
+}
+task join_one(id: i64) -> i64 {
+    match thread::join(thread::Thread(id)) { Ok(n) { give n; } Err(msg) { give -2; } }
+}
+task claimed(f: async::Future) -> bool {
+    match async::poll(f) { Ok(ready) { give false; } Err(msg) { give true; } }
+}
+task test() -> Result[i64, text] {
+    bind empty = async::group()?;
+    when async::finish(empty)? != 0 { give Err("empty drain"); }
+    match async::finish(empty) { Ok(n) { give Err("double drain"); } Err(msg) {} }
+    match async::cancel_group(empty) { Ok(n) { give Err("stale group"); } Err(msg) {} }
+    match async::spawn_in(mark, 0, async::Group(0)) { Ok(f) { give Err("null group"); } Err(msg) {} }
+    bind group = async::group()?;
+    bind others = async::group()?;
+    bind count = sync::mutex(0)?;
+    bind gate = sync::mutex(10)?;
+    bind locked = sync::lock(gate)?;
+    vary i = 0;
+    cycle i < 4 {
+        bind waiter = async::spawn_in(gated, gate.id, others)?;
+        i <- i + 1;
+    }
+    bind a = async::spawn_in(mark, count.id, group)?;
+    bind b = async::spawn_in(mark, count.id, group)?;
+    bind c = async::spawn_in(mark, count.id, group)?;
+    bind survivor = async::spawn_in(mark, count.id, others)?;
+    when !async::cancel(b)? { give Err("individual cancel"); }
+    when async::cancel_group(group)? != 2 { give Err("cancel count"); }
+    when async::cancel_group(group)? != 0 { give Err("repeat cancel"); }
+    match async::spawn_in(mark, count.id, group) { Ok(f) { give Err("sealed"); } Err(msg) {} }
+    match async::await(b) {
+        Ok(n) { give Err("skipped result"); }
+        Err(msg) { when msg != "task cancelled before execution" { give Err(msg); } }
+    }
+    when async::finish(group)? != 2 { give Err("wrong remaining count"); }
+    when !claimed(a) { give Err("stale future"); }
+    match async::await(c) { Ok(n) { give Err("consumed twice"); } Err(msg) {} }
+    bind unlocked = sync::unlock(gate)?;
+    when async::await(survivor)? != 1 { give Err("wrong survivor"); }
+    when async::finish(others)? != 4 { give Err("lost members"); }
+    when sync::load(count)? != 1 { give Err("cancelled job ran"); }
+    bind freed = sync::close(gate)?;
+    bind final = sync::close(count)?;
+    bind ready = channel::bounded(1)?;
+    bind live = async::group()?;
+    bind job = async::spawn_in(nested, ready.id, live)?;
+    when channel::receive(ready)? != 7 { give Err("not started"); }
+    bind finisher = thread::spawn(drain, live.id)?;
+    cycle !claimed(job) {}
+    match async::finish(live) { Ok(n) { give Err("second owner"); } Err(msg) {} }
+    match async::spawn_in(mark, 0, live) { Ok(f) { give Err("draining submission"); } Err(msg) {} }
+    when async::cancel_group(live)? != 1 { give Err("cancel while draining"); }
+    when thread::join(finisher)? != 1 { give Err("missed drain"); }
+    bind busy = async::group()?;
+    bind work = async::spawn_in(observe, ready.id, busy)?;
+    when channel::receive(ready)? != 7 { give Err("not ready"); }
+    bind owner = thread::spawn(join_one, work.worker.id)?;
+    cycle !claimed(work) {}
+    match async::finish(busy) { Ok(n) { give Err("stole join"); } Err(msg) {} }
+    when async::cancel_group(busy)? != 1 { give Err("missed live worker"); }
+    when thread::join(owner)? != 42 { give Err("lost claimed result"); }
+    when async::finish(busy)? != 0 { give Err("claimed member leaked"); }
+    bind closed = channel::close(ready)?;
+    bind released = channel::release(ready)?;
+    bind self = async::group()?;
+    bind me = async::spawn_in(drain, self.id, self)?;
+    cycle !async::poll(me)? {}
+    when async::cancel_group(self)? != 0 { give Err("completed member"); }
+    when async::await(me)? != -1 { give Err("self drain"); }
+    give async::finish(self);
+}
+task main() -> i64 {
+    vary completed = 0;
+    cycle completed < 64 {
+        match test() {
+            Ok(n) { when n != 0 { give 2; } }
+            Err(reason) { show reason; give 1; }
+        }
+        completed <- completed + 1;
+    }
+    show completed;
+    give 0;
+}
+"""
+    for mode in ("c", "larprog"):
+        run(groups, "64", mode)
+
+    # Three workers are blocked and a fourth is cancelled before it drains
+    # an unrelated group. The queued job must run on that fourth worker
+    # without inheriting the waiter's cancellation token.
+    group_load = """
+use std.async;
+use std.sync;
+use std.channel;
+use std.thread;
+task gated(id: i64) -> i64 {
+    match sync::load(sync::Mutex(id)) { Ok(n) { give n; } Err(reason) { give -1; } }
+}
+task inc(id: i64) -> i64 {
+    when async::cancel_requested() { give -1; }
+    match sync::add(sync::Mutex(id), 1) { Ok(n) { give n; } Err(reason) { give -2; } }
+}
+task help(id: i64) -> i64 {
+    match channel::send(channel::Channel(id), 42) { Ok(ok) {} Err(msg) { give -4; } }
+    cycle !async::cancel_requested() {}
+    match channel::receive(channel::Channel(id)) {
+        Err(msg) { give -1; }
+        Ok(group) {
+            match async::finish(async::Group(group)) {
+                Err(msg) { give -2; }
+                Ok(n) { when !async::cancel_requested() { give -3; } give n; }
+            }
+        }
+    }
+}
+task value(n: i64) -> i64 { give n; }
+task submit(id: i64) -> i64 {
+    vary n = 0;
+    cycle n < 128 {
+        match async::spawn_in(value, n, async::Group(id)) {
+            Ok(job) { n <- n + 1; }
+            Err(msg) { give n; }
+        }
+    }
+    give n;
+}
+task test() -> Result[i64, text] {
+    bind gate = sync::mutex(1)?;
+    bind count = sync::mutex(0)?;
+    bind queue = channel::bounded(1)?;
+    bind locked = sync::lock(gate)?;
+    bind waiting = async::group()?;
+    bind a = async::spawn_in(gated, gate.id, waiting)?;
+    bind b = async::spawn_in(gated, gate.id, waiting)?;
+    bind c = async::spawn_in(gated, gate.id, waiting)?;
+    bind waiter = async::spawn(help, queue.id)?;
+    // Wait until help has been dispatched so cancellation cannot skip it.
+    when channel::receive(queue)? != 42 { give Err("helper failed to start"); }
+    bind workers = async::group()?;
+    bind child = async::spawn_in(inc, count.id, workers)?;
+    when async::poll(child)? { give Err("queued child ran early"); }
+    when !async::cancel(waiter)? { give Err("cannot cancel helper"); }
+    bind sent = channel::send(queue, workers.id)?;
+    when async::await(waiter)? != 1 { give Err("missed queued child"); }
+    when sync::load(count)? != 1 { give Err("inherited unrelated cancellation"); }
+    bind unlocked = sync::unlock(gate)?;
+    when async::finish(waiting)? != 3 { give Err("wrong waiting group"); }
+    bind freed = sync::close(gate)?;
+    bind final = sync::close(count)?;
+    bind closed = channel::close(queue)?;
+    bind released = channel::release(queue)?;
+    bind large = async::group()?;
+    vary n = 0;
+    cycle n < 4096 {
+        bind job = async::spawn_in(value, n, large)?;
+        when n % 4 == 0 {
+            when async::await(job)? != n { give Err("wrong individual value"); }
+        }
+        n <- n + 1;
+    }
+    when async::finish(large)? != 3072 { give Err("wrong batch count"); }
+    vary i = 0;
+    cycle i < 64 {
+        bind race = async::group()?;
+        bind producer = thread::spawn(submit, race.id)?;
+        bind cancelled = async::cancel_group(race)?;
+        bind accepted = thread::join(producer)?;
+        when async::finish(race)? != accepted { give Err("lost racing submission"); }
+        i <- i + 1;
+    }
+    give Ok(n);
+}
+task main() -> i64 {
+    match test() { Ok(n) { show n; give 0; } Err(reason) { show reason; give 1; } }
+}
+"""
+    for mode in ("c", "larprog"):
+        run(group_load, "4096", mode)
+
     # Do not let the main thread claim a result until the workers resolve
     # the cycle themselves. A main-thread join would mask a deadlock.
     join_cycles = """
@@ -290,6 +496,9 @@ task main() -> i64 {
         run(permits, "64", mode)
 
     reject("use std.async; task main() -> i64 { bind f = async::spawn(123, 0); give 0; }", "E391")
+    reject("use std.async; task main() -> i64 { bind f = async::spawn_in(123, 0, async::Group(0)); give 0; }", "E391")
+    reject("use std.async; task bad(x: text) -> i64 { give 1; } task main() -> i64 { bind f = async::spawn_in(bad, 0, async::Group(0)); give 0; }", "E391")
+    reject("task spawn_in(n: i64) -> i64 { give n; } task f(x: i64) -> i64 { give x; } task main() -> i64 { give spawn_in(f); }", "E302")
     head = """
 task read_pair(a: []i64, b: i64) -> i64 { give a[0] + b; }
 task change(a: mut []i64) -> i64 { a[0] <- 5; give 0; }

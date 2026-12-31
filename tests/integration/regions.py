@@ -101,17 +101,34 @@ task relay(x: text) -> i64 {
     bind publish = task(value: text) -> i64 { give send[text](value, 2); };
     give publish(x + "!");
 }
+record Sink[T] { write: Closure[i64, T]; }
+task via_field(x: text) -> i64 {
+    bind sink = Sink[text](task(v: text) -> i64 { give send[text](v, 1); });
+    give sink.write(x + "?");
+}
+task isolated(x: text) -> i64 {
+    bind n = len(x + ".");
+    bind plus = task(v: i64) -> i64 { give v + 1; };
+    give plus(n);
+}
 task main() -> i64 {
     vary msg = "";
     unsafe { remember(&msg); }
     bind sent = relay("closure");
     show msg;
+    bind second = via_field("field");
+    show msg;
+    show isolated("abc");
     give 0;
 }
 """)
     sp.run([driver, "build", src, "--link", "bridge.c", "-O3", "--emit-ir"],
            cwd=work, check=True, timeout=90)
     ir = src.with_suffix(".ll").read_text()
-    assert "call ptr @lp_concat" in ir and "call void @lp_reset" not in ir, ir
+    bodies = [f.split("\n}", 1)[0] for f in ir.split("define internal ")[1:]]
+    allocators = [f for f in bodies if "call ptr @lp_concat" in f]
+    assert len(allocators) == 3, allocators
+    for body in allocators:
+        assert ("call void @lp_reset" in body) == ("call i64 @lp_chars" in body), body
     result = sp.run([exe], cwd=work, text=True, capture_output=True, timeout=15)
-    assert (result.returncode, result.stdout, result.stderr) == (0, "closure!\n", ""), result
+    assert (result.returncode, result.stdout, result.stderr) == (0, "closure!\nfield?\n5\n", ""), result

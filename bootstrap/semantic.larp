@@ -79,6 +79,14 @@ task link(s: []sy::Info, i: i64) -> Result[i64, lexer::Issue] {
         when sy::either(s[p].word, "allocator", "spawn") {
             when sy::function(target) { give Ok(d); }
         }
+        when s[p].word == "spawn_in" {
+            when s[p].child == i {
+                bind wrapper = lookup(s, p);
+                when sy::find(s, s[wrapper].scope, "larstd_schedule_in") != 0 {
+                    when sy::function(target) { give Ok(d); }
+                }
+            }
+        }
     }
     give Err(sy::problem(s, i, 302));
 }
