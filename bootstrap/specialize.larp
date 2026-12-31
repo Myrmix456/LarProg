@@ -3,33 +3,44 @@ use types as ty;
 use lexer;
 use mir;
 
-pub const Limit = 2048;
-pub record Instance { fn: i64; args: i64; depth: i64; }
+pub record Instance { fn: i64; args: i64; depth: i64; previous: i64; }
+
+pub task first_call(code: []mir::Inst) -> i64 {
+    vary pc = 1;
+    cycle pc <= code[0].x {
+        when code[pc].op == "call" { when code[pc].z != 0 { give pc; } }
+        pc <- pc + 1;
+    }
+    give 0;
+}
 
 // A call can target an instance still waiting in the queue, including itself.
 // Symbols above the graph's last node are reserved for these instances.
-pub task link(code: mut []mir::Inst, jobs: mut []Instance, nodes: i64, first: i64, depth: i64, s: []sy::Info) -> Result[i64, lexer::Issue] {
+pub task link(code: mut []mir::Inst, jobs: mut []Instance, heads: mut []i64, first: i64, depth: i64, s: []sy::Info) -> Result[i64, lexer::Issue] {
     vary pc = first;
     cycle pc <= code[0].x {
         bind row = code[pc];
         when row.op == "call" {
             when row.z != 0 {
-                vary j = 1;
-                vary found = false;
-                cycle j <= jobs[0].fn {
+                // Keep discovery order for reproducible symbols. Buckets only
+                // accelerate lookup and collisions still compare both IDs.
+                bind bucket = ((row.x * 1000003) ^ row.z) % len(heads);
+                vary j = heads[bucket];
+                cycle j != 0 {
                     when jobs[j].fn == row.x {
-                        when jobs[j].args == row.z { found <- true; }
+                        when jobs[j].args == row.z { break; }
                     }
-                    when found { code[pc].x <- nodes + j; j <- jobs[0].fn + 1; }
-                    else { j <- j + 1; }
+                    j <- jobs[j].previous;
                 }
-                when !found {
-                    when j >= len(jobs) { give Err(sy::problem(s, row.node, 340)); }
+                when j == 0 {
+                    j <- jobs[0].fn + 1;
+                    when j >= len(jobs) { give Err(sy::problem(s, row.node, 204)); }
                     when depth >= 128 { give Err(sy::problem(s, row.node, 340)); }
                     jobs[0].fn <- j;
-                    jobs[j] <- Instance(row.x, row.z, depth + 1);
-                    code[pc].x <- nodes + j;
+                    jobs[j] <- Instance(row.x, row.z, depth + 1, heads[bucket]);
+                    heads[bucket] <- j;
                 }
+                code[pc].x <- len(s) + j;
             }
         }
         pc <- pc + 1;

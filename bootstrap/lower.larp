@@ -259,7 +259,6 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, out: mut []mir::Inst) -> Res
     when len(out) == 0 { give Err(lexer::issue(204, 0)); }
     out[0] <- mir::empty();
     vary scratch = heap(len(s));
-    vary jobs = heap[specialize::Instance](specialize::Limit);
     vary i = 1;
     cycle i < len(s) {
         bind k = s[i].kind;
@@ -271,8 +270,13 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, out: mut []mir::Inst) -> Res
         when out[0].y != 0 { give Err(sy::problem(s, out[0].y, 204)); }
         i <- i + 1;
     }
-    bind count = specialize::link(out, edit(jobs), len(s), 1, 0, s)?;
-    when count == 0 { give Ok(out[0].x); }
+    bind initial = specialize::first_call(out[:]);
+    when initial == 0 { give Ok(out[0].x); }
+    // Every distinct job requires at least one call, task and end row.
+    // A queue larger than this cannot fit in the current MIR arena.
+    vary jobs = heap[specialize::Instance](len(out) / 3 + 1);
+    vary heads = heap(len(s));
+    bind count = specialize::link(out, edit(jobs), edit(heads), initial, 0, s)?;
     vary state = heap[ownership::State](len(s));
     vary active = heap(len(s));
     vary concrete = heap[sy::Info](len(s), sy::empty());
@@ -290,7 +294,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, out: mut []mir::Inst) -> Res
         cycle j <= fn { scratch[j] <- 0; j <- j + 1; }
         bind first = function(concrete[:], t[:], edit(scratch), out, fn, len(s) + i, job.args);
         when out[0].y != 0 { give Err(sy::problem(s, out[0].y, 204)); }
-        bind linked = specialize::link(out, edit(jobs), len(s), first, job.depth, s)?;
+        bind linked = specialize::link(out, edit(jobs), edit(heads), first, job.depth, s)?;
         i <- i + 1;
     }
     give Ok(out[0].x);

@@ -20,7 +20,7 @@ static I compute(I n) {
 }
 
 static I array_work(I n, int sort) {
-    I *a = calloc(n, sizeof *a);
+    I *a = (I *)calloc(n, sizeof *a);
     if (!a) exit(1);
     for (I i = 0; i < n; ++i) a[i] = (i * 7919 + 31) % 65521;
     if (sort) {
@@ -43,7 +43,7 @@ static I buffers(I n) {
     I x = 0;
     for (I i = 0; i < n; ++i) {
         I size = 256 + i % 31;
-        I *a = calloc(size, sizeof *a);
+        I *a = (I *)calloc(size, sizeof *a);
         if (!a) exit(1);
         for (I j = 0; j < size; ++j) a[j] = (i + j) % 65521;
         x += a[x % size];
@@ -57,7 +57,7 @@ static DWORD WINAPI worker(void *p) {
 #else
 static void *worker(void *p) {
 #endif
-    I *v = p;
+    I *v = (I *)p;
     *v = compute(*v);
     return 0;
 }
@@ -100,7 +100,7 @@ int main(void) {
         case 5: result = buffers(n); break;
         case 6: result = parallel(n); break;
         case 8: case 9: {
-            I *a = calloc(n, sizeof *a);
+            I *a = (I *)calloc(n, sizeof *a);
             if (!a) exit(1);
             int update = code % 10 == 8;
             if (!update) for (I i = 0; i < n; ++i) a[i] = i + 1;

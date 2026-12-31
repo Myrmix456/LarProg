@@ -135,3 +135,15 @@ jobs:
           name: stage4-${{ matrix.os }}
           path: build/compiler/stages/${{ matrix.config }}/stage4.json
           if-no-files-found: error
+      - name: Build and verify preview SDK against the Stage 4 artifacts
+        shell: bash
+        run: |
+          driver=build/compiler/larc
+          if [[ "$RUNNER_OS" == Windows ]]; then driver=build/compiler/Release/larc.exe; fi
+          python scripts/package_sdk.py "$driver" build/dist --stage4 "build/compiler/stages/${{ matrix.config }}/stage4.json"
+          python tests/sdk.py build/dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-sdk-${{ matrix.os }}-${{ github.sha }}
+          path: build/dist/*
+          if-no-files-found: error

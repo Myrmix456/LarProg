@@ -139,6 +139,8 @@ void larhost_arg(int64_t slot, const char *value) {
     fail("invalid path slot");
   if (slot > 0 && slot < 9)
     load_paths();
+  if ((slot == 3 || slot == 4) && !strcmp(paths[6], "BinarySDK"))
+    fail("larc test and --compiler=c require a source build");
   const char *prefix = slot == 9 ? binary_dir() : slot ? paths[slot] : "";
   if (count + 1 >= capacity) {
     capacity = capacity ? capacity * 2 : 32;

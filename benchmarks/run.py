@@ -16,7 +16,7 @@ from measure import measure
 
 SRC = Path(__file__).resolve().parent
 LANGUAGES = {"LP": "larp", "C": "c", "Rust": "rs", "Go": "go", "Zig": "zig", "Goose": "goose"}
-SOURCES = {**LANGUAGES, "LP-base": "larp", "LP-nohint": "larp"}
+SOURCES = {**LANGUAGES, "LP-base": "larp", "LP-nohint": "larp", "C++": "c"}
 EXE = "suite.exe" if os.name == "nt" else "suite"
 TEXT = b"LarProg-2026:strings-and-arrays!"
 # dispatch ID, normal size, smoke-test size
@@ -86,6 +86,7 @@ def commands(lang, larc, clang=False):
         "LP-nohint": [[str(larc), "build", src, "-O3"]],
         "LP-base": [[str(larc), "build", src, "-O3", "--no-vectorize"]],
         "C": [cc + [src, "-o", EXE]],
+        "C++": [cc + ["-x", "c++", "-std=c++17", src, "-o", EXE]],
         "Rust": [["rustc", "-C", "opt-level=3", src, "-o", EXE]],
         "Go": [["go", "build", "-o", EXE, src]],
         "Zig": [["zig", "build-exe", src, "-O", "ReleaseFast", "-lc", "-femit-bin=" + EXE]],
@@ -124,7 +125,7 @@ def versions(langs, larc, clang=False):
     cmds = {"LP": [larc, "--version"], "Rust": ["rustc", "-V"], "Go": ["go", "version"],
             "Zig": ["zig", "version"], "Goose": ["goose", "--version"]}
     needed = set(langs)
-    if needed.intersection(("Goose", "C")):
+    if needed.intersection(("Goose", "C", "C++")):
         cmds["Clang"] = ["clang", "--version"]
         needed.add("Clang" if clang else "Zig")
     if any(lang.startswith("LP") for lang in langs):
@@ -246,7 +247,7 @@ def run(args, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("larc", type=Path)
-    parser.add_argument("languages", nargs="*", help="LP C Rust Go Zig Goose (default all), LP-base disables the LP loop pass, LP-nohint disables the ARM64 huge page hint")
+    parser.add_argument("languages", nargs="*", help="Default LP C Rust Go Zig Goose. Optional C++ uses the C workload in C++17 mode, LP-base disables the LP loop pass, LP-nohint disables the ARM64 huge page hint")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", choices=CASES | EXTRA_CASES)
     selection.add_argument("--all-cases", action="store_true", help="include long text, map and reduce")
@@ -268,7 +269,7 @@ def main():
     if args.runs < 1 or args.warmups < 0 or args.build_runs < 0:
         parser.error("runs must be positive and warmups and build-runs nonnegative")
     if set(args.languages) - SOURCES.keys() or len(set(args.languages)) != len(args.languages):
-        parser.error("choose each language at most once from LP LP-base LP-nohint C Rust Go Zig Goose")
+        parser.error("choose each language at most once from LP LP-base LP-nohint C C++ Rust Go Zig Goose")
     if "LP-nohint" in args.languages and (not args.clang or platform.machine() != "aarch64" or sys.platform != "linux"):
         parser.error("LP-nohint requires Linux aarch64 with --clang")
     if args.case and len(set(args.case)) != len(args.case):

@@ -85,3 +85,42 @@ task main() -> i64 {
     p = sp.run([driver, "run", main, "-O2", "--incremental"], cwd=work,
                capture_output=True, text=True, timeout=60)
     assert p.returncode and not p.stdout and "leaf87.larp" in p.stderr, p
+
+    # Each leaf defines thirteen functions and a distinct nominal type.
+    # The first wave of calls fills only 160 slots. Nested generic calls
+    # grow the queue to 2,080 keys. Repeated leaf calls must share code.
+    depth = 13
+    chain = ["pub task step0[T](x: T) -> i64 { give x.value; }"]
+    for level in range(1, depth):
+        chain.append(f"pub task step{level}[T](x: T) -> i64 {{ "
+                     f"give step{level - 1}[T](x) + {level}; }}")
+    (work / "kernel.larp").write_text("\n".join(chain))
+    for n in range(partitions * width):
+        lines = ["use kernel;", "record Row { value: i64; }"]
+        lines.append(f"task op0() -> i64 {{ give {n}; }}")
+        for level in range(1, depth - 1):
+            lines.append(f"task op{level}() -> i64 {{ give op{level - 1}() + 1; }}")
+        call = f"kernel::step{depth - 1}[Row](r)"
+        lines.append(f"pub task sum() -> i64 {{ bind r = Row(op{depth - 2}()); "
+                     f"give {call} + {call}; }}")
+        (work / f"leaf{n}.larp").write_text("\n".join(lines))
+    expr = " + ".join(f"part{i}::sum()" for i in range(partitions))
+    main.write_text(imports + "task main() -> i64 { show " + expr + "; give 0; }")
+    p = sp.run([driver, "run", main, "-O0", "--emit-ir"], cwd=work,
+               capture_output=True, text=True, timeout=160)
+    expected = sum(2 * (n + depth - 2 + sum(range(depth))) for n in range(partitions * width))
+    assert p.returncode == 0 and p.stdout.strip() == str(expected), p
+    ir = main.with_suffix(".ll").read_text(encoding="utf8")
+    functions = ir.count("define internal i64 @.f")
+    assert functions == 2 * partitions * width * depth + partitions + 1, functions
+
+    # A growing type argument is different from direct recursion. Ensure
+    # the depth guard still fires with enough room in the MIR and type arenas.
+    main.write_text("""
+use kernel;
+record Box[T] { value: T; }
+task nested[T]() -> i64 { give nested[Box[T]](); }
+task main() -> i64 { give nested[i64](); }
+""")
+    p = sp.run([driver, "check", main], cwd=work, capture_output=True, text=True, timeout=30)
+    assert p.returncode == 1 and "E340" in p.stderr, p

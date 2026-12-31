@@ -42,6 +42,26 @@ def snapshot(folder):
             for name, signature in declarations(path.read_text(encoding="utf8")).items()}
 
 
+def boundaries(source):
+    """Track module bindings and foreign declarations independently of pub."""
+    tokens = [m[0] for m in TOKEN.finditer(source) if not m[0].startswith("//")]
+    entries = {}
+    for i, token in enumerate(tokens):
+        if token == "use":
+            end = tokens.index(";", i)
+            entries["use " + tokens[end - 1]] = " ".join(tokens[i:end])
+        elif token in ("extern", "export"):
+            end = tokens.index(";" if token == "extern" else "{", i)
+            entries[token + " " + tokens[i + 3]] = " ".join(tokens[i:end])
+    return entries
+
+
+def boundary_snapshot(folder):
+    return {f"{path.relative_to(folder).as_posix()}::{name}": signature
+            for path in sorted(folder.rglob("*.larp"))
+            for name, signature in boundaries(path.read_text(encoding="utf8")).items()}
+
+
 def differences(before, after):
     for key, old in sorted(before.items()):
         if key not in after:
@@ -55,8 +75,11 @@ def main():
     parser.add_argument("--baseline", type=Path, default=BASELINE)
     parser.add_argument("--std", type=Path, default=ROOT / "std")
     parser.add_argument("--snapshot", action="store_true", help="print current declarations as JSON")
+    parser.add_argument("--boundaries", action="store_true", help="check std imports and foreign signatures")
     args = parser.parse_args()
-    current = snapshot(args.std)
+    if args.boundaries and args.baseline == BASELINE:
+        args.baseline = BASELINE.with_name("boundaries.json")
+    current = boundary_snapshot(args.std) if args.boundaries else snapshot(args.std)
     if not current:
         parser.error("no public declarations found")
     if args.snapshot:

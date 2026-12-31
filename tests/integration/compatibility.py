@@ -10,6 +10,10 @@ import api_compat as api
 
 driver = Path(sys.argv[1]).resolve()
 sp.run([sys.executable, root / "scripts/api_compat.py"], check=True, timeout=30)
+sp.run([sys.executable, root / "scripts/api_compat.py", "--boundaries"], check=True, timeout=30)
+ffi = 'use std.thread as th; extern "C" task schedule(n: i64) -> i64;'
+for altered in [ffi.replace("thread", "other"), ffi.replace("n: i64", "n: *i64")]:
+    assert len(list(api.differences(api.boundaries(ffi), api.boundaries(altered)))) == 1
 sample = '''
 // pub task fake()
 pub task size(a: [i64; 2]) -> i64 { show "pub record Phantom {}"; give len(a); }

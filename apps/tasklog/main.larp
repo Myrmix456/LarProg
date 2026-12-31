@@ -1,0 +1,185 @@
+use std.io;
+use std.fs;
+use std.os;
+use std.sqlite as sql;
+use std.string;
+
+record Request { path: text; command: text; id: i64; value: text; }
+
+task usage() -> i64 {
+    show "tasklog DB add TITLE | edit ID TITLE | done ID | reopen ID | delete ID";
+    show "tasklog DB get ID | list [open|done|all] | find TEXT | stats";
+    show "Use - to read one UTF-8 title or search term from stdin.";
+    give 0;
+}
+
+task valid_title(value: text) -> bool {
+    when bytes(value) > 1024 { give false; }
+    bind size = len(value);
+    vary visible = false;
+    vary i = 0;
+    cycle i < size {
+        bind code = value[i];
+        when code < 32 { give false; }
+        when code >= 127 { when code <= 159 { give false; } }
+        when code == 8232 { give false; }
+        when code == 8233 { give false; }
+        when code > 32 { visible <- true; }
+        i <- i + 1;
+    }
+    give visible;
+}
+
+task parse() -> Result[Request, text] {
+    bind count = os::arg_count();
+    when count < 2 { give Err("expected DB COMMAND (see --help)"); }
+    bind path = os::arg(0)?;
+    when path == "" { give Err("expected a database file"); }
+    when path == ":memory:" { give Err("expected a persistent database file"); }
+    bind op = os::arg(1)?;
+    when op == "list" {
+        vary filter = "open";
+        when count > 3 { give Err("too many arguments"); }
+        when count == 3 { filter <- os::arg(2)?; }
+        when filter != "all" {
+            when filter != "open" {
+                when filter != "done" { give Err("expected open, done or all"); }
+            }
+        }
+        give Ok(Request(path, op, 0, filter));
+    }
+    when op == "stats" {
+        when count != 2 { give Err("too many arguments"); }
+        give Ok(Request(path, op, 0, ""));
+    }
+    vary needs_id = op == "get";
+    when op == "edit" { needs_id <- true; }
+    when op == "done" { needs_id <- true; }
+    when op == "reopen" { needs_id <- true; }
+    when op == "delete" { needs_id <- true; }
+    vary needs_value = op == "add";
+    when op == "edit" { needs_value <- true; }
+    when op == "find" { needs_value <- true; }
+    when !needs_id { when !needs_value { give Err("unknown command (see --help)"); } }
+    vary expected = 2;
+    when needs_id { expected <- expected + 1; }
+    when needs_value { expected <- expected + 1; }
+    when count != expected { give Err("wrong argument count (see --help)"); }
+    vary id = 0;
+    when needs_id {
+        id <- string::parse_i64(os::arg(2)?)?;
+        when id < 1 { give Err("expected a positive ID"); }
+    }
+    vary value = "";
+    when needs_value {
+        value <- os::arg(count - 1)?;
+        when value == "-" { value <- input(); }
+        when !valid_title(value) { give Err("expected nonblank single-line text up to 1024 bytes"); }
+    }
+    give Ok(Request(path, op, id, value));
+}
+
+task statement(op: text) -> text {
+    when op == "add" { give "INSERT INTO tasklog_v1(title) VALUES (?1)"; }
+    when op == "edit" { give "UPDATE tasklog_v1 SET title=?2 WHERE id=?1"; }
+    when op == "delete" { give "DELETE FROM tasklog_v1 WHERE id=?1"; }
+    when op == "done" { give "UPDATE tasklog_v1 SET status='done' WHERE id=?1"; }
+    when op == "reopen" { give "UPDATE tasklog_v1 SET status='open' WHERE id=?1"; }
+    when op == "stats" {
+        give "SELECT status || char(9) || count(*) FROM tasklog_v1 GROUP BY status ORDER BY status DESC";
+    }
+    bind columns = "SELECT id || char(9) || status || char(9) || title FROM tasklog_v1 ";
+    when op == "get" { give columns + "WHERE id=?1"; }
+    when op == "find" { give columns + "WHERE instr(title, ?1)>0 ORDER BY id"; }
+    give columns + "WHERE ?1='all' OR status=?1 ORDER BY id";
+}
+
+// A scalar result lets the compiler reclaim each row's text before the next.
+task print_row(stmt: sql::Statement) -> bool {
+    match sql::get_text(stmt, 0) {
+        Err(msg) { give false; }
+        Ok(line) { show line; give true; }
+    }
+}
+
+task apply(stmt: sql::Statement, req: Request) -> Result[i64, text] {
+    when req.id > 0 { bind key = sql::bind_i64(stmt, 1, req.id)?; }
+    when req.value != "" {
+        vary pos = 1;
+        when req.id > 0 { pos <- 2; }
+        bind data = sql::bind_text(stmt, pos, req.value)?;
+    }
+    vary rows = 0;
+    cycle sql::step(stmt)? {
+        when !print_row(stmt) { give Err("invalid SQLite result text"); }
+        rows <- rows + 1;
+    }
+    give Ok(rows);
+}
+
+task scalar(stmt: sql::Statement) -> Result[i64, text] {
+    when !sql::step(stmt)? { give Err("missing SQLite result"); }
+    give sql::get_i64(stmt, 0);
+}
+
+task run(db: sql::Database, req: Request) -> Result[i64, text] {
+    when req.command == "add" {
+        bind setup = sql::execute(db, "CREATE TABLE IF NOT EXISTS tasklog_v1(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL CHECK(length(CAST(title AS BLOB)) BETWEEN 1 AND 1024), status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','done')))")?;
+    }
+    bind stmt = sql::prepare(db, statement(req.command))?;
+    bind outcome = apply(stmt, req);
+    bind finished = sql::finish(stmt);
+    match outcome {
+        Err(msg) { give Err(msg); }
+        Ok(rows) {
+            when req.command == "get" { when rows == 0 { give Err("task not found"); } }
+        }
+    }
+    match finished { Err(msg) { give Err(msg); } Ok(ok) {} }
+    when req.command == "get" { give Ok(0); }
+    when req.command == "list" { give Ok(0); }
+    when req.command == "find" { give Ok(0); }
+    when req.command == "stats" { give Ok(0); }
+    // Both functions report the last write on this connection only.
+    vary query = "SELECT changes()";
+    when req.command == "add" { query <- "SELECT last_insert_rowid()"; }
+    bind result = sql::prepare(db, query)?;
+    bind number = scalar(result);
+    bind closed = sql::finish(result)?;
+    match number {
+        Err(msg) { give Err(msg); }
+        Ok(n) {
+            when n == 0 { give Err("task not found"); }
+            when req.command == "add" { give Ok(n); }
+            give Ok(req.id);
+        }
+    }
+}
+
+task execute(req: Request) -> Result[i64, text] {
+    when req.command != "add" {
+        match fs::size(req.path) {
+            Err(msg) { give Err("database unavailable (use add to start a new list)"); }
+            Ok(n) {}
+        }
+    }
+    bind db = sql::open(req.path)?;
+    bind outcome = run(db, req);
+    bind closed = sql::close(db)?;
+    give outcome;
+}
+
+task main() -> i64 {
+    when os::arg_count() == 1 {
+        match os::arg(0) { Ok(arg) { when arg == "--help" { give usage(); } } Err(msg) {} }
+    }
+    match parse() {
+        Err(msg) { bind logged = io::error_line("tasklog: " + msg); give 2; }
+        Ok(req) {
+            match execute(req) {
+                Err(msg) { bind logged = io::error_line("tasklog: " + msg); give 1; }
+                Ok(id) { when id > 0 { show id; } give 0; }
+            }
+        }
+    }
+}
