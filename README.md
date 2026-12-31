@@ -1279,7 +1279,7 @@ the toolchain in place or switching build environments.
 | Token stream | Up to 4,194,304 slots including one end marker per file |
 | Diagnostics | Source offsets are measured in bytes |
 | Hosted targets | Windows x86-64, Linux x86-64 and ARM64 |
-| Cross-compilation | [Standalone WebAssembly and object files](docs/toolchain.md#cross-compilation) for macOS, iOS, Android, Windows ARM64 and Linux RISC-V. Scalar C ABI only for these additional targets |
+| Cross-compilation | [Standalone WebAssembly and object files](docs/toolchain.md#cross-compilation) for macOS, iOS, Android, Windows ARM64 and Linux RISC-V. Scalar C ABI for these objects. Linux RV64 also supports static freestanding executables |
 | GPU | [OpenCL vector operations](examples/gpu.larp) for i64 slices, with CPU fallback when a device is unavailable |
 | Networking | Asynchronous TCP byte reads and HTTP(S) requests via `std.aio`. HTTP bodies are UTF-8 text up to 4 MiB |
 | Thread management | Four pooled workers for `async::spawn`, dedicated threads for `thread::spawn`. Collect each result once. [Channels and futures](std/ASYNC.md) |
