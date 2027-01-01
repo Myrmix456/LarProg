@@ -90,6 +90,24 @@ task main() -> i64 {
     exe = src.with_suffix(".exe" if sys.platform == "win32" else "")
     assert sp.check_output([exe], cwd=work, text=True, timeout=20).strip() == "2065"
     compile("--cpu=native", "--incremental", error="fresh object")
+    compile("--low-memory", "--emit-obj", error="requires an executable")
+    compile("--low-memory", "--lto", error="does not support LTO")
+    if sys.platform == "win32" and Path(backend).stem.lower() == "zig":
+        compile("--low-memory", "--link", "test.c", error="precompiled link inputs")
+        exe.unlink()
+        src.with_suffix(".ll").unlink()
+        compile("--low-memory", "--emit-ir", "-O3", "--cpu=native")
+        assert src.with_suffix(".ll").read_text() == ir
+        assert sp.check_output([exe], cwd=work, text=True, timeout=20).strip() == "2065"
+        nested = Path(__file__).resolve().parents[2] / "benchmarks/fork_join.larp"
+        for hit in ("miss", "hit"):
+            p = sp.run([larc, "run", nested, "--low-memory", "--incremental", "--profile"],
+                       input="5\n", capture_output=True, cwd=work, text=True, timeout=160)
+            assert (p.returncode, p.stdout) == (0, "5\n"), p
+            assert "object_cache_" + hit in p.stderr and "frontend_cache_" + hit in p.stderr, p
+            assert not list(work.glob(".larc-*"))
+    else:
+        compile("--low-memory", error="requires Windows and Zig")
     compile("--pgo-generate", "--pgo-use", "merged.profdata", error="one PGO")
     src.write_text("task main() -> i64 { bind a = [1,2,3]; show a[read() % 3]; give 0; }")
     compile("--emit-ir", "-O3")

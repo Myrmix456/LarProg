@@ -1,0 +1,75 @@
+{
+  "size": 3000,
+  "runs": 1,
+  "single_cpu": false,
+  "limit_mib": 256,
+  "low_memory": true,
+  "cases": {
+    "tiny": {
+      "warmup": {
+        "wall_ms": 270769.5187,
+        "peak_commit": 212688896,
+        "largest_process": 211460096,
+        "exe_bytes": 235008
+      },
+      "samples": [
+        {
+          "wall_ms": 556.4467,
+          "peak_commit": 199286784,
+          "largest_process": 192958464,
+          "exe_bytes": 235008
+        }
+      ],
+      "median": {
+        "wall_ms": 556.4467,
+        "peak_commit": 199286784,
+        "largest_process": 192958464,
+        "exe_bytes": 235008
+      }
+    },
+    "tasks": {
+      "warmup": {
+        "wall_ms": 1544.3893,
+        "peak_commit": 215810048,
+        "largest_process": 192921600,
+        "exe_bytes": 390656
+      },
+      "samples": [
+        {
+          "wall_ms": 1437.8145,
+          "peak_commit": 215834624,
+          "largest_process": 193060864,
+          "exe_bytes": 390656
+        }
+      ],
+      "median": {
+        "wall_ms": 1437.8145,
+        "peak_commit": 215834624,
+        "largest_process": 193060864,
+        "exe_bytes": 390656
+      }
+    },
+    "types": {
+      "warmup": {
+        "wall_ms": 3207.5869,
+        "peak_commit": 230354944,
+        "largest_process": 193060864,
+        "exe_bytes": 372736
+      },
+      "samples": [
+        {
+          "wall_ms": 3382.1661,
+          "peak_commit": 230383616,
+          "largest_process": 193052672,
+          "exe_bytes": 372736
+        }
+      ],
+      "median": {
+        "wall_ms": 3382.1661,
+        "peak_commit": 230383616,
+        "largest_process": 193052672,
+        "exe_bytes": 372736
+      }
+    }
+  }
+}

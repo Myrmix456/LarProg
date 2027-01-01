@@ -49,6 +49,7 @@ The project includes two compiler implementations at different stages.
 | Study the compiler in LarProg | [`bootstrap/check.larp`](bootstrap/check.larp) | Diagnostics, symbol tables, specialized MIR or LLVM IR |
 | Follow a complete example | [`examples/modules/main.larp`](examples/modules/main.larp) | A calculation across three modules with explicit error handling |
 | Speed up a repeat build | [`larc build FILE --incremental --profile`](docs/toolchain.md#frontend-capacity-and-build-reuse) | Reusable LLVM IR, native objects and separate cache timings |
+| Reduce peak memory on Windows with Zig | [`larc build FILE --low-memory`](docs/toolchain.md#low-memory-builds) | One Zig link job, compatible with incremental builds |
 | Inspect a program | [`larc lint`, `debug`, `coverage`, `doc`](docs/toolchain.md#development-tools) | Warnings, line stepping, visit counts or public API documentation |
 | Publish a library | [`larc publish ROOT --dry-run`](docs/registry.md#publishing-a-library) | A preview of the version and release checksums |
 

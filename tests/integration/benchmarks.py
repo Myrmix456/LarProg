@@ -17,6 +17,17 @@ assert set(frontend["cases"]) == {case + "-" + mode for case in ("tiny", "tasks"
                                  for mode in ("check", "llvm")}
 for result in frontend["cases"].values():
     assert result["samples"] == [result["median"]] and len(result["sha256"]) == 64
+if sys.platform == "win32":
+    args = [sys.executable, runner.with_name("windows_build.py"), larc, "--size", "32", "--runs", "1"]
+    backend = Path(larc.with_name("larc.paths").read_text(encoding="utf8").splitlines()[2])
+    if backend.stem.lower() == "zig":
+        args.append("--low-memory")
+    native = json.loads(sp.check_output(args, timeout=180))
+    assert set(native["cases"]) == {"tiny", "tasks", "types"}
+    for case in native["cases"].values():
+        for sample in [case["warmup"], *case["samples"]]:
+            assert sample["peak_commit"] >= sample["largest_process"] > 0, sample
+            assert sample["exe_bytes"] > 0 and sample["wall_ms"] > 0, sample
 sys.path.insert(0, str(runner.parent))
 order = runpy.run_path(str(runner))["balanced_order"]
 for count in range(1, 8):

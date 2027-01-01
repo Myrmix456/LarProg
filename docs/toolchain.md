@@ -13,10 +13,32 @@ the requesting package or local path and the alias. Requirements from a
 discarded branch do not constrain later candidates. Transport and integrity
 failures still stop resolution. A failed resolution leaves the lockfile intact.
 
+## Low-memory builds
+
+On Windows x64 with the Zig backend, try
+
+```powershell
+larc build examples/loop_control.larp --low-memory --incremental --profile
+larc run examples/loop_control.larp --low-memory
+```
+
+The native driver compiles the LLVM module to an object with the requested
+optimization level. It invokes `zig build-exe -j1` for the final link. This
+can save memory at the cost of a longer build, especially while Zig populates
+its system library cache. The option sets no hard memory limit. It does not
+change the worker count of the resulting program. On a non-incremental build
+`native_object` reports compilation and `native_backend` reports linking.
+
+Use this option with hosted native executables and the LarProg frontend.
+Cross builds, LTO, object-only output, the C seed, debugging and coverage
+are excluded. Compile C link inputs to objects first, using a compatible
+Windows GNU target. See the [whole-build measurements](../benchmarks/results/zig-windows.md).
+
 ## Frontend capacity and build reuse
 
-The [loader](../bootstrap/modules.larp) starts with 32 files, 256 KiB and
-32,768 token slots. It grows the exhausted arena budget geometrically and
+The [loader](../bootstrap/modules.larp) starts with 32 file slots and a
+4–512 KiB input buffer sized from the entry file. Initial token and AST
+capacities are one slot per four bytes. It grows exhausted buffers geometrically and
 retries loading in a fresh scope. An explicit stack orders imports. Literal
 offsets and constant concatenations share a pool sized from the actual graph.
 The current safety ceilings are 16,384 files, 64 MiB with file separators and

@@ -7,8 +7,8 @@ use decimal;
 use profiler;
 use host as h;
 
-record Codegen { incremental: bool; lto: bool; cpu: bool; pgo: text; }
-task defaults() -> Codegen { give Codegen(false, false, false, ""); }
+record Codegen { incremental: bool; lto: bool; cpu: bool; pgo: text; low_memory: bool; }
+task defaults() -> Codegen { give Codegen(false, false, false, "", false); }
 
 record Options {
     cmd: text;
@@ -39,6 +39,7 @@ task usage(status: i64) -> i64 {
     show "  Object-only targets: aarch64-macos, x86_64-macos,";
     show "    aarch64-windows, aarch64-linux-android, aarch64-ios";
     show "  [--incremental]   reuse checked IR and native objects, then relink";
+    show "  [--low-memory]    link native Windows executables with one Zig job";
     show "larc run FILE.larp [options] -- [arguments...]";
     show "larc check FILE.larp [--lib | --freestanding] [--compiler=larprog|c]";
     show "larc selfhost NEW_DIRECTORY [--emit-ir]";
@@ -160,6 +161,7 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
                 known <- true;
             }
             when a == "--incremental" { o.flags.incremental <- true; known <- true; }
+            when a == "--low-memory" { o.flags.low_memory <- true; known <- true; }
             when a == "--profile" { o.profiling <- true; known <- true; }
             when a == "--no-vectorize" { o.no_vectorize <- true; known <- true; }
             when a == "--emit-ir" { o.ir <- true; known <- true; }
@@ -221,6 +223,19 @@ task parse(args: []text, links: mut []text) -> Result[Options, text] {
         }
     }
     vary tuned = o.flags.lto;
+    when o.flags.low_memory {
+        tuned <- true;
+        when !building { when cmd != "run" { give Err("--low-memory requires build or run"); } }
+        when o.object { give Err("--low-memory requires an executable"); }
+        when o.flags.lto { give Err("--low-memory does not support LTO"); }
+        when !h::windows() { give Err("--low-memory requires Windows and Zig"); }
+        when !h::zig() { give Err("--low-memory requires Windows and Zig"); }
+        vary index = 0;
+        cycle index < o.linked {
+            when string::ends_with(links[index], ".c") { give Err("--low-memory requires precompiled link inputs"); }
+            index <- index + 1;
+        }
+    }
     when o.flags.cpu { tuned <- true; }
     when o.flags.pgo != "" { tuned <- true; }
     when tuned {
@@ -489,7 +504,26 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
             }
         }
     }
-    ignored <- backend(link, input_file);
+    // zig cc does not accept -j1. Keep its exact object code generation
+    // flags and pass only the final link to the job-limited Zig driver.
+    when o.flags.low_memory {
+        when !o.flags.incremental {
+            ignored <- backend(o, ll);
+            input_file <- ll + ".o";
+            ignored <- h::arg("-c");
+            ignored <- h::arg("-o");
+            ignored <- h::arg(input_file);
+            when h::execute() != 0 { give 1; }
+            stamp <- profiler::step(stamp, "native_object");
+        }
+        ignored <- h::path(h::Backend, "");
+        ignored <- h::arg("build-exe");
+        ignored <- h::arg("-j1");
+        ignored <- h::arg("-target");
+        ignored <- h::arg(o.target + "-gnu");
+        ignored <- h::arg("-lc");
+        ignored <- h::arg(input_file);
+    } else { ignored <- backend(link, input_file); }
     when internal { ignored <- reproducible(); }
     when o.object { ignored <- h::arg("-c"); }
     else {
@@ -510,8 +544,11 @@ task build(o: Options, args: []text, links: []text, ll: text, bin: text, ext: te
             } else { ignored <- hosted(o, links, win); }
         }
     }
-    ignored <- h::arg("-o");
-    ignored <- h::arg(bin);
+    when o.flags.low_memory { ignored <- h::arg("-femit-bin=" + bin); }
+    else {
+        ignored <- h::arg("-o");
+        ignored <- h::arg(bin);
+    }
     when h::execute() != 0 { give 1; }
     stamp <- profiler::step(stamp, "native_backend");
     when o.ir { when h::rename(ll, dest + ".ll") != 0 { give fail("cannot save IR"); } }
