@@ -152,24 +152,97 @@ int64_t larstd_join(int64_t id, int64_t *result) {
 
 // A negative handle refers to a lightweight work item. A worker owns the
 // item until it publishes done. Only one waiter may consume its result.
+// The registry lock protects both indexes. Tasks and groups embed an Entry
+// as their first member. Rehashing never moves handles or wait graph nodes.
+typedef struct Entry {
+  int64_t id;
+  struct Entry *next;
+} Entry;
+
+enum { INITIAL_BUCKETS = 256 };
+typedef struct {
+  Entry **slots;
+  size_t capacity, count;
+  Entry *small[INITIAL_BUCKETS];
+} Index;
+static Index tasks = {tasks.small, INITIAL_BUCKETS, 0, {NULL}};
+static Index groups = {groups.small, INITIAL_BUCKETS, 0, {NULL}};
+
+static size_t bucket(int64_t id, size_t capacity) {
+  uint64_t key = (uint64_t)id;
+  return (size_t)(key ^ (key >> 32) ^ (key >> 16)) & (capacity - 1);
+}
+
+static void resize_index(Index *index, size_t capacity) {
+  Entry **slots = capacity == INITIAL_BUCKETS ? index->small : calloc(capacity, sizeof *slots);
+  if (!slots) return; // A larger index is optional. Existing chains remain valid.
+  for (size_t i = 0; i < index->capacity; ++i) {
+    Entry *entry = index->slots[i];
+    index->slots[i] = NULL;
+    while (entry) {
+      Entry *next = entry->next;
+      size_t pos = bucket(entry->id, capacity);
+      entry->next = slots[pos];
+      slots[pos] = entry;
+      entry = next;
+    }
+  }
+  if (index->slots != index->small) free(index->slots);
+  index->slots = slots;
+  index->capacity = capacity;
+}
+
+static Entry **find_slot(Index *index, int64_t id) {
+  Entry **slot = &index->slots[bucket(id, index->capacity)];
+  while (*slot && (*slot)->id != id) slot = &(*slot)->next;
+  return slot;
+}
+
+static void publish(Index *index, Entry *entry, int64_t id) {
+  if (index->count >= index->capacity * 2 && index->count % index->capacity == 0 &&
+      index->capacity <= SIZE_MAX / sizeof(Entry *) / 2)
+    resize_index(index, index->capacity * 2);
+  // next_id never reuses a handle. No search is needed on insertion.
+  size_t pos = bucket(id, index->capacity);
+  entry->id = id;
+  entry->next = index->slots[pos];
+  index->slots[pos] = entry;
+  ++index->count;
+}
+
+static void unpublish(Index *index, Entry *entry) {
+  *find_slot(index, entry->id) = entry->next;
+  --index->count;
+  if (index->capacity > INITIAL_BUCKETS && index->count == index->capacity / 4)
+    resize_index(index, index->capacity / 2);
+  else if (!index->count && index->capacity > INITIAL_BUCKETS)
+    resize_index(index, INITIAL_BUCKETS);
+}
+
+#ifdef _WIN32
+typedef CONDITION_VARIABLE Completion;
+#else
+typedef pthread_cond_t Completion;
+#endif
 typedef struct Group Group;
 typedef struct Queue {
   struct Task *first, *last;
 } Queue;
 typedef struct Task {
+  Entry entry;
   WaitNode wait;
-  struct Task *next, *prev, *chain, *parent;
+  Completion *waiter;
+  struct Task *next, *prev, *parent;
   Group *group;
   struct Task *older, *newer;
-  int64_t id, argument, result;
+  int64_t argument, result;
   int64_t (*fn)(int64_t);
   Queue *queue;
-  int done, joining, skipped;
+  unsigned char done, joining, skipped;
   atomic_int requested;
 } Task;
 static _Thread_local Task *running;
-enum { POOL = 4, TASK_BUCKETS = 1024 };
-static Task *tasks[TASK_BUCKETS];
+enum { POOL = 4 };
 // The last deque accepts external submissions in FIFO order. Each worker
 // owns the tail of its own deque. Thieves take from the opposite end.
 // All queue pointers are protected by the same lock as the handle table.
@@ -178,12 +251,10 @@ static _Thread_local Queue *local_queue;
 // Group membership and the task registry share one lock. A completed
 // task remains a member until an individual join or the final drain.
 struct Group {
-  int64_t id;
+  Entry entry;
   int sealed, draining;
   Task *members;
-  Group *next;
 };
-static Group *groups[TASK_BUCKETS];
 // Registry lock protects all pool accounting. Newly started workers count as
 // available before they enter the scheduler. Inline calls borrow their caller.
 static unsigned workers, busy, worker_limit;
@@ -193,22 +264,49 @@ int64_t lp_task_id(void);
 void lp_set_task_id(int64_t id);
 
 #ifdef _WIN32
-static CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
 static CONDITION_VARIABLE work_ready = CONDITION_VARIABLE_INIT;
-static void wake(void) { WakeAllConditionVariable(&changed); }
-static void wait_task(void) { SleepConditionVariableSRW(&changed, &registry, INFINITE, 0); }
 static void signal_work(void) { WakeConditionVariable(&work_ready); }
 static void wait_work(void) { SleepConditionVariableSRW(&work_ready, &registry, INFINITE, 0); }
 #else
-static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t work_ready = PTHREAD_COND_INITIALIZER;
-static void wake(void) { pthread_cond_broadcast(&changed); }
-static void wait_task(void) { pthread_cond_wait(&changed, &registry); }
 static void signal_work(void) { pthread_cond_signal(&work_ready); }
 static void wait_work(void) { pthread_cond_wait(&work_ready, &registry); }
 #endif
 
+// joining and draining are mutually exclusive. There is at most one
+// sleeper per task, so store its condition only for the duration of a wait.
+// Registration, publication and removal all hold the registry lock.
+static void wait_until_done(Task *t) {
+  if (t->done) return;
+#ifdef _WIN32
+  Completion ready = CONDITION_VARIABLE_INIT;
+  t->waiter = &ready;
+  while (!t->done) SleepConditionVariableSRW(&ready, &registry, INFINITE, 0);
+  t->waiter = NULL;
+#else
+  Completion ready = PTHREAD_COND_INITIALIZER;
+  t->waiter = &ready;
+  while (!t->done) pthread_cond_wait(&ready, &registry);
+  t->waiter = NULL;
+  pthread_cond_destroy(&ready);
+#endif
+}
+
+static void complete(Task *t) {
+  t->done = 1;
+  if (!t->waiter) return;
+#ifdef _WIN32
+  WakeConditionVariable(t->waiter);
+#else
+  pthread_cond_signal(t->waiter);
+#endif
+}
+
+// Enter and return with the registry locked. Never run user code under
+// the lock. A worker can claim the next job in the same critical section
+// that publishes the previous result, without an extra lock handoff.
 static void execute_task(Task *t, int inherit) {
+  leave();
   void *mark = lp_mark();
   int64_t outer = lp_task_id();
   WaitNode *outer_caller = caller;
@@ -216,7 +314,7 @@ static void execute_task(Task *t, int inherit) {
   Task *outer_task = running;
   t->parent = inherit ? outer_task : NULL;
   running = t;
-  lp_set_task_id(t->id);
+  lp_set_task_id(t->entry.id);
   t->result = t->fn(t->argument);
   lp_set_task_id(outer);
   running = outer_task;
@@ -224,10 +322,7 @@ static void execute_task(Task *t, int inherit) {
   enter();
   caller = outer_caller;
   end_wait();
-  if (!outer_task) --busy;
-  t->done = 1;
-  wake();
-  leave();
+  complete(t);
 }
 
 // Both cancellation and dispatch remove items under the same registry lock.
@@ -256,6 +351,7 @@ static void enqueue(Queue *q, Task *t) {
 // job from a rotating queue, including our own, to bound starvation under
 // continuous local submission. An idle worker scans every queue before sleep.
 static Task *take_work(unsigned *cursor, unsigned *burst) {
+  if (!queued) return NULL;
   if (local_queue->last && *burst < 8) {
     ++*burst;
     return local_queue->last;
@@ -278,14 +374,14 @@ static void *schedule_loop(void *owner)
   local_queue = owner;
   unsigned cursor = (unsigned)(local_queue - queues) + 1, burst = 0;
   lp_worker_begin();
+  enter();
   for (;;) {
-    enter();
     Task *t;
     while (!(t = take_work(&cursor, &burst))) wait_work();
     unlink_task(t);
     ++busy;
-    leave();
     execute_task(t, 0);
+    --busy;
   }
   return 0;
 }
@@ -313,27 +409,12 @@ static int ensure_worker(void) {
   return workers != 0;
 }
 
-static Task **task_slot(int64_t id) {
-  Task **slot = &tasks[(uint64_t)id % TASK_BUCKETS];
-  while (*slot && (*slot)->id != id) slot = &(*slot)->chain;
-  return slot;
-}
-
-static Group **group_slot(int64_t id) {
-  Group **slot = &groups[(uint64_t)id % TASK_BUCKETS];
-  while (*slot && (*slot)->id != id) slot = &(*slot)->next;
-  return slot;
-}
-
 int64_t larstd_group(void) {
   Group *g = calloc(1, sizeof *g);
   if (!g) return 0;
   enter();
   int64_t id = -next_id();
-  if (id) {
-    g->id = id;
-    *group_slot(id) = g;
-  }
+  if (id) publish(&groups, &g->entry, id);
   leave();
   if (!id) free(g);
   return id;
@@ -346,15 +427,14 @@ static int64_t schedule(int64_t fn, int64_t argument, int64_t group, int forked)
   t->fn = (int64_t (*)(int64_t))(uintptr_t)fn;
   t->argument = argument;
   enter();
-  Group *g = group ? *group_slot(group) : NULL;
+  Group *g = group ? (Group *)*find_slot(&groups, group) : NULL;
   int64_t id = group && (!g || g->sealed) ? 0 : -next_id();
   if (!id || ((!running || forked) && !ensure_worker())) {
     leave();
     free(t);
     return 0;
   }
-  t->id = id;
-  *task_slot(id) = t;
+  publish(&tasks, &t->entry, id);
   if (g) {
     t->group = g;
     t->older = g->members;
@@ -365,15 +445,14 @@ static int64_t schedule(int64_t fn, int64_t argument, int64_t group, int forked)
     // The parent synchronously depends on this fresh, unblocked child
     // until execute_task returns. Include this edge in cycle detection.
     caller->waiting = &t->wait;
-    leave();
     execute_task(t, 1);
   } else {
     enqueue(local_queue ? local_queue : &queues[POOL], t);
     // Completion waiters cannot make progress until a task finishes. Wake
     // just one idle worker instead of broadcasting to the entire registry.
     if (workers > busy) signal_work();
-    leave();
   }
+  leave();
   return id;
 }
 
@@ -394,7 +473,8 @@ static int request_cancel(Task *t) {
     return 0;
   if (t->queue) {
     unlink_task(t);
-    t->skipped = t->done = 1;
+    t->skipped = 1;
+    complete(t);
   }
   return 1;
 }
@@ -402,28 +482,26 @@ static int request_cancel(Task *t) {
 int64_t larstd_cancel_task(int64_t id) {
   if (id >= 0) return -1;
   enter();
-  Task *t = *task_slot(id);
+  Task *t = (Task *)*find_slot(&tasks, id);
   int status = t ? request_cancel(t) : -1;
-  if (status == 1 && t->skipped) wake();
   leave();
   return status;
 }
 
 int64_t larstd_cancel_group(int64_t id) {
   enter();
-  Group *g = *group_slot(id);
+  Group *g = (Group *)*find_slot(&groups, id);
   if (!g) { leave(); return -1; }
   g->sealed = 1;
   int64_t count = 0;
   for (Task *t = g->members; t; t = t->older) count += request_cancel(t);
-  if (count) wake();
   leave();
   return count;
 }
 
 int64_t larstd_finish_group(int64_t id) {
   enter();
-  Group *g = *group_slot(id);
+  Group *g = (Group *)*find_slot(&groups, id);
   if (!g || g->draining) { leave(); return -1; }
   // An existing join owns its result. Do not steal it or wait for our
   // own completion, including through a chain of inline children.
@@ -446,16 +524,14 @@ int64_t larstd_finish_group(int64_t id) {
       // Help a queued member without inheriting an unrelated waiter's
       // cancellation token. The draining claim keeps every member alive.
       unlink_task(t);
-      leave();
       execute_task(t, 0);
-      enter();
     } else {
-      while (!t->done) wait_task();
+      wait_until_done(t);
       end_wait();
     }
   }
-  *group_slot(id) = g->next;
-  for (Task *t = g->members; t; t = t->older) *task_slot(t->id) = t->chain;
+  unpublish(&groups, &g->entry);
+  for (Task *t = g->members; t; t = t->older) unpublish(&tasks, &t->entry);
   leave();
   while (g->members) {
     Task *t = g->members;
@@ -476,7 +552,7 @@ int64_t larstd_cancel_requested(void) {
 
 static int64_t future_status(int64_t id, int64_t *result) {
   enter();
-  Task *t = *task_slot(id);
+  Task *t = (Task *)*find_slot(&tasks, id);
   if (!t || t->joining || (t->group && t->group->draining) || lp_task_id() == id) {
     leave();
     return -1;
@@ -495,15 +571,13 @@ static int64_t future_status(int64_t id, int64_t *result) {
     // All workers may be awaiting a fork. The join claim pins this task
     // while we run it, without inheriting the waiter's cancellation token.
     unlink_task(t);
-    leave();
     execute_task(t, 0);
-    enter();
   }
-  while (!t->done) wait_task();
+  wait_until_done(t);
   end_wait();
   int skipped = t->skipped;
   if (!skipped) *result = t->result;
-  *task_slot(id) = t->chain;
+  unpublish(&tasks, &t->entry);
   if (t->group) {
     if (t->newer) t->newer->older = t->older;
     else t->group->members = t->older;

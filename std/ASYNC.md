@@ -6,6 +6,17 @@ or `spawn_in` executes inline. Use `fork_in` to queue a child for parallel
 execution. Each job has a separate mutex owner identity. Always collect
 the result once.
 
+Tasks and groups have separate indexes. Each starts with 256 buckets,
+grows above two live handles per bucket on average and shrinks when the
+load falls to one handle per four buckets. Resizing keeps task addresses
+stable, including active waits. A failed resize leaves the current index
+usable. Retained futures still occupy memory until collected or drained.
+
+Only the owner of an individual join or the current group drain may wait
+for a result. Completion and cancellation of queued work wake that waiter
+directly. Requesting cancellation of a running job does not publish an
+early result. Its waiter stays registered until the worker returns.
+
 The pool starts with no threads. Its first submission starts one worker.
 Each subsequent submission can add one worker when the existing workers
 are busy or needed by queued jobs. Workers remain available for reuse

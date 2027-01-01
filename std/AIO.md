@@ -65,7 +65,14 @@ task fetch(url: text) -> Result[text, text] {
 
 * Operation records are allocated on submission. A FIFO queue feeds the
   workers. Collect results promptly to release retained response buffers.
-* Up to four workers handle regular files and HTTP(S). The runtime copies
+* `aio::workers() -> i64` reports the number of file and HTTP(S) workers
+  started by this process, including idle workers. The pool starts empty.
+  The first submission starts one worker. Each subsequent submission may
+  start one more when queued and active operations occupy all existing
+  workers, up to four. Sequential submissions with an await between them
+  reuse one worker. A TCP receive does not start a worker.
+* New jobs wake one idle worker. Completion and cancellation use a separate
+  notification for callers waiting for results. The runtime copies
   inputs at submission. Active native calls can finish after cancellation,
   retaining their slot until completion. Cancellation cannot undo writes.
   Normal process exit waits for outstanding file and HTTP work.
@@ -77,4 +84,5 @@ task fetch(url: text) -> Result[text, text] {
   byte. Allow the waiter to return before reusing that socket.
 * For CPU work in a separate thread, see [thread futures](ASYNC.md).
   The [integration test](../tests/integration/aio.py) uses a loopback server
-  that waits for two requests before replying to either one.
+  that waits for two and then four concurrent requests before responding.
+  It also checks queued cancellation and draining outstanding writes at exit.

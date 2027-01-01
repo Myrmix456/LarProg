@@ -5,11 +5,13 @@ import subprocess as sp
 import sys
 import tempfile
 import threading
+import time
 
 larc = Path(sys.argv[1]).resolve()
 
 program = r'''
 use std.aio;
+use std.fs;
 use std.net;
 use std.thread;
 
@@ -130,6 +132,14 @@ task sockets() -> Result[bool, text] {
 task run() -> Result[i64, text] {
     bind url = input();
     bind file = "тест" + ".dat";
+    when aio::workers() != 0 { give Err("eager start"); }
+    vary n = 0;
+    cycle n < 16 {
+        bind empty = aio::await(aio::read_file("empty")?)?;
+        when empty.code != 0 { give Err("unexpected file data"); }
+        when aio::workers() != 1 { give Err("sequential reads grew pool"); }
+        n <- n + 1;
+    }
     bind a = aio::get(url + "/a")?;
     bind b = aio::get(url + "/b")?;
     bind first = aio::await(a)?;
@@ -138,6 +148,25 @@ task run() -> Result[i64, text] {
     show first.data;
     show second.code;
     show second.data;
+    when aio::workers() != 2 { give Err("two concurrent requests"); }
+    // All four requests precede the write in the FIFO. None can complete
+    // until this thread releases the server after cancelling the write.
+    vary pending = heap(4);
+    vary i = 0;
+    cycle i < len(pending) {
+        bind next = aio::get(url + "/full")?;
+        pending[i] <- next.id;
+        i <- i + 1;
+    }
+    when aio::workers() != 4 { give Err("pool failed to grow"); }
+    bind queued = aio::write_file("cancelled.dat", "unexpected")?;
+    bind removed = aio::cancel(queued)?;
+    bind signal = fs::write("release.dat", "ok")?;
+    cycle i > 0 {
+        i <- i - 1;
+        bind done = aio::await(aio::Operation(pending[i]))?;
+        when done.code != 200 { give Err("concurrent HTTP fell short"); }
+    }
     bind saved = files(file)?;
     show batch(file)?;
     bind held = aio::get(url + "/held")?;
@@ -152,6 +181,7 @@ task run() -> Result[i64, text] {
     bind released = aio::await(aio::get(url + "/finish")?)?;
     when released.code != 200 { give Err("failed to unblock request"); }
     bind ok = sockets()?;
+    bind last = aio::write_file("drained.dat", "done")?;
     give Ok(0);
 }
 
@@ -178,6 +208,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
         elif self.path == "/finish":
             self.server.release.set()
+        elif self.path == "/full":
+            until = time.monotonic() + 8
+            while not self.server.marker.exists():
+                if time.monotonic() >= until:
+                    self.send_error(503)
+                    return
+                time.sleep(0.01)
+            try:
+                self.server.full.wait(timeout=8)
+            except threading.BrokenBarrierError:
+                self.send_error(503)
+                return
         else:
             # Neither response can complete until both requests are in flight.
             try:
@@ -202,6 +244,8 @@ with tempfile.TemporaryDirectory(dir=".") as scratch, ThreadingHTTPServer(("127.
     (work / "limit").write_bytes(b"x" * (4 * 1024 * 1024))
     (work / "empty").write_bytes(b"")
     http.gate = threading.Barrier(2)
+    http.full = threading.Barrier(4)
+    http.marker = work / "release.dat"
     threading.Thread(target=http.serve_forever, daemon=True).start()
     try:
         for mode, opt in (("larprog", "-O0"), ("larprog", "-O3"), ("c", "-O3")):
@@ -218,6 +262,10 @@ with tempfile.TemporaryDirectory(dir=".") as scratch, ThreadingHTTPServer(("127.
                 "aio: HTTP or TLS failure", "4194304", "0", "7182", "255", "0", "-1"
             ], proc
             assert (work / "тест.dat").read_bytes() == "πx🌍".encode()
+            assert not (work / "cancelled.dat").exists()
+            assert (work / "drained.dat").read_bytes() == b"done"
+            (work / "drained.dat").unlink()
+            http.marker.unlink()
     finally:
         http.shutdown()
 

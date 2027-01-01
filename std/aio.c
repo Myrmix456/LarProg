@@ -35,18 +35,26 @@ typedef struct Job {
 // only affects lookup cost. Each submission gets a fresh generation.
 enum { BUCKETS = 1024 };
 static Job *jobs[BUCKETS], *head, *tail;
+// All counts include work submitted before a newly started worker takes
+// the registry lock. Active cancellations stay busy until perform returns.
+static size_t queued;
+static int started, busy, stopping, registered;
 
 static void dequeue(Job *job) {
+  --queued;
   if (job->prev) job->prev->next = job->next;
   else head = job->next;
   if (job->next) job->next->prev = job->prev;
   else tail = job->prev;
   job->prev = job->next = NULL;
 }
-static int started, stopping, registered;
 #ifdef _WIN32
 static HANDLE workers[WORKERS];
 static CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
+static CONDITION_VARIABLE work_ready = CONDITION_VARIABLE_INIT;
+static void signal_work(void) { WakeConditionVariable(&work_ready); }
+static void wake_workers(void) { WakeAllConditionVariable(&work_ready); }
+static int wait_work(void) { return SleepConditionVariableSRW(&work_ready, &registry, INFINITE, 0); }
 static void notify(void) { WakeAllConditionVariable(&changed); }
 static int64_t clock_ms(void) { return (int64_t)GetTickCount64(); }
 static int wait_change(int ms) {
@@ -56,6 +64,10 @@ static int wait_change(int ms) {
 #else
 static pthread_t workers[WORKERS];
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t work_ready = PTHREAD_COND_INITIALIZER;
+static void signal_work(void) { pthread_cond_signal(&work_ready); }
+static void wake_workers(void) { pthread_cond_broadcast(&work_ready); }
+static int wait_work(void) { return !pthread_cond_wait(&work_ready, &registry); }
 static void notify(void) { pthread_cond_broadcast(&changed); }
 static int64_t clock_ms(void) {
   struct timespec now;
@@ -175,11 +187,12 @@ static void *worker(void *unused)
   for (;;) {
     Job *job = head;
     if (!job) {
-      if (stopping || !wait_change(-1))
+      if (stopping || !wait_work())
         break;
       continue;
     }
     dequeue(job);
+    ++busy;
     job->state = ACTIVE;
     leave();
     int64_t result = perform(job);
@@ -188,6 +201,7 @@ static void *worker(void *unused)
     free(job->input);
     job->path = job->input = NULL;
     enter();
+    --busy;
     if (job->state == DISCARDED)
       recycle(job);
     else {
@@ -203,6 +217,7 @@ static void *worker(void *unused)
 static void shutdown_pool(void) {
   enter();
   stopping = 1;
+  wake_workers();
   notify();
   leave();
   for (int i = 0; i < started; ++i) {
@@ -224,19 +239,28 @@ static void shutdown_pool(void) {
   leave();
 }
 
-static int start_pool(void) {
-  while (started < WORKERS) {
+// Called before enqueueing one file or HTTP operation. A failed expansion
+// can still use existing workers. Never queue work with no worker at all.
+static int ensure_worker(void) {
+  if (started < WORKERS && queued >= (size_t)(started - busy)) {
 #ifdef _WIN32
     workers[started] = (HANDLE)_beginthreadex(NULL, 0, worker, NULL, 0, NULL);
     if (!workers[started])
-      break;
+      return started != 0;
 #else
     if (pthread_create(&workers[started], NULL, worker, NULL))
-      break;
+      return started != 0;
 #endif
     ++started;
   }
   return started != 0;
+}
+
+int64_t larstd_aio_workers(void) {
+  enter();
+  int count = started;
+  leave();
+  return count;
 }
 
 static Job *lookup(int64_t id) {
@@ -280,10 +304,9 @@ static int64_t submit(int64_t kind, const char *path, const char *input, int64_t
   enter();
   if (!registered && !stopping)
     registered = atexit(shutdown_pool) == 0;
-  if (registered && !stopping && serial < INT64_MAX &&
-      (kind == RECEIVE || start_pool())) {
+  if (registered && !stopping && serial < INT64_MAX) {
     Job *live = malloc(sizeof *live);
-    if (live) {
+    if (live && (kind == RECEIVE || ensure_worker())) {
       job.id = next_id();
       *live = job;
       size_t index = job.id % BUCKETS;
@@ -294,9 +317,10 @@ static int64_t submit(int64_t kind, const char *path, const char *input, int64_t
         if (tail) tail->next = live;
         else head = live;
         tail = live;
-        notify();
+        ++queued;
+        if (started > busy) signal_work();
       }
-    }
+    } else free(live);
   }
   leave();
   if (!job.id)

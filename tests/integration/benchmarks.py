@@ -29,6 +29,13 @@ if sys.platform == "win32":
             assert sample["peak_commit"] >= sample["largest_process"] > 0, sample
             assert sample["exe_bytes"] > 0 and sample["wall_ms"] > 0, sample
 sys.path.insert(0, str(runner.parent))
+compare_latency = runpy.run_path(str(runner.with_name("latency_report.py")))["compare"]
+for value, expected_status in ((105, "within_limit"), (106, "regression")):
+    pair = {"before": {"samples": [{"p99_us": 100}] * 30},
+            "after": {"samples": [{"p99_us": value}] * 30}}
+    assert compare_latency(pair)["status"] == expected_status
+pair["after"]["samples"][:15] = [{"p99_us": 100}] * 15
+assert compare_latency(pair)["status"] == "inconclusive"
 order = runpy.run_path(str(runner))["balanced_order"]
 for count in range(1, 8):
     repeats = 1 + count % 2
@@ -40,6 +47,21 @@ for count in range(1, 8):
 
 with tempfile.TemporaryDirectory(dir=".") as scratch:
     work = Path(scratch).resolve()
+    latency = runner.with_name("latency.py")
+    timing = json.loads(sp.check_output([sys.executable, latency, larc, "--events", "137",
+                                        "--batch", "13", "--runs", "1", "--raw"],
+                                       cwd=work, timeout=180))
+    assert set(timing["workers"]) == {"1", "2", "4"}
+    for variant in timing["workers"].values():
+        row, = variant["samples"]
+        values = sorted(row["latency_us"])
+        assert len(values) == 137 and values[-1] == row["max_us"]
+        for rank, index in ((50, 68), (95, 130), (99, 135)):
+            assert row[f"p{rank}_us"] == values[index]
+    backlog = root / "benchmarks/backlog.larp"
+    proc = sp.run([larc, "run", backlog, "-O3"], input="16385\n", text=True,
+                  capture_output=True, cwd=work, timeout=120)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "16385\n", ""), proc
     groups = runner.with_name("groups.py")
     report = json.loads(sp.check_output([sys.executable, groups, larc, "--groups", "257"],
                                         cwd=work, timeout=120))

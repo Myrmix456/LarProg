@@ -81,6 +81,42 @@ task main() -> i64 {
 }
 """, "99")
 
+    # Interleave two handle types and keep old generations while both
+    # indexes repeatedly grow, shrink and return to inline storage.
+    run("""
+use std.async;
+task identity(n: i64) -> i64 { give n; }
+task check() -> Result[i64, text] {
+    vary groups = heap[async::Group](4097);
+    vary jobs = heap[async::Future](4097);
+    vary round = 0;
+    cycle round < 3 {
+        vary i = 0;
+        cycle i < len(groups) {
+            groups[i] <- async::group()?;
+            jobs[i] <- async::spawn_in(identity, i, groups[i])?;
+            i <- i + 1;
+        }
+        i <- 0;
+        cycle i < len(groups) {
+            bind slot = (i * 13) % len(groups);
+            when i % 2 == 0 {
+                when async::await(jobs[slot])? != slot { give Err("wrong generation"); }
+            }
+            when async::finish(groups[slot])? != i % 2 { give Err("wrong group"); }
+            match async::poll(jobs[slot]) { Ok(v) { give Err("stale job"); } Err(msg) {} }
+            match async::finish(groups[slot]) { Ok(n) { give Err("stale group"); } Err(msg) {} }
+            i <- i + 1;
+        }
+        round <- round + 1;
+    }
+    give Ok(round);
+}
+task main() -> i64 {
+    match check() { Ok(n) { show n; give 0; } Err(msg) { show msg; give 1; } }
+}
+""", "3")
+
     # Hold every pool worker. No timeout or scheduling assumption is required
     # to cancel work in the middle, front and back of the waiting queue.
     cancellation = """
@@ -203,6 +239,15 @@ task drain(id: i64) -> i64 {
 task join_one(id: i64) -> i64 {
     match thread::join(thread::Thread(id)) { Ok(n) { give n; } Err(msg) { give -2; } }
 }
+task await_skipped(id: i64) -> i64 {
+    match async::await(async::future(thread::Thread(id))) {
+        Ok(n) { give -1; }
+        Err(msg) {
+            when msg == "task cancelled before execution" { give 1; }
+            give -2;
+        }
+    }
+}
 task claimed(f: async::Future) -> bool {
     match async::poll(f) { Ok(ready) { give false; } Err(msg) { give true; } }
 }
@@ -237,6 +282,20 @@ task test() -> Result[i64, text] {
     when async::finish(group)? != 2 { give Err("wrong remaining count"); }
     when !claimed(a) { give Err("stale future"); }
     match async::await(c) { Ok(n) { give Err("consumed twice"); } Err(msg) {} }
+    // Keep all workers gated. Register independent waiters in order, then
+    // wake the newer one first. No unrelated completion can rescue a missed
+    // notification before we join the corresponding dedicated thread.
+    bind pending = async::group()?;
+    bind single = async::spawn(mark, count.id)?;
+    bind member = async::spawn_in(mark, count.id, pending)?;
+    bind single_owner = thread::spawn(await_skipped, single.worker.id)?;
+    cycle !claimed(single) {}
+    bind group_owner = thread::spawn(drain, pending.id)?;
+    cycle !claimed(member) {}
+    when async::cancel_group(pending)? != 1 { give Err("missed queued group cancellation"); }
+    when thread::join(group_owner)? != 1 { give Err("lost queued drain"); }
+    when !async::cancel(single)? { give Err("missed queued cancellation"); }
+    when thread::join(single_owner)? != 1 { give Err("lost queued await"); }
     bind unlocked = sync::unlock(gate)?;
     when async::await(survivor)? != 1 { give Err("wrong survivor"); }
     when async::finish(others)? != 4 { give Err("lost members"); }

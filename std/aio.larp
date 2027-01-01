@@ -6,10 +6,15 @@ extern "C" task larstd_aio_submit(kind: i64, path: text, input: text, socket_id:
 extern "C" task larstd_aio_request(method: text, url: text, data: text, mime: text) -> i64;
 extern "C" task larstd_aio_cancel(id: i64) -> i64;
 extern "C" task larstd_aio_wait(id: i64, timeout_ms: i64) -> i64;
+extern "C" task larstd_aio_workers() -> i64;
 extern "C" task lp_aio_take(id: i64, code: *i64) -> text;
 
 pub record Operation { id: i64; }
 pub record Completion { data: text; code: i64; }
+
+pub task workers() -> i64 {
+    unsafe { give larstd_aio_workers(); }
+}
 
 task submit(kind: i64, path: text, input: text, socket_id: i64) -> Result[Operation, text] {
     unsafe {

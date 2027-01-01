@@ -1,0 +1,83 @@
+use std.async;
+use std.time;
+
+// Each worker reports its own completion time. Sequential awaits in the
+// submitter must not charge later jobs for waiting on an earlier future.
+task compute(index: i64) -> i64 {
+    vary x = index & 4095;
+    vary round = 0;
+    cycle round < 32 {
+        x <- (x * 109 + 89) & 4095;
+        x <- x ^ (x >> 3);
+        round <- round + 1;
+    }
+    match time::monotonic_us() {
+        Ok(stamp) {
+            // Reserve the low twelve bits for a checkable result.
+            when stamp > 2251799813685247 { give -1; }
+            give stamp * 4096 + x;
+        }
+        Err(msg) { give -1; }
+    }
+}
+
+task sample(count: i64, width: i64) -> Result[i64, text] {
+    bind group = async::group()?;
+    defer async::finish(group);
+    vary jobs = heap[async::Future](width);
+    vary submitted = heap(width);
+    vary samples = heap(count);
+    // Warm up the pool and clock before measuring any bursts.
+    vary i = 0;
+    cycle i < width {
+        jobs[i] <- async::spawn_in(compute, i, group)?;
+        i <- i + 1;
+    }
+    i <- 0;
+    cycle i < width {
+        bind warm = async::await(jobs[i])?;
+        when warm < 0 { give Err("worker clock failed"); }
+        i <- i + 1;
+    }
+    bind start = time::monotonic_us()?;
+    vary base = 0;
+    cycle base < count {
+        vary n = width;
+        when n > count - base { n <- count - base; }
+        i <- 0;
+        cycle i < n {
+            submitted[i] <- time::monotonic_us()?;
+            jobs[i] <- async::spawn_in(compute, base + i, group)?;
+            i <- i + 1;
+        }
+        i <- 0;
+        cycle i < n {
+            bind completed = async::await(jobs[i])?;
+            when completed < 0 { give Err("worker clock failed"); }
+            when completed / 4096 < submitted[i] { give Err("clock moved backwards"); }
+            samples[base + i] <- completed - submitted[i] * 4096;
+            i <- i + 1;
+        }
+        base <- base + n;
+    }
+    bind stop = time::monotonic_us()?;
+    show stop - start;
+    i <- 0;
+    cycle i < count {
+        show samples[i];
+        i <- i + 1;
+    }
+    give Ok(0);
+}
+
+task main() -> i64 {
+    bind count = read();
+    bind width = read();
+    when count < 1 { give 2; }
+    when width < 1 { give 2; }
+    when width > count { give 2; }
+    match sample(count, width) {
+        Ok(status) { give status; }
+        Err(msg) { show msg; give 1; }
+    }
+}

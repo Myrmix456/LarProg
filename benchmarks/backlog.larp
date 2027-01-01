@@ -1,0 +1,35 @@
+use std.async;
+
+task compute(n: i64) -> i64 { give (n ^ 57) + 1; }
+
+// Keep handles live across registry growth. Consume alternating handles
+// in submission order, then drain the rest in reverse through the group.
+task batch(size: i64) -> Result[i64, text] {
+    vary jobs = heap[async::Future](size);
+    bind group = async::group()?;
+    vary i = 0;
+    cycle i < size {
+        jobs[i] <- async::spawn_in(compute, i, group)?;
+        i <- i + 1;
+    }
+    i <- 0;
+    cycle i < size {
+        when async::await(jobs[i])? != compute(i) { give Err("wrong result"); }
+        i <- i + 2;
+    }
+    when async::finish(group)? != size / 2 { give Err("wrong count"); }
+    match async::poll(jobs[size - 1]) {
+        Ok(ready) { give Err("stale handle"); }
+        Err(msg) {}
+    }
+    give Ok(size);
+}
+
+task main() -> i64 {
+    bind size = read();
+    when size < 1 { give 2; }
+    match batch(size) {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}
