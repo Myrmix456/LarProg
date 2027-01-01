@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     for folder in ("examples", "std", "bootstrap"):
         for path in sorted((root/folder).rglob("*.lar*")):
             if path.suffix in (".lar", ".larp"):
-                if path in (root/"std/dynamic.larp", root/"std/keyed.larp"):
+                if path in (root/"std/dynamic.larp", root/"std/keyed.larp", root/"std/scoped.larp"):
                     # The seed predates Grow and Closure. Pin the precise boundary
                     # and check a native round trip for this new module.
                     seed = invoke("c", "check", path, "--lib")

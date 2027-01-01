@@ -7,6 +7,7 @@ pub record Group { id: i64; }
 extern "C" task larstd_schedule(worker: i64, argument: i64) -> i64;
 extern "C" task larstd_group() -> i64;
 extern "C" task larstd_schedule_in(worker: i64, argument: i64, group_id: i64) -> i64;
+extern "C" task larstd_fork_in(worker: i64, argument: i64, group_id: i64) -> i64;
 extern "C" task larstd_cancel_group(id: i64) -> i64;
 extern "C" task larstd_finish_group(id: i64) -> i64;
 extern "C" task larstd_cancel_task(id: i64) -> i64;
@@ -34,6 +35,15 @@ pub task group() -> Result[Group, text] {
 pub task spawn_in(worker: i64, argument: i64, target: Group) -> Result[Future, text] {
     unsafe {
         bind id = larstd_schedule_in(worker, argument, target.id);
+        when id == 0 { give Err("cannot submit to task group"); }
+        give Ok(Future(thread::Thread(id)));
+    }
+}
+
+// Unlike spawn_in, a pool worker queues this child for parallel execution.
+pub task fork_in(worker: i64, argument: i64, target: Group) -> Result[Future, text] {
+    unsafe {
+        bind id = larstd_fork_in(worker, argument, target.id);
         when id == 0 { give Err("cannot submit to task group"); }
         give Ok(Future(thread::Thread(id)));
     }

@@ -1,10 +1,10 @@
 # Futures and channels
 
 Use `async::spawn(worker, n)?` to queue a small computation on a pool of four
-workers. Pass a named task with signature `(i64) -> i64`. A submission made
-inside a pool job executes inline so joining a child does not require another
-free worker. Each job has a separate mutex owner identity. Always collect the
-result once.
+workers. Pass a named task with signature `(i64) -> i64`. A nested `spawn`
+or `spawn_in` executes inline. Use `fork_in` to queue a child for parallel
+execution. Each job has a separate mutex owner identity. Always collect
+the result once.
 
 The runtime rejects a `thread::join` or `async::await` that would close a
 cycle of synchronous waits. This includes mixed chains of dedicated threads
@@ -13,8 +13,8 @@ returns `Err` without claiming or consuming the target. An existing waiter
 retains its claim. Polling does not establish a dependency.
 
 This check covers joins and inline calls. Blocking on channels, mutexes,
-semaphores or I/O can still deadlock. A pool can also starve if all workers
-wait for jobs that have not yet started.
+semaphores or I/O can still deadlock. The pool can starve when every worker
+waits for a dedicated thread which in turn waits for queued work.
 
 [This example](../examples/scheduled.larp) sends a value across a bounded
 `std.channel` queue. Multiple producers and consumers may share the channel
@@ -69,6 +69,7 @@ submit jobs or request cancellation through copies of the group handle.
 | --- | --- | --- |
 | `async::group()` | `Result[Group, text]` | Create an empty group. |
 | `async::spawn_in(worker, n, group)` | `Result[Future, text]` | Register a job before dispatch. Both compilers check the worker signature. |
+| `async::fork_in(worker, n, group)` | `Result[Future, text]` | Register a queued job, even when called by a worker. |
 | `async::cancel_group(group)` | `Result[i64, text]` | Stop accepting jobs and return the number of new cancellation requests. Repeating the request returns zero while the group exists. |
 | `async::finish(group)` | `Result[i64, text]` | Stop accepting jobs, wait for the remaining members, discard their results, release the group and return the number of futures consumed. |
 
@@ -125,11 +126,57 @@ owner can retry after the dependency is resolved.
 
 Cancellation follows the same queued and running rules as individual jobs.
 An inline child sees a parent's cancellation request. Nested submissions
-only join a group when explicitly passed to `spawn_in`. A waiting pool
+only join a group when explicitly passed to `spawn_in` or `fork_in`. A waiting pool
 worker may run a queued group member itself. Such a helper does not pass
 its own cancellation request to the unrelated job. Blocking calls still
 require an application shutdown protocol. The group does not manage
 dedicated threads or file and network operations.
+
+## Work stealing and scoped groups
+
+`fork_in` queues work on the submitting pool worker's deque. The owner
+prefers the newest job. Idle workers steal the oldest job, and external
+submissions enter a shared FIFO. After eight local selections the worker
+checks queues in rotation, including its own oldest job. Selection,
+cancellation and removal use the registry lock. Execution order is not
+guaranteed. The queue is shared safely but still has a single lock.
+
+A pool worker awaiting a queued future can claim and execute it directly.
+The same applies when finishing a group. Forked jobs have independent
+cancellation tokens. Cancel their group explicitly if its parent is
+cancelled. Executing a child while waiting uses the current native stack.
+Blocking I/O and channel waits still occupy a worker.
+
+The native compiler supports `std.scoped` with typed callbacks. For example,
+the following code waits for both results and returns 42.
+
+```larp
+use std.async;
+use std.scoped;
+
+task twice(x: i64) -> i64 { give x * 2; }
+task main() -> i64 {
+    bind compute = task(g: async::Group) -> Result[i64, text] {
+        bind left = async::fork_in(twice, 10, g)?;
+        bind right = async::fork_in(twice, 11, g)?;
+        give Ok(async::await(left)? + async::await(right)?);
+    };
+    match scoped::run(compute) {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}
+```
+
+The callback can submit work and collect individual futures. Leave the final
+`finish` to `scoped::run`. A successful callback waits for uncollected jobs
+and discards their results. An error requests cancellation first, then waits
+for them and propagates the callback error. A cleanup error takes precedence.
+Never race another join or finish against scope exit. A competing claim or
+cycle can prevent cleanup and returns an error. Group handles remain copyable,
+and successful cleanup invalidates all copies. A task that ignores a request
+can delay exit indefinitely. This API does not cover abrupt process exits.
+The seed compiler supports `fork_in` with manual group cleanup.
 
 ## Dedicated threads
 

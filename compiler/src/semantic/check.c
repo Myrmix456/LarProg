@@ -336,8 +336,8 @@ static void expression(Node *n, int depth) {
     n->type = f->type;
     int loan_base = loan_count;
     Node *arg = n->a, *p = f->a;
-    // Only the standard spawn wrappers may receive a task address.
-    if ((named(f->t, "spawn") || named(f->t, "spawn_in")) &&
+    // Only the standard scheduling wrappers may receive a task address.
+    if ((named(f->t, "spawn") || named(f->t, "spawn_in") || named(f->t, "fork_in")) &&
         (!strcmp(files[f->t.unit], ROOT_PATH "/std/thread.larp") ||
          !strcmp(files[f->t.unit], ROOT_PATH "/std/async.larp"))) {
       Node *worker = functions;

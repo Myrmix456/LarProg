@@ -1,0 +1,23 @@
+use std.async;
+
+// The callback borrows the group for submissions and individual awaits.
+// Only run owns the final drain. Cancellation is cooperative for jobs that
+// already started. A cleanup failure takes precedence over a body error.
+pub task run[T](body: Closure[Result[T, text], async::Group]) -> Result[T, text] {
+    bind group = async::group()?;
+    bind result = body(group);
+    match result {
+        Err(reason) {
+            bind cancelled = async::cancel_group(group);
+            bind drained = async::finish(group)?;
+            match cancelled {
+                Err(problem) { give Err(problem); }
+                Ok(requests) { give Err(reason); }
+            }
+        }
+        Ok(value) {
+            bind collected = async::finish(group)?;
+            give Ok(value);
+        }
+    }
+}

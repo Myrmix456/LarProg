@@ -596,6 +596,7 @@ task intrinsic(s: []sy::Info, t: mut []Type, i: i64, args: i64, a: i64) -> Resul
         when args != 0 { give Err(lexer::issue(427, pos)); }
         when s[a].kind != "name" { give Err(lexer::issue(427, pos)); }
         when s[fn].kind != "task" { give Err(lexer::issue(427, pos)); }
+        when s[fn].worker_call { give Err(lexer::issue(391, pos)); }
         vary p = s[fn].child;
         when s[p].kind == "generic" { give Err(lexer::issue(427, pos)); }
         vary capture = s[a].next;
@@ -813,24 +814,15 @@ task call_type(s: []sy::Info, defs: []sy::Info, t: mut []Type, i: i64) -> Result
         when args != 0 { give Err(lexer::issue(343, pos)); }
         give applied(s, t[:], s[d].ty, actual, pos);
     }
-    when sy::either(s[d].word, "spawn", "spawn_in") {
-        vary threaded = false;
-        when s[d].word == "spawn_in" {
-            threaded <- sy::find(s, s[d].scope, "larstd_schedule_in") != 0;
-        } else {
-            threaded <- sy::find(s, s[d].scope, "larstd_spawn") != 0;
-            when sy::find(s, s[d].scope, "larstd_schedule") != 0 { threaded <- true; }
-        }
-        when threaded {
-            bind worker = s[actual].ref;
-            bind param = s[worker].child;
-            when s[actual].kind != "name" { give Err(lexer::issue(391, pos)); }
-            when s[worker].kind != "task" { give Err(lexer::issue(391, pos)); }
-            when s[worker].ty != Int { give Err(lexer::issue(391, pos)); }
-            when s[param].kind != "parameter" { give Err(lexer::issue(391, pos)); }
-            when s[param].ty != Int { give Err(lexer::issue(391, pos)); }
-            when s[s[param].next].kind == "parameter" { give Err(lexer::issue(391, pos)); }
-        }
+    when s[d].worker_call {
+        bind worker = s[actual].ref;
+        bind param = s[worker].child;
+        when s[actual].kind != "name" { give Err(lexer::issue(391, pos)); }
+        when s[worker].kind != "task" { give Err(lexer::issue(391, pos)); }
+        when s[worker].ty != Int { give Err(lexer::issue(391, pos)); }
+        when s[param].kind != "parameter" { give Err(lexer::issue(391, pos)); }
+        when s[param].ty != Int { give Err(lexer::issue(391, pos)); }
+        when s[s[param].next].kind == "parameter" { give Err(lexer::issue(391, pos)); }
     }
     bind ctor = s[d].kind == "record";
     when !arity(s, t[:], d, args) {

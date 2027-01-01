@@ -76,15 +76,13 @@ task link(s: []sy::Info, i: i64) -> Result[i64, lexer::Issue] {
         when s[p].word == "closure" {
             when s[p].child == i { when target == "task" { give Ok(d); } }
         }
-        when sy::either(s[p].word, "allocator", "spawn") {
+        when s[p].word == "allocator" {
             when sy::function(target) { give Ok(d); }
         }
-        when s[p].word == "spawn_in" {
-            when s[p].child == i {
+        when s[p].child == i {
+            when sy::function(target) {
                 bind wrapper = lookup(s, p);
-                when sy::find(s, s[wrapper].scope, "larstd_schedule_in") != 0 {
-                    when sy::function(target) { give Ok(d); }
-                }
+                when s[wrapper].worker_call { give Ok(d); }
             }
         }
     }

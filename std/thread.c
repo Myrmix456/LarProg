@@ -153,6 +153,9 @@ int64_t larstd_join(int64_t id, int64_t *result) {
 // A negative handle refers to a lightweight work item. A worker owns the
 // item until it publishes done. Only one waiter may consume its result.
 typedef struct Group Group;
+typedef struct Queue {
+  struct Task *first, *last;
+} Queue;
 typedef struct Task {
   WaitNode wait;
   struct Task *next, *prev, *chain, *parent;
@@ -160,12 +163,18 @@ typedef struct Task {
   struct Task *older, *newer;
   int64_t id, argument, result;
   int64_t (*fn)(int64_t);
-  int queued, done, joining, skipped;
+  Queue *queue;
+  int done, joining, skipped;
   atomic_int requested;
 } Task;
 static _Thread_local Task *running;
 enum { POOL = 4, TASK_BUCKETS = 1024 };
-static Task *pending, *last, *tasks[TASK_BUCKETS];
+static Task *tasks[TASK_BUCKETS];
+// The last deque accepts external submissions in FIFO order. Each worker
+// owns the tail of its own deque. Thieves take from the opposite end.
+// All queue pointers are protected by the same lock as the handle table.
+static Queue queues[POOL + 1];
+static _Thread_local Queue *local_queue;
 // Group membership and the task registry share one lock. A completed
 // task remains a member until an individual join or the final drain.
 struct Group {
@@ -214,26 +223,53 @@ static void execute_task(Task *t, int inherit) {
 // Both cancellation and dispatch remove items under the same registry lock.
 // Once dequeued, the worker owns the task until it publishes completion.
 static void unlink_task(Task *t) {
+  Queue *q = t->queue;
   if (t->prev) t->prev->next = t->next;
-  else pending = t->next;
+  else q->first = t->next;
   if (t->next) t->next->prev = t->prev;
-  else last = t->prev;
+  else q->last = t->prev;
   t->next = t->prev = NULL;
-  t->queued = 0;
+  t->queue = NULL;
+}
+
+static void enqueue(Queue *q, Task *t) {
+  t->queue = q;
+  t->prev = q->last;
+  if (q->last) q->last->next = t;
+  else q->first = t;
+  q->last = t;
+}
+
+// Prefer depth-first execution for locality. Periodically take the oldest
+// job from a rotating queue, including our own, to bound starvation under
+// continuous local submission. An idle worker scans every queue before sleep.
+static Task *take_work(unsigned *cursor, unsigned *burst) {
+  if (local_queue->last && *burst < 8) {
+    ++*burst;
+    return local_queue->last;
+  }
+  *burst = 0;
+  for (unsigned n = 0; n <= POOL; ++n) {
+    Queue *q = &queues[*cursor];
+    *cursor = (*cursor + 1) % (POOL + 1);
+    if (q->first) return q->first;
+  }
+  return NULL;
 }
 
 #ifdef _WIN32
-static unsigned __stdcall schedule_loop(void *unused)
+static unsigned __stdcall schedule_loop(void *owner)
 #else
-static void *schedule_loop(void *unused)
+static void *schedule_loop(void *owner)
 #endif
 {
-  (void)unused;
+  local_queue = owner;
+  unsigned cursor = (unsigned)(local_queue - queues) + 1, burst = 0;
   lp_worker_begin();
   for (;;) {
     enter();
-    while (!pending) wait_task();
-    Task *t = pending;
+    Task *t;
+    while (!(t = take_work(&cursor, &burst))) wait_task();
     unlink_task(t);
     leave();
     execute_task(t, 0);
@@ -244,12 +280,12 @@ static void *schedule_loop(void *unused)
 static int start_workers(void) {
   while (workers < POOL) {
 #ifdef _WIN32
-    HANDLE h = (HANDLE)_beginthreadex(NULL, 0, schedule_loop, NULL, 0, NULL);
+    HANDLE h = (HANDLE)_beginthreadex(NULL, 0, schedule_loop, &queues[workers], 0, NULL);
     if (!h) break;
     CloseHandle(h);
 #else
     pthread_t thread;
-    if (pthread_create(&thread, NULL, schedule_loop, NULL)) break;
+    if (pthread_create(&thread, NULL, schedule_loop, &queues[workers])) break;
     pthread_detach(thread);
 #endif
     ++workers;
@@ -283,7 +319,7 @@ int64_t larstd_group(void) {
   return id;
 }
 
-static int64_t schedule(int64_t fn, int64_t argument, int64_t group) {
+static int64_t schedule(int64_t fn, int64_t argument, int64_t group, int forked) {
   Task *t = calloc(1, sizeof *t);
   if (!t) return 0;
   atomic_init(&t->requested, 0);
@@ -305,18 +341,14 @@ static int64_t schedule(int64_t fn, int64_t argument, int64_t group) {
     if (t->older) t->older->newer = t;
     g->members = t;
   }
-  if (running) {
+  if (running && !forked) {
     // The parent synchronously depends on this fresh, unblocked child
     // until execute_task returns. Include this edge in cycle detection.
     caller->waiting = &t->wait;
     leave();
     execute_task(t, 1);
   } else {
-    t->queued = 1;
-    t->prev = last;
-    if (last) last->next = t;
-    else pending = t;
-    last = t;
+    enqueue(local_queue ? local_queue : &queues[POOL], t);
     wake();
     leave();
   }
@@ -324,17 +356,21 @@ static int64_t schedule(int64_t fn, int64_t argument, int64_t group) {
 }
 
 int64_t larstd_schedule(int64_t fn, int64_t argument) {
-  return schedule(fn, argument, 0);
+  return schedule(fn, argument, 0, 0);
 }
 
 int64_t larstd_schedule_in(int64_t fn, int64_t argument, int64_t group) {
-  return group < 0 ? schedule(fn, argument, group) : 0;
+  return group < 0 ? schedule(fn, argument, group, 0) : 0;
+}
+
+int64_t larstd_fork_in(int64_t fn, int64_t argument, int64_t group) {
+  return group < 0 ? schedule(fn, argument, group, 1) : 0;
 }
 
 static int request_cancel(Task *t) {
   if (t->done || atomic_exchange_explicit(&t->requested, 1, memory_order_release))
     return 0;
-  if (t->queued) {
+  if (t->queue) {
     unlink_task(t);
     t->skipped = t->done = 1;
   }
@@ -384,7 +420,7 @@ int64_t larstd_finish_group(int64_t id) {
       leave();
       return -1;
     }
-    if (running && t->queued) {
+    if (running && t->queue) {
       // Help a queued member without inheriting an unrelated waiter's
       // cancellation token. The draining claim keeps every member alive.
       unlink_task(t);
@@ -433,6 +469,14 @@ static int64_t future_status(int64_t id, int64_t *result) {
     return -1;
   }
   t->joining = 1;
+  if (running && t->queue) {
+    // All workers may be awaiting a fork. The join claim pins this task
+    // while we run it, without inheriting the waiter's cancellation token.
+    unlink_task(t);
+    leave();
+    execute_task(t, 0);
+    enter();
+  }
   while (!t->done) wait_task();
   end_wait();
   int skipped = t->skipped;

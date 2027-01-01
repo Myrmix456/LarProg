@@ -1,0 +1,51 @@
+use std.async;
+use std.scoped;
+task leaf(value: i64) -> i64 { give (value ^ 57) & 1023; }
+task partition(base: i64) -> i64 {
+    bind compute = task(g: async::Group) -> Result[i64, text] {
+        vary jobs = heap[async::Future](64);
+        vary i = 0;
+        cycle i < 64 {
+            jobs[i] <- async::fork_in(leaf, base + i, g)?;
+            i <- i + 1;
+        }
+        vary sum = 0;
+        cycle i > 0 {
+            i <- i - 1;
+            sum <- sum + async::await(jobs[i])?;
+        }
+        give Ok(sum);
+    };
+    match scoped::run(compute) { Ok(n) { give n; } Err(msg) { show msg; give -1; } }
+}
+task batch(start: i64) -> Result[i64, text] {
+    bind g = async::group()?;
+    defer async::finish(g);
+    vary jobs = heap[async::Future](16);
+    vary i = 0;
+    cycle i < 16 {
+        jobs[i] <- async::fork_in(partition, start + i * 64, g)?;
+        i <- i + 1;
+    }
+    vary total = 0;
+    cycle i > 0 {
+        i <- i - 1;
+        total <- total + async::await(jobs[i])?;
+    }
+    give Ok(total);
+}
+task main() -> i64 {
+    vary i = 0;
+    bind batches = read();
+    when batches <= 0 { give 3; }
+    cycle i < batches {
+        match batch(i * 123) {
+            // Each batch permutes 0..1023, independently of its starting index.
+            Ok(total) { when total != 523776 { show total; give 1; } }
+            Err(msg) { show msg; give 2; }
+        }
+        i <- i + 1;
+    }
+    show i;
+    give 0;
+}

@@ -24,6 +24,7 @@ pub record Info {
     fn: i64;
     raw: bool;
     stops: bool;
+    worker_call: bool;
     number: i64;
     known: bool;
     ty: i64;
@@ -31,7 +32,7 @@ pub record Info {
 }
 
 pub task empty() -> Info {
-    give Info("", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, 0, false, 0, 0);
+    give Info("", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, false, 0, false, 0, 0);
 }
 
 pub task problem(s: []Info, i: i64, code: i64) -> lexer::Issue {
