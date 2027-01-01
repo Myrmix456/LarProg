@@ -107,7 +107,9 @@ def install(source, target, backend):
     config = configuration(target, tool, python)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-        stage = Path(tmp) / "sdk"
+        # Keep the requested basename in the smoke test. An ASCII-only
+        # staging path can otherwise mask Unicode path regressions.
+        stage = Path(tmp) / 'sdk' / target.name
         shutil.copytree(source / "payload", stage)
         verify(stage, metadata["files"])
         suffix = ".exe" if os.name == "nt" else ""
@@ -201,6 +203,7 @@ if __name__ == "__main__":
             raise ValueError("refusing a linked directory")
         if args.command == "install":
             install(Path(__file__).resolve().parent, target, args.backend)
+            sys.stdout.reconfigure(errors="backslashreplace")
             print(target / "bin")
         elif args.command == "verify":
             audit(Path(__file__).resolve().parent, target)

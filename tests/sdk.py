@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as temp:
     installer = work / "source/install.py"
     assert (work / "source/verify_sdk.py").read_bytes() == Path(__file__).read_bytes()
     metadata = json.loads((work / "source/manifest.json").read_bytes())
-    first, second = work / "first sdk", work / "new sdk"
+    first, second = work / "first sdk Проверка 🌍", work / "new sdk"
 
     def run(*args, fail=False, folder=work, data=b''):
         p = sp.run(args, cwd=folder, input=data, capture_output=True, timeout=180)
@@ -59,8 +59,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert not second.exists()
     driver = first / "bin" / ("larc.exe" if os.name == "nt" else "larc")
     src = work / "hello.larp"
-    src.write_text('task main() -> i64 { show "installed"; give 0; }')
-    assert run(driver, "run", src).stdout.strip() == b"installed"
+    src.write_text('use std.math; task main() -> i64 { show math::max(41,42); give 0; }')
+    assert run(driver, "run", src).stdout.strip() == b"42"
     assert b"source build" in run(driver, "test", fail=True).stderr
     assert b"source build" in run(driver, "check", src, "--compiler=c", fail=True).stderr
     run(driver, "lint", src)

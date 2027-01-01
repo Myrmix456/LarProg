@@ -97,7 +97,7 @@ ${Python3_EXECUTABLE}
 set(host_object "${support}/host.o")
 add_custom_command(OUTPUT "${host_object}"
     COMMAND ${tool} -O2 -g0 -DHAS_ZIG=${zig} -c "${CMAKE_CURRENT_SOURCE_DIR}/src/driver/host.c" -o "${host_object}"
-    DEPENDS src/driver/host.c src/driver/process.h VERBATIM)
+    DEPENDS src/driver/host.c src/driver/process.h include/lp_paths.h VERBATIM)
 # Compile the native ABI once. Subsequent host builds consume objects,
 # including both parts of the self-hosted compiler.
 set(runtime_objects "")
@@ -111,7 +111,7 @@ foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net 
  endif()
  add_custom_command(OUTPUT "${obj}"
     COMMAND ${tool} -O2 -g0 ${flags} -c "${PROJECT_SOURCE_DIR}/${unit}.c" -o "${obj}"
-    DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h ../std/locks.h ../std/aio.h ../std/http.h VERBATIM)
+    DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h include/lp_paths.h ../std/locks.h ../std/aio.h ../std/http.h VERBATIM)
  list(APPEND runtime_objects "${obj}")
 endforeach()
 set(driver_source "${PROJECT_SOURCE_DIR}/bootstrap/larc.larp")

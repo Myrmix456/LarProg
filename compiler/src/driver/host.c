@@ -3,6 +3,8 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
+#define LP_UTF8_DRIVER
+#include "../../include/lp_paths.h"
 #include "process.h"
 #include <string.h>
 #include <sys/stat.h>
@@ -70,9 +72,13 @@ static const char *binary_dir(void) {
   if (*sibling)
     return sibling;
 #ifdef _WIN32
-  DWORD n = GetModuleFileNameA(NULL, sibling, sizeof sibling);
-  if (!n || n >= sizeof sibling)
-    fail("cannot locate executable");
+  wchar_t path[32768];
+  DWORD n = GetModuleFileNameW(NULL, path, 32768);
+  if (!n || n >= 32768) fail("cannot locate executable");
+  int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1,
+                                  sibling, sizeof sibling, NULL, NULL);
+  if (!bytes) fail("invalid or oversized executable path");
+  n = (DWORD)bytes - 1;
 #else
   ssize_t n = readlink("/proc/self/exe", sibling, sizeof sibling);
   if (n <= 0 || (size_t)n >= sizeof sibling)
@@ -106,7 +112,7 @@ static void load_paths(void) {
     return;
   char file[sizeof sibling + 16];
   snprintf(file, sizeof file, "%slarc.paths", binary_dir());
-  FILE *in = fopen(file, "rb");
+  FILE *in = lp_fopen(file, "rb");
   if (!in)
     fail("cannot open larc.paths beside the driver");
   for (int i = 0; i < 9; ++i) {
@@ -124,7 +130,7 @@ static void load_paths(void) {
 
 int64_t larhost_save_paths(const char *file) {
   load_paths();
-  FILE *out = fopen(file, "wb");
+  FILE *out = lp_fopen(file, "wb");
   if (!out)
     return -1;
   for (int i = 0; i < 9; ++i)
@@ -193,7 +199,7 @@ int64_t larhost_exec(int64_t mode, const char *path) {
   else if (mode == 1)
     rc = compile_to(stderr, argv_buf);
   else {
-    FILE *out = fopen(path, "w+b");
+    FILE *out = lp_fopen(path, "w+b");
     if (out) {
       rc = compile_to(out, argv_buf);
       if (!rc)
@@ -215,17 +221,21 @@ int64_t larhost_zig(void) { return HAS_ZIG; }
 // Only the single-threaded driver changes directory. Each component is
 // checked before descent. On failure the caller exits without further IO.
 int64_t larhost_member(const char *path) {
+#ifdef _WIN32
+  static wchar_t root[32768];
+#else
   static char root[32768];
+#endif
   if (!root[0]) {
 #ifdef _WIN32
-    if (!_getcwd(root, sizeof root)) return -1;
+    if (!_wgetcwd(root, 32768)) return -1;
 #else
     if (!getcwd(root, sizeof root)) return -1;
 #endif
   }
   if (!*path) {
 #ifdef _WIN32
-    return _chdir(root);
+    return _wchdir(root);
 #else
     return chdir(root);
 #endif
@@ -239,9 +249,13 @@ int64_t larhost_member(const char *path) {
     memcpy(name, path, n);
     name[n] = 0;
 #ifdef _WIN32
-    DWORD attr = GetFileAttributesA(name);
-    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT) ||
-        !(attr & FILE_ATTRIBUTE_DIRECTORY) || _chdir(name)) return -1;
+    wchar_t *wide = lp_wide(name);
+    if (!wide) return -1;
+    DWORD attr = GetFileAttributesW(wide);
+    int bad = attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT) ||
+              !(attr & FILE_ATTRIBUTE_DIRECTORY) || _wchdir(wide);
+    free(wide);
+    if (bad) return -1;
 #else
     struct stat st;
     if (lstat(name, &st) || !S_ISDIR(st.st_mode) || chdir(name)) return -1;
@@ -261,12 +275,18 @@ int64_t larhost_arm64(void) {
 #ifdef _WIN32
 int64_t larhost_windows(void) { return 1; }
 int64_t larhost_pid(void) { return _getpid(); }
-int64_t larhost_mkdir(const char *path) { load_paths(); return _mkdir(path); }
+int64_t larhost_mkdir(const char *path) {
+  load_paths();
+  wchar_t *wide = lp_wide(path);
+  int rc = wide ? _wmkdir(wide) : -1;
+  free(wide);
+  return rc;
+}
 // An executable can remain mapped briefly after the process has exited.
 // Retry just the named entry, never enumerate or delete unknown children.
-static int cleanup_entry(const char *path, int directory) {
+static int cleanup_wide(const wchar_t *path, int directory) {
   for (DWORD delay = 1; ; delay *= 2) {
-    if (directory ? RemoveDirectoryA(path) : DeleteFileA(path))
+    if (directory ? RemoveDirectoryW(path) : DeleteFileW(path))
       return 0;
     DWORD error = GetLastError();
     if (delay > 128 ||
@@ -276,10 +296,20 @@ static int cleanup_entry(const char *path, int directory) {
     Sleep(delay);
   }
 }
+static int cleanup_entry(const char *path, int directory) {
+  wchar_t *wide = lp_wide(path);
+  int rc = wide ? cleanup_wide(wide, directory) : -1;
+  free(wide);
+  return rc;
+}
 int64_t larhost_remove(const char *path) { return cleanup_entry(path, 0); }
 int64_t larhost_rmdir(const char *path) { return cleanup_entry(path, 1); }
 int64_t larhost_rename(const char *src, const char *dst) {
-  return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+  wchar_t *from = lp_wide(src), *to = lp_wide(dst);
+  int rc = from && to && MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+  free(from);
+  free(to);
+  return rc;
 }
 #else
 int64_t larhost_windows(void) { return 0; }
@@ -293,7 +323,7 @@ int64_t larhost_remove(const char *path) { return remove(path); }
 // Cache a native object, never a linked executable. The driver queues only
 // backend flags here. The path of the transient IR file is not a cache key.
 static unsigned char *read_blob(const char *path, size_t *size) {
-  FILE *in = fopen(path, "rb");
+  FILE *in = lp_fopen(path, "rb");
   if (!in) return NULL;
   long n = fseek(in, 0, SEEK_END) ? -1 : ftell(in);
   unsigned char *buf = NULL;
@@ -310,9 +340,18 @@ static unsigned char *read_blob(const char *path, size_t *size) {
 }
 
 static int cache_key(const char *input, char path[96], const char *prefix, size_t stage) {
-  struct stat st;
   size_t size;
-  if (!count || stat(argv_buf[0], &st)) return 0;
+  if (!count) return 0;
+#ifdef _WIN32
+  struct _stat64 st;
+  wchar_t *wide = lp_wide(argv_buf[0]);
+  int bad = !wide || _wstat64(wide, &st);
+  free(wide);
+  if (bad) return 0;
+#else
+  struct stat st;
+  if (stat(argv_buf[0], &st)) return 0;
+#endif
   unsigned char *data = read_blob(input, &size), hash[32];
   int ok = data && size && sha256(data, size, hash);
   free(data);
@@ -375,7 +414,7 @@ static int restore_graph(const char *path, const char *ir, const char *stage) {
   }
   if (!files || p + 1 >= length) goto done;
   ++p;
-  FILE *out = fopen(ir, "w+b");
+  FILE *out = lp_fopen(ir, "w+b");
   if (!out) goto done;
   ok = fwrite(buf + p, 1, length - p, out) == length - p;
   if (ok) capture_header(out);
@@ -386,7 +425,7 @@ done:
 }
 
 static void save_graph(const char *path, const char *ir, const char *inputs, const char *stage) {
-  FILE *in = fopen(inputs, "rb");
+  FILE *in = lp_fopen(inputs, "rb");
   if (!in) return;
   unsigned files;
   size_t size = 0, key = strlen(path) + 1, prefix = strlen(stage);
@@ -425,7 +464,7 @@ static void save_graph(const char *path, const char *ir, const char *inputs, con
   if (!sha256(buf + 32, p - 32, buf)) goto done;
   fclose(in);
   in = NULL;
-  FILE *out = fopen(inputs, "wb");
+  FILE *out = lp_fopen(inputs, "wb");
   if (out) {
     int ok = fwrite(buf, 1, p, out) == p;
     if (!fclose(out) && ok) {
@@ -473,7 +512,7 @@ static int transfer_object(const char *from, const char *to, const char *key, in
   int ok = size > skip && sha256(buf + skip, size - skip, identity)
       && sha256(identity, sizeof identity, hash)
       && (save || !memcmp(buf, hash, 32));
-  FILE *out = ok ? fopen(to, "wb") : NULL;
+  FILE *out = ok ? lp_fopen(to, "wb") : NULL;
   if (!out) {
     free(buf);
     return 0;

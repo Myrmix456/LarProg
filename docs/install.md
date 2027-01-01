@@ -20,7 +20,12 @@ python install.py install "/another/version" --backend "/path/to/zig"
 ```
 
 Installation compiles and runs a program using `std.math` in a temporary
-directory before moving the SDK into place. Keep the matching extracted
+directory with the requested installation basename before moving the SDK into
+place. The acceptance test repeats the import at the final location in a
+directory with spaces, Cyrillic and a supplementary Unicode character.
+Windows uses wide filesystem and process APIs in the native driver. For a
+source build keep the C17 seed and its inputs in a path representable by
+the system code page. Windows path length and backend limits still apply. Keep the matching extracted
 archive for verification and removal. `verify` compares the installed files
 with the manifest and checks the local configuration, Python and backend
 executable hashes recorded at installation. It also checks the report and

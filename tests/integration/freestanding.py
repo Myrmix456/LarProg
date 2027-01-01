@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         run(larc, "build", example, "--freestanding", opt, "--emit-ir")
         ir = (work/"freestanding.ll").read_text(encoding="utf8")
         assert ir.startswith("; LarProg freestanding\n") and "define i32 @lp_start()" in ir
-        for symbol in ("@main(", "@lp_mark(", "@lp_reset(", "@lp_set_args(",
+        for symbol in ("@main(", "@lp_mark(", "@lp_reset(", "@lp_set_args(", "@lp_set_process_args(",
                        "@lp_buffer(", "@lp_input(", "@lp_concat(", "@lp_read("):
             assert symbol not in ir, symbol
         inspect_image(program, arm=platform.machine().lower() in ("aarch64", "arm64"))

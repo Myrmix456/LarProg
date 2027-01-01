@@ -97,7 +97,7 @@ task declarations(standalone: bool) -> i64 {
     show "declare ptr @lp_concat(ptr,ptr)";
     show "declare ptr @lp_sub(ptr,i64,i64)";
     show "declare i64 @lp_read()";
-    show "declare void @lp_set_args(i32,ptr)";
+    show "declare void @lp_set_process_args(i32,ptr)";
     give 0;
 }
 
@@ -1027,7 +1027,7 @@ pub task generate(s: []sy::Info, t: mut []ty::Type, c: []mir::Inst, buf: []i64, 
             show "define i32 @lp_start() {";
         } else {
             show "define i32 @main(i32 %argc, ptr %argv) {";
-            show "call void @lp_set_args(i32 %argc, ptr %argv)";
+            show "call void @lp_set_process_args(i32 %argc, ptr %argv)";
             when trace != 0 { show "call void @lp_debug_start(i64 " + num(trace) + ")"; }
         }
         show "%status = call i64 @.f" + num(entry) + "()";

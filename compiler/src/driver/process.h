@@ -46,7 +46,24 @@ static int execute(const char **args) {
     *out++ = 0;
   }
   q[count] = NULL;
+#ifdef LP_UTF8_DRIVER
+  // The self-hosted driver constructs UTF-8 arguments. The seed retains
+  // its original CRT argv convention.
+  wchar_t *program = lp_wide(args[0]);
+  wchar_t **wide = calloc(count + 1, sizeof *wide);
+  size_t converted = 0;
+  if (program && wide) {
+    while (converted < count && (wide[converted] = lp_wide(q[converted])) != NULL)
+      ++converted;
+  }
+  intptr_t status = converted == count
+      ? _wspawnvp(_P_WAIT, program, (const wchar_t *const *)wide) : -1;
+  while (converted) free(wide[--converted]);
+  free(wide);
+  free(program);
+#else
   intptr_t status = _spawnvp(_P_WAIT, args[0], q);
+#endif
   free(buf);
   free(q);
   if (status == -1) {

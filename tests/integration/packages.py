@@ -87,7 +87,7 @@ task main() -> i64 {
 
 with tempfile.TemporaryDirectory(prefix="lar workspace ", dir=".") as scratch:
     root = Path(scratch).resolve()
-    members = root / "my packages"
+    members = root / "my packages 例"
     members.mkdir()
     lib, app, suite = (members / name for name in ("shared", "client", "suite"))
     run(members, "new", lib.name, "--lib")
@@ -99,23 +99,23 @@ use base;
 task main() -> i64 { show base::answer(); give 0; }
 """)
     manifest = root / "Lar.workspace"
-    packages = "package my packages/shared\npackage my packages/client\n"
-    listing = "# explicit test entry\n\ntest my packages/suite\n" + packages
+    packages = "package my packages 例/shared\npackage my packages 例/client\n"
+    listing = "# explicit test entry\n\ntest my packages 例/suite\n" + packages
     for invalid, problem in [
         ("# empty", "empty"),
         ("package ../outside", "invalid"),
-        ("package my packages/../my packages/client", "invalid"),
-        ("test my packages/shared", "binary"),
-        ("package my packages/client\n" + packages, "duplicate"),
+        ("package my packages 例/../my packages 例/client", "invalid"),
+        ("test my packages 例/shared", "binary"),
+        ("package my packages 例/client\n" + packages, "duplicate"),
         ("unknown x", "expected"),
     ]:
-        manifest.write_text(invalid)
+        manifest.write_text(invalid, encoding="utf8")
         assert problem in run(root, "workspace", "check", status=1).stderr
     if sys.platform != "win32":
         (root / "alias").symlink_to(members, target_is_directory=True)
         manifest.write_text("package alias/shared")
         assert "invalid" in run(root, "workspace", "check", status=1).stderr
-    manifest.write_text(packages)
+    manifest.write_text(packages, encoding="utf8")
     assert "no test packages" in run(root, "workspace", "test", status=1).stderr
     manifest.write_bytes(listing.replace("\n", "\r\n").encode())
     run(root, "workspace", "check", "--locked", "--offline")
@@ -128,13 +128,43 @@ task main() -> i64 { show base::answer(); give 0; }
     original = lock.read_bytes()
     lock.write_bytes(b"stale")
     p = run(root, "workspace", "test", status=1)
-    assert not p.stdout and "stale" in p.stderr and "my packages/client" in p.stderr
+    assert not p.stdout and "stale" in p.stderr and "my packages 例/client" in p.stderr
     assert lock.read_bytes() == b"stale"
     lock.unlink()
     assert "missing" in run(root, "workspace", "build", status=1).stderr
     assert not lock.exists()
     lock.write_bytes(original)
     (suite / "src/main.larp").write_text("task main() -> i64 { give 9; }")
-    assert "my packages/suite" in run(root, "workspace", "test", status=1).stderr
+    assert "my packages 例/suite" in run(root, "workspace", "test", status=1).stderr
     for member in (lib, app, suite):
         assert not list(member.glob(".larc-*"))
+
+# A process argument is Unicode, including characters outside the active
+# ANSI code page. Exercise both quoting and UTF-8 filesystem operations.
+with tempfile.TemporaryDirectory(dir=".") as scratch:
+    root = Path(scratch).resolve()
+    src = root / "тест 例.larp"
+    src.write_text("""
+use std.os;
+use std.fs;
+task roundtrip() -> Result[text, text] {
+    bind path = os::arg(0)?;
+    bind data = os::arg(1)?;
+    bind first = fs::write(path, data)?;
+    bind second = fs::append(path, "!")?;
+    when fs::size(path)? != first + second { give Err("size"); }
+    give fs::read_text(path);
+}
+task main() -> i64 {
+    match roundtrip() {
+        Ok(value) { show value; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}
+""")
+    target = root / "данные 🌍.txt"
+    data = '日本語 "quoted" 🌍 \\'
+    for _ in range(2):
+        result = run(root, "run", src, "--incremental", "--", target, data)
+        assert result.stdout == data + "!\n", result
+        assert target.read_bytes() == (data + "!").encode()

@@ -1,6 +1,7 @@
 #include "../compiler/include/utf8.h"
 #include <stdint.h>
 #include <stdio.h>
+#include "../compiler/include/lp_paths.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -71,17 +72,61 @@ static int valid_text(const char *p) {
 
 static int arg_count;
 static char **arguments;
+#ifdef _WIN32
+// The narrow CRT argv may already have replaced characters outside the
+// system code page. Keep decoded process arguments alive for all workers.
+static char **process_args(int argc, char **argv) {
+  if (argc < 2) return argv;
+  const wchar_t *cmd = GetCommandLineW();
+  const wchar_t *p = cmd;
+  while (*p && *p < 128) ++p;
+  if (!*p) return argv;
+  typedef wchar_t **(WINAPI *Parse)(const wchar_t *, int *);
+  HMODULE shell = LoadLibraryExW(L"shell32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!shell) return NULL;
+  Parse parse = (Parse)GetProcAddress(shell, "CommandLineToArgvW");
+  int count = 0;
+  wchar_t **wide = parse ? parse(cmd, &count) : NULL;
+  FreeLibrary(shell);
+  if (!wide) return NULL;
+  char **values = count == argc ? calloc((size_t)argc + 1, sizeof *values) : NULL;
+  if (values) {
+    for (int i = 1; i < argc; ++i) {
+      int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, NULL, 0, NULL, NULL);
+      if (!n) continue;
+      values[i] = malloc((size_t)n);
+      if (values[i] && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1,
+                                           values[i], n, NULL, NULL)) {
+        free(values[i]);
+        values[i] = NULL;
+      }
+    }
+  }
+  LocalFree(wide);
+  return values;
+}
+#endif
+
 void lp_set_args(int argc, char **argv) {
   arg_count = argc > 0 ? argc - 1 : 0;
   arguments = argv;
+}
+
+// Called once by the generated main. Embedders supplying their own UTF-8
+// argument array through lp_set_args must not read the host command line.
+void lp_set_process_args(int argc, char **argv) {
+#ifdef _WIN32
+  argv = process_args(argc, argv);
+#endif
+  lp_set_args(argc, argv);
 }
 int64_t larstd_arg_count(void) { return arg_count; }
 const char *lp_arg(int64_t index, int64_t *status) {
   *status = 1;
   if (index < 0 || index >= arg_count)
     return "";
-  const char *value = arguments[index + 1];
-  if (!valid_text(value)) {
+  const char *value = arguments ? arguments[index + 1] : NULL;
+  if (!value || !valid_text(value)) {
     *status = 2;
     return "";
   }
@@ -91,7 +136,7 @@ const char *lp_arg(int64_t index, int64_t *status) {
 
 const char *lp_read_text(const char *path, int64_t *status) {
   *status = 1;
-  FILE *file = fopen(path, "rb");
+  FILE *file = lp_fopen(path, "rb");
   if (!file)
     return "";
   size_t n = 0, cap = 4096;

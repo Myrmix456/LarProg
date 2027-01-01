@@ -4,6 +4,7 @@
 #include "aio.h"
 #include "../compiler/include/utf8.h"
 #include <stdio.h>
+#include "../compiler/include/lp_paths.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,21 +20,7 @@ static Stream streams[CAPACITY];
 enum { LINE_MAX_BYTES = 1024 * 1024 };
 
 FILE *lp_open_file(const char *path, int64_t mode) {
-#ifdef _WIN32
-  int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-  if (!count)
-    return NULL;
-  wchar_t *wide = malloc((size_t)count * sizeof *wide);
-  if (!wide)
-    return NULL;
-  FILE *file = NULL;
-  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, count))
-    file = _wfopen(wide, mode == 0 ? L"rb" : mode == 1 ? L"wb" : L"ab");
-  free(wide);
-  return file;
-#else
-  return fopen(path, mode == 0 ? "rb" : mode == 1 ? "wb" : "ab");
-#endif
+  return lp_fopen(path, mode == 0 ? "rb" : mode == 1 ? "wb" : "ab");
 }
 
 int64_t larstd_stream_open(const char *path, int64_t mode) {

@@ -130,13 +130,13 @@ void llvm(FILE *out, int entry, bool freestanding) {
           !memcmp(source + ir[i].symbol.pos, "lp_arg", 6))
         args = true;
     if (args)
-      OUT("declare void @lp_set_args(i32, ptr)\n");
+      OUT("declare void @lp_set_process_args(i32, ptr)\n");
     if (freestanding)
       OUT("define i32 @lp_start() {\n");
     else
       OUT("define i32 @main(i32 %%argc, ptr %%argv) {\n");
     if (args)
-      OUT(" call void @lp_set_args(i32 %%argc, ptr %%argv)\n");
+      OUT(" call void @lp_set_process_args(i32 %%argc, ptr %%argv)\n");
     OUT(" %%v = call i64 @.f%d()\n %%r = trunc i64 %%v "
         "to "
         "i32\n ret i32 %%r\n}\n",
