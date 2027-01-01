@@ -163,10 +163,10 @@ enum { INITIAL_BUCKETS = 256 };
 typedef struct {
   Entry **slots;
   size_t capacity, count;
-  Entry *small[INITIAL_BUCKETS];
+  Entry *inline_slots[INITIAL_BUCKETS];
 } Index;
-static Index tasks = {tasks.small, INITIAL_BUCKETS, 0, {NULL}};
-static Index groups = {groups.small, INITIAL_BUCKETS, 0, {NULL}};
+static Index tasks = {tasks.inline_slots, INITIAL_BUCKETS, 0, {NULL}};
+static Index groups = {groups.inline_slots, INITIAL_BUCKETS, 0, {NULL}};
 
 static size_t bucket(int64_t id, size_t capacity) {
   uint64_t key = (uint64_t)id;
@@ -174,7 +174,7 @@ static size_t bucket(int64_t id, size_t capacity) {
 }
 
 static void resize_index(Index *index, size_t capacity) {
-  Entry **slots = capacity == INITIAL_BUCKETS ? index->small : calloc(capacity, sizeof *slots);
+  Entry **slots = capacity == INITIAL_BUCKETS ? index->inline_slots : calloc(capacity, sizeof *slots);
   if (!slots) return; // A larger index is optional. Existing chains remain valid.
   for (size_t i = 0; i < index->capacity; ++i) {
     Entry *entry = index->slots[i];
@@ -187,7 +187,7 @@ static void resize_index(Index *index, size_t capacity) {
       entry = next;
     }
   }
-  if (index->slots != index->small) free(index->slots);
+  if (index->slots != index->inline_slots) free(index->slots);
   index->slots = slots;
   index->capacity = capacity;
 }
