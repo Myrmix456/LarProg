@@ -1,5 +1,6 @@
 """Lightweight jobs, bounded channels and lifetime boundaries."""
 from pathlib import Path
+import os
 import subprocess as sp
 import sys
 import tempfile
@@ -11,10 +12,14 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
     work = Path(scratch).resolve()
     src = work / "pool.larp"
 
+    # Several blocking protocol tests intentionally occupy all four workers.
+    # Keep them independent of the user's chosen limit.
+    full_pool = dict(os.environ, LARPROG_WORKERS="4")
+
     def run(code, expected, mode="larprog"):
         src.write_text(code, encoding="utf8")
         p = sp.run([larc, "run", src, "--compiler=" + mode, "-O2"],
-                   cwd=work, text=True, capture_output=True, timeout=90)
+                   cwd=work, env=full_pool, text=True, capture_output=True, timeout=90)
         assert not p.returncode and p.stdout.strip() == expected, p
 
     def reject(code, error, mode="larprog"):
@@ -458,24 +463,31 @@ task test() -> Result[i64, text] {
     when async::finish(external)? != 0 { give Err("external child leaked"); }
     bind gate = sync::semaphore(0, 3)?;
     bind waiting = async::group()?;
-    bind a = async::spawn_in(hold, gate.id, waiting)?;
-    bind b = async::spawn_in(hold, gate.id, waiting)?;
-    cycle sync::waiting(gate)? != 2 {}
-    vary i = 0;
-    cycle i < 64 {
-        bind job = async::spawn(parent, 0)?;
-        when async::await(job)? != 42 { give Err("steal failed"); }
-        i <- i + 1;
+    bind capacity = read();
+    vary held = 0;
+    cycle held < capacity - 2 {
+        bind blocked = async::spawn_in(hold, gate.id, waiting)?;
+        held <- held + 1;
     }
-    bind c = async::spawn_in(hold, gate.id, waiting)?;
-    cycle sync::waiting(gate)? != 3 {}
+    cycle sync::waiting(gate)? != held {}
+    vary i = 0;
+    when capacity > 1 {
+        cycle i < 64 {
+            bind job = async::spawn(parent, 0)?;
+            when async::await(job)? != 42 { give Err("steal failed"); }
+            i <- i + 1;
+        }
+        bind last = async::spawn_in(hold, gate.id, waiting)?;
+        held <- held + 1;
+        cycle sync::waiting(gate)? != held {}
+    }
     cycle i < 128 {
         bind job = async::spawn(parent, 1)?;
         when async::await(job)? != 42 { give Err("saturated pool"); }
         i <- i + 1;
     }
     bind closed = sync::shutdown(gate)?;
-    when async::finish(waiting)? != 3 { give Err("lost waiting tasks"); }
+    when async::finish(waiting)? != held { give Err("lost waiting tasks"); }
     give Ok(i);
 }
 task main() -> i64 {
@@ -483,7 +495,19 @@ task main() -> i64 {
 }
 """
     for mode in ("c", "larprog"):
-        run(forks, "128", mode)
+        src.write_text(forks, encoding="utf8")
+        sp.run([larc, "build", src, "--compiler=" + mode, "-O2"],
+               cwd=work, timeout=90, check=True)
+        for setting, capacity in ((None, 4), ("1", 1), ("2", 2), ("3", 3), ("4", 4),
+                                  ("0", 4), ("5", 4), ("1x", 4), ("", 4)):
+            env = os.environ.copy()
+            if setting is None:
+                env.pop("LARPROG_WORKERS", None)
+            else:
+                env["LARPROG_WORKERS"] = setting
+            result = sp.run([src.with_suffix(larc.suffix)], cwd=work, env=env,
+                            input=f"{capacity}\n", capture_output=True, text=True, timeout=30)
+            assert (result.returncode, result.stdout, result.stderr) == (0, "128\n", ""), (mode, setting, result)
         reject("task fork_in(n: i64) -> i64 { give n; } task f(x: i64) -> i64 { give x; } "
                "task main() -> i64 { give fork_in(f); }", "E302", mode)
         for worker in ("123", "bad"):
@@ -561,7 +585,7 @@ task main() -> i64 {
     # All four workers can have populated deques simultaneously. Consume
     # every result in reverse order, across many registry generations.
     nested = root / "benchmarks/fork_join.larp"
-    result = sp.run([larc, "run", nested, "-O3"], cwd=work, input="2000\n",
+    result = sp.run([larc, "run", nested, "-O3"], cwd=work, env=full_pool, input="2000\n",
                     text=True, capture_output=True, timeout=120)
     assert (result.returncode, result.stdout, result.stderr) == (0, "2000\n", ""), result
 

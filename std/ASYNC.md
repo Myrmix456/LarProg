@@ -1,10 +1,28 @@
 # Futures and channels
 
-Use `async::spawn(worker, n)?` to queue a small computation on a pool of four
-workers. Pass a named task with signature `(i64) -> i64`. A nested `spawn`
+Use `async::spawn(worker, n)?` to queue a small computation. Pass a named
+task with signature `(i64) -> i64`. A nested `spawn`
 or `spawn_in` executes inline. Use `fork_in` to queue a child for parallel
 execution. Each job has a separate mutex owner identity. Always collect
 the result once.
+
+The pool starts with no threads. Its first submission starts one worker.
+Each subsequent submission can add one worker when the existing workers
+are busy or needed by queued jobs. Workers remain available for reuse
+until the process exits. Sequential submissions with an await between
+them normally use one worker. The default maximum is four.
+
+Set `LARPROG_WORKERS` before starting the process to limit the pool on
+smaller devices. Use a single digit from `1` through `4`. Missing or
+invalid settings use the default. The runtime reads the setting once,
+when the first pool task is submitted. The setting does not affect
+dedicated threads or the file and HTTP pools.
+
+With one worker, a parent awaiting its queued child can run it directly.
+If a parent instead blocks on a channel waiting for a message from that
+child, there is no second worker to send it. Choose a limit that leaves
+enough workers for your blocking protocols. Operating system resource
+limits can also prevent the pool from reaching its configured maximum.
 
 The runtime rejects a `thread::join` or `async::await` that would close a
 cycle of synchronous waits. This includes mixed chains of dedicated threads

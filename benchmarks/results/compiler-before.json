@@ -1,0 +1,288 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "size": 3000,
+  "runs": 5,
+  "checker_sha256": "4ed4d7fde76ee432060c68227339ca2966ccff1f3d408ad2c40815dc8ea7e1e2",
+  "cases": {
+    "tiny-check": {
+      "sha256": "f1b2f662800122bed0ff255693df89c4487fbdcf453d3524a42d4ec20c3d9c04",
+      "samples": [
+        {
+          "wall_ms": 23.0657,
+          "cpu_ms": 15.625,
+          "peak_bytes": 10252288
+        },
+        {
+          "wall_ms": 12.3367,
+          "cpu_ms": 15.625,
+          "peak_bytes": 10260480
+        },
+        {
+          "wall_ms": 12.7913,
+          "cpu_ms": 15.625,
+          "peak_bytes": 10260480
+        },
+        {
+          "wall_ms": 12.0436,
+          "cpu_ms": 15.625,
+          "peak_bytes": 10260480
+        },
+        {
+          "wall_ms": 12.141,
+          "cpu_ms": 15.625,
+          "peak_bytes": 10256384
+        }
+      ],
+      "median": {
+        "wall_ms": 12.3367,
+        "cpu_ms": 15.625,
+        "peak_bytes": 10260480
+      }
+    },
+    "tiny-llvm": {
+      "sha256": "67b8354823aef71f283295434ba60f0962810cc6715e880cb3ff4be9c1a2c6d9",
+      "samples": [
+        {
+          "wall_ms": 17.8865,
+          "cpu_ms": 15.625,
+          "peak_bytes": 10334208
+        },
+        {
+          "wall_ms": 13.7487,
+          "cpu_ms": 0.0,
+          "peak_bytes": 10334208
+        },
+        {
+          "wall_ms": 14.4104,
+          "cpu_ms": 0.0,
+          "peak_bytes": 10334208
+        },
+        {
+          "wall_ms": 12.2941,
+          "cpu_ms": 0.0,
+          "peak_bytes": 10338304
+        },
+        {
+          "wall_ms": 13.8052,
+          "cpu_ms": 0.0,
+          "peak_bytes": 10338304
+        }
+      ],
+      "median": {
+        "wall_ms": 13.8052,
+        "cpu_ms": 0.0,
+        "peak_bytes": 10334208
+      }
+    },
+    "tasks-check": {
+      "sha256": "f09e358249e09443cf227075e12677fd41b47a3dcc6fe5685487389924a14f06",
+      "samples": [
+        {
+          "wall_ms": 211.6003,
+          "cpu_ms": 203.125,
+          "peak_bytes": 24154112
+        },
+        {
+          "wall_ms": 227.5801,
+          "cpu_ms": 218.75,
+          "peak_bytes": 24096768
+        },
+        {
+          "wall_ms": 215.575,
+          "cpu_ms": 203.125,
+          "peak_bytes": 24141824
+        },
+        {
+          "wall_ms": 213.7342,
+          "cpu_ms": 203.125,
+          "peak_bytes": 24088576
+        },
+        {
+          "wall_ms": 184.7058,
+          "cpu_ms": 156.25,
+          "peak_bytes": 24092672
+        }
+      ],
+      "median": {
+        "wall_ms": 213.7342,
+        "cpu_ms": 203.125,
+        "peak_bytes": 24096768
+      }
+    },
+    "tasks-llvm": {
+      "sha256": "e35bedaa78cbe050a385418009d06e49e569050ed37685aad42adb59adb2c093",
+      "samples": [
+        {
+          "wall_ms": 279.8821,
+          "cpu_ms": 281.25,
+          "peak_bytes": 33529856
+        },
+        {
+          "wall_ms": 308.4056,
+          "cpu_ms": 265.625,
+          "peak_bytes": 33529856
+        },
+        {
+          "wall_ms": 287.9447,
+          "cpu_ms": 281.25,
+          "peak_bytes": 33554432
+        },
+        {
+          "wall_ms": 271.261,
+          "cpu_ms": 265.625,
+          "peak_bytes": 33542144
+        },
+        {
+          "wall_ms": 300.7158,
+          "cpu_ms": 296.875,
+          "peak_bytes": 33533952
+        }
+      ],
+      "median": {
+        "wall_ms": 287.9447,
+        "cpu_ms": 281.25,
+        "peak_bytes": 33533952
+      }
+    },
+    "types-check": {
+      "sha256": "2c55432724cf376df0b2737d81ab0cb01ca6c96a4a309dab18ffaae6c127fbfb",
+      "samples": [
+        {
+          "wall_ms": 447.5131,
+          "cpu_ms": 437.5,
+          "peak_bytes": 64557056
+        },
+        {
+          "wall_ms": 449.3971,
+          "cpu_ms": 437.5,
+          "peak_bytes": 64577536
+        },
+        {
+          "wall_ms": 476.5061,
+          "cpu_ms": 468.75,
+          "peak_bytes": 64544768
+        },
+        {
+          "wall_ms": 437.7623,
+          "cpu_ms": 421.875,
+          "peak_bytes": 64643072
+        },
+        {
+          "wall_ms": 475.6761,
+          "cpu_ms": 468.75,
+          "peak_bytes": 64602112
+        }
+      ],
+      "median": {
+        "wall_ms": 449.3971,
+        "cpu_ms": 437.5,
+        "peak_bytes": 64577536
+      }
+    },
+    "types-llvm": {
+      "sha256": "e7621207f30f5433335dea5953cc9e53d44944c5cedbc49603bb18271acfabe7",
+      "samples": [
+        {
+          "wall_ms": 661.6345,
+          "cpu_ms": 640.625,
+          "peak_bytes": 70823936
+        },
+        {
+          "wall_ms": 643.2027,
+          "cpu_ms": 625.0,
+          "peak_bytes": 70840320
+        },
+        {
+          "wall_ms": 736.0825,
+          "cpu_ms": 734.375,
+          "peak_bytes": 70787072
+        },
+        {
+          "wall_ms": 683.7314,
+          "cpu_ms": 656.25,
+          "peak_bytes": 70803456
+        },
+        {
+          "wall_ms": 835.4624,
+          "cpu_ms": 796.875,
+          "peak_bytes": 70815744
+        }
+      ],
+      "median": {
+        "wall_ms": 683.7314,
+        "cpu_ms": 656.25,
+        "peak_bytes": 70815744
+      }
+    },
+    "bootstrap-check": {
+      "sha256": "dfb57ccdb44cc79e37934d9e70ec67190514ebb58c2cc9cd72ff881be9900545",
+      "samples": [
+        {
+          "wall_ms": 169.2755,
+          "cpu_ms": 171.875,
+          "peak_bytes": 63348736
+        },
+        {
+          "wall_ms": 202.5985,
+          "cpu_ms": 187.5,
+          "peak_bytes": 63373312
+        },
+        {
+          "wall_ms": 192.0199,
+          "cpu_ms": 171.875,
+          "peak_bytes": 63258624
+        },
+        {
+          "wall_ms": 223.0364,
+          "cpu_ms": 234.375,
+          "peak_bytes": 63320064
+        },
+        {
+          "wall_ms": 197.3175,
+          "cpu_ms": 171.875,
+          "peak_bytes": 63266816
+        }
+      ],
+      "median": {
+        "wall_ms": 197.3175,
+        "cpu_ms": 171.875,
+        "peak_bytes": 63320064
+      }
+    },
+    "bootstrap-llvm": {
+      "sha256": "29edd79976fc3c55daf2ca55d07674026094f79e0965aa3c294cfbc26c71ea47",
+      "samples": [
+        {
+          "wall_ms": 614.0626,
+          "cpu_ms": 609.375,
+          "peak_bytes": 64671744
+        },
+        {
+          "wall_ms": 396.4244,
+          "cpu_ms": 390.625,
+          "peak_bytes": 64643072
+        },
+        {
+          "wall_ms": 472.5157,
+          "cpu_ms": 468.75,
+          "peak_bytes": 64614400
+        },
+        {
+          "wall_ms": 554.9439,
+          "cpu_ms": 546.875,
+          "peak_bytes": 64614400
+        },
+        {
+          "wall_ms": 599.1202,
+          "cpu_ms": 562.5,
+          "peak_bytes": 64622592
+        }
+      ],
+      "median": {
+        "wall_ms": 554.9439,
+        "cpu_ms": 546.875,
+        "peak_bytes": 64622592
+      }
+    }
+  }
+}

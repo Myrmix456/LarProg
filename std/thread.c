@@ -184,19 +184,28 @@ struct Group {
   Group *next;
 };
 static Group *groups[TASK_BUCKETS];
-static int workers;
+// Registry lock protects all pool accounting. Newly started workers count as
+// available before they enter the scheduler. Inline calls borrow their caller.
+static unsigned workers, busy, worker_limit;
+static size_t queued;
 void *lp_mark(void);
 int64_t lp_task_id(void);
 void lp_set_task_id(int64_t id);
 
 #ifdef _WIN32
 static CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
+static CONDITION_VARIABLE work_ready = CONDITION_VARIABLE_INIT;
 static void wake(void) { WakeAllConditionVariable(&changed); }
 static void wait_task(void) { SleepConditionVariableSRW(&changed, &registry, INFINITE, 0); }
+static void signal_work(void) { WakeConditionVariable(&work_ready); }
+static void wait_work(void) { SleepConditionVariableSRW(&work_ready, &registry, INFINITE, 0); }
 #else
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t work_ready = PTHREAD_COND_INITIALIZER;
 static void wake(void) { pthread_cond_broadcast(&changed); }
 static void wait_task(void) { pthread_cond_wait(&changed, &registry); }
+static void signal_work(void) { pthread_cond_signal(&work_ready); }
+static void wait_work(void) { pthread_cond_wait(&work_ready, &registry); }
 #endif
 
 static void execute_task(Task *t, int inherit) {
@@ -215,6 +224,7 @@ static void execute_task(Task *t, int inherit) {
   enter();
   caller = outer_caller;
   end_wait();
+  if (!outer_task) --busy;
   t->done = 1;
   wake();
   leave();
@@ -230,6 +240,7 @@ static void unlink_task(Task *t) {
   else q->last = t->prev;
   t->next = t->prev = NULL;
   t->queue = NULL;
+  --queued;
 }
 
 static void enqueue(Queue *q, Task *t) {
@@ -238,6 +249,7 @@ static void enqueue(Queue *q, Task *t) {
   if (q->last) q->last->next = t;
   else q->first = t;
   q->last = t;
+  ++queued;
 }
 
 // Prefer depth-first execution for locality. Periodically take the oldest
@@ -269,23 +281,31 @@ static void *schedule_loop(void *owner)
   for (;;) {
     enter();
     Task *t;
-    while (!(t = take_work(&cursor, &burst))) wait_task();
+    while (!(t = take_work(&cursor, &burst))) wait_work();
     unlink_task(t);
+    ++busy;
     leave();
     execute_task(t, 0);
   }
   return 0;
 }
 
-static int start_workers(void) {
-  while (workers < POOL) {
+// Grow by at most one thread per submission. Count queued work as well as
+// occupied workers, since several submissions can precede the first dequeue.
+static int ensure_worker(void) {
+  if (!worker_limit) {
+    const char *value = getenv("LARPROG_WORKERS");
+    worker_limit = value && value[0] >= '1' && value[0] <= '0' + POOL && !value[1]
+                     ? (unsigned)(value[0] - '0') : POOL;
+  }
+  if (workers < worker_limit && queued >= workers - busy) {
 #ifdef _WIN32
     HANDLE h = (HANDLE)_beginthreadex(NULL, 0, schedule_loop, &queues[workers], 0, NULL);
-    if (!h) break;
+    if (!h) return workers != 0;
     CloseHandle(h);
 #else
     pthread_t thread;
-    if (pthread_create(&thread, NULL, schedule_loop, &queues[workers])) break;
+    if (pthread_create(&thread, NULL, schedule_loop, &queues[workers])) return workers != 0;
     pthread_detach(thread);
 #endif
     ++workers;
@@ -328,7 +348,7 @@ static int64_t schedule(int64_t fn, int64_t argument, int64_t group, int forked)
   enter();
   Group *g = group ? *group_slot(group) : NULL;
   int64_t id = group && (!g || g->sealed) ? 0 : -next_id();
-  if (!id || !start_workers()) {
+  if (!id || ((!running || forked) && !ensure_worker())) {
     leave();
     free(t);
     return 0;
@@ -349,7 +369,9 @@ static int64_t schedule(int64_t fn, int64_t argument, int64_t group, int forked)
     execute_task(t, 1);
   } else {
     enqueue(local_queue ? local_queue : &queues[POOL], t);
-    wake();
+    // Completion waiters cannot make progress until a task finishes. Wake
+    // just one idle worker instead of broadcasting to the entire registry.
+    if (workers > busy) signal_work();
     leave();
   }
   return id;

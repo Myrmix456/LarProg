@@ -106,7 +106,7 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     when dump >= 2 { bind indexed = symbols::references(table[:], units, dump == 3); }
     stamp <- profiler::step(stamp, "semantic");
     vary pool = heap[types::Type](len(nodes) * 8 + 16);
-    vary strings = heap(len(data) + constants::Extra);
+    vary strings = heap(constants::capacity(len(data), t));
     bind decoded = constants::decode(data, t, edit(strings));
     bind type_count = types::check(edit(table), edit(pool), edit(strings))?;
     stamp <- profiler::step(stamp, "types_constants");
@@ -133,52 +133,71 @@ task analyze(nodes: []ast::Node, t: []lexer::Token, data: []i64, units: []module
     vary cursor = 1;
     cycle cursor < len(table) {
         when table[cursor].kind == "call" {
-            when table[table[cursor].child].kind == "types" { specialize <- true; }
+            when table[cursor].type_args != 0 {
+                when table[table[cursor].ref].kind == "task" { specialize <- true; break; }
+            }
         }
         cursor <- cursor + 1;
     }
     when !ir { when !specialize { when !standalone { when !pretty { show count; } give Ok(0); } } }
-    vary code = heap[mir::Inst](len(nodes) * 8 + 512, mir::empty());
-    bind rows = lower::generate(table[:], edit(pool), edit(code))?;
-    when standalone { bind valid = freestanding(table[:], code[:rows + 1])?; }
-    stamp <- profiler::step(stamp, "mir");
-    when backend {
-        when object {
-            vary found = false;
-            vary i = 1;
-            cycle i <= rows {
-                when code[i].op == "export" { found <- true; }
-                i <- i + 1;
+    // Most graphs emit fewer than two rows per AST node. Retain the
+    // previous maximum for specialization-heavy programs. No IR escapes
+    // until lowering succeeds, and type IDs survive each retry.
+    bind maximum = len(nodes) * 8 + 512;
+    vary capacity = len(nodes) * 2 + 128;
+    cycle capacity <= maximum {
+        vary code = heap[mir::Inst](capacity, mir::empty());
+        vary rows = 0;
+        match lower::generate(table[:], edit(pool), edit(code)) {
+            Err(issue) {
+                when issue.code != 204 { give Err(issue); }
+                when capacity == maximum { give Err(issue); }
+                capacity <- capacity * 2;
+                continue;
             }
-            when !found { give Err(lexer::issue(386, 0)); }
+            Ok(total) { rows <- total; }
         }
-        when standalone { show "; LarProg freestanding"; }
-        else { bind info = header(units, dir); }
-        vary main_id = 0;
-        when !library { main_id <- symbols::find(table[:], units[1].root, "main"); }
-        vary simd_root = 0;
-        vary unit = 1;
-        cycle unit < len(units) {
-            when units[unit].path == dir + "/simd.larp" { simd_root <- units[unit].root; }
-            unit <- unit + 1;
+        when standalone { bind valid = freestanding(table[:], code[:rows + 1])?; }
+        stamp <- profiler::step(stamp, "mir");
+        when backend {
+            when object {
+                vary found = false;
+                vary i = 1;
+                cycle i <= rows {
+                    when code[i].op == "export" { found <- true; }
+                    i <- i + 1;
+                }
+                when !found { give Err(lexer::issue(386, 0)); }
+            }
+            when standalone { show "; LarProg freestanding"; }
+            else { bind info = header(units, dir); }
+            vary main_id = 0;
+            when !library { main_id <- symbols::find(table[:], units[1].root, "main"); }
+            vary simd_root = 0;
+            vary unit = 1;
+            cycle unit < len(units) {
+                when units[unit].path == dir + "/simd.larp" { simd_root <- units[unit].root; }
+                unit <- unit + 1;
+            }
+            vary source_size = 0;
+            when trace != 0 { source_size <- bytes(units[1].contents); }
+            vary lines = heap(source_size);
+            vary offset = 0;
+            vary row = 1;
+            cycle offset < source_size {
+                lines[offset] <- row;
+                when data[offset] == 10 { row <- row + 1; }
+                offset <- offset + 1;
+            }
+            bind emitted = llvm::generate(table[:], edit(pool), code[:rows + 1], strings[:], main_id, standalone, simd_root, vectorize, target, lines[:], trace);
+            stamp <- profiler::step(stamp, "llvm_ir");
+            give Ok(emitted);
         }
-        vary source_size = 0;
-        when trace != 0 { source_size <- bytes(units[1].contents); }
-        vary lines = heap(source_size);
-        vary offset = 0;
-        vary row = 1;
-        cycle offset < source_size {
-            lines[offset] <- row;
-            when data[offset] == 10 { row <- row + 1; }
-            offset <- offset + 1;
-        }
-        bind emitted = llvm::generate(table[:], edit(pool), code[:rows + 1], strings[:], main_id, standalone, simd_root, vectorize, target, lines[:], trace);
-        stamp <- profiler::step(stamp, "llvm_ir");
-        give Ok(emitted);
+        when ir { give Ok(mir::dump(code[:rows + 1])); }
+        when !pretty { show count; }
+        give Ok(0);
     }
-    when ir { give Ok(mir::dump(code[:rows + 1])); }
-    when !pretty { show count; }
-    give Ok(0);
+    give Err(lexer::issue(204, 0));
 }
 
 // A miss hands the driver the exact inputs used for code generation.
@@ -274,10 +293,10 @@ task run() -> Result[i64, text] {
         when library { give Err("--fmt only parses source"); }
     }
     bind started = profiler::start(profiling);
-    vary budget = modules::initial();
+    vary budget = modules::initial(entry);
     cycle budget.files > 0 {
         vary units = heap[modules::Unit](budget.files + 1, modules::empty());
-        vary nodes = heap[ast::Node](3 * budget.tokens + 1, ast::empty());
+        vary nodes = heap[ast::Node](budget.nodes + 1, ast::empty());
         vary tokens = heap[lexer::Token](budget.tokens);
         vary data = heap(budget.bytes_used);
         match modules::load(entry, dir, edit(units), edit(nodes), edit(tokens), edit(data)) {

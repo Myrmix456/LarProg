@@ -20,7 +20,20 @@ pub record Error { path: text; code: i64; pos: i64; }
 // The C seed cannot resize a live owner. Retry the load in fresh, scoped
 // arenas only when a capacity runs out. Syntax errors never trigger retries.
 // Bound growth before multiplication, including the per-token node budget.
-pub task initial() -> Size { give Size(32, 262144, 32768, 0); }
+pub task initial(entry: text) -> Size {
+    // A size hint is optional. Only load() decides whether a file is valid.
+    vary capacity = 4096;
+    match fs::size(entry) {
+        Ok(n) {
+            cycle capacity <= n {
+                when capacity >= 524288 { break; }
+                capacity <- capacity * 2;
+            }
+        }
+        Err(msg) {}
+    }
+    give Size(32, capacity, capacity / 4, capacity / 4);
+}
 
 pub task expand(current: Size, issue: Error) -> Size {
     vary next = current;
@@ -32,12 +45,27 @@ pub task expand(current: Size, issue: Error) -> Size {
             when current.bytes_used < 67108864 {
                 next.bytes_used <- current.bytes_used * 2;
                 cycle next.bytes_used < issue.pos { next.bytes_used <- next.bytes_used * 2; }
+                when next.bytes_used <= 524288 {
+                    when next.tokens < next.bytes_used / 4 { next.tokens <- next.bytes_used / 4; }
+                    when next.nodes < next.tokens { next.nodes <- next.tokens; }
+                }
                 give next;
             }
         }
     }
+    when issue.code == 204 {
+        // AST construction validates its size before touching the destination.
+        when current.nodes < current.tokens * 3 {
+            next.nodes <- current.tokens * 3;
+            give next;
+        }
+    }
     when issue.code == 105 {
-        when current.tokens < 4194304 { next.tokens <- current.tokens * 2; give next; }
+        when current.tokens < 4194304 {
+            next.tokens <- current.tokens * 2;
+            when next.nodes < next.tokens { next.nodes <- next.tokens; }
+            give next;
+        }
     }
     give Size(0, 0, 0, 0);
 }
@@ -123,7 +151,8 @@ task append_file(s: text, used: Size, data: mut []i64, tokens: mut []lexer::Toke
     bind start = used.bytes_used;
     bind end = start + bytes(s);
     bind written = source::unpack(s, edit(data[start:end]));
-    vary strings = heap(written);
+    // Decode once, after relocation, in constants::decode.
+    vary strings = heap(0);
     bind at = used.tokens;
     bind count = lexer::scan(data[start:end], edit(tokens[at:]), edit(strings))?;
     bind stop = at + count + 1;

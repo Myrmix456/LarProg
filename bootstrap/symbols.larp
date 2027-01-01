@@ -25,14 +25,15 @@ pub record Info {
     raw: bool;
     stops: bool;
     worker_call: bool;
-    number: i64;
     known: bool;
+    number: i64;
+    global_slot: i64;
     ty: i64;
     type_args: i64;
 }
 
 pub task empty() -> Info {
-    give Info("", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, false, 0, false, 0, 0);
+    give Info("", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, false, false, 0, 0, 0, 0);
 }
 
 pub task problem(s: []Info, i: i64, code: i64) -> lexer::Issue {
@@ -69,13 +70,47 @@ pub task local(k: text) -> bool {
     give either(k, "parameter", "payload");
 }
 
-pub task find(s: []Info, scope: i64, name: text) -> i64 {
+// Module subtrees occupy disjoint postorder intervals. Use one slot per
+// node, keeping the declaration list for ordered traversal. The root
+// itself is never declared, so a failed probe always finds an empty slot.
+task module_slot(s: []Info, scope: i64, name: text) -> i64 {
+    bind first = s[scope].base;
+    bind capacity = scope - first + 1;
+    when capacity < 128 { give 0; }
+    when s[scope].kind != "module" { give 0; }
+    // Text indexing may walk from the start. Sample both ends of long
+    // identifiers so hashing remains linear even without a text cache.
+    bind n = len(name);
+    vary hash = n;
+    vary i = 0;
+    cycle i < n {
+        hash <- (hash * 131 + name[i]) % 2147483647;
+        i <- i + 1;
+        when i == 8 { when n > 16 { i <- n - 8; } }
+    }
+    vary slot = first + hash % capacity;
+    cycle s[slot].global_slot != 0 {
+        when s[s[slot].global_slot].word == name { give slot; }
+        slot <- slot + 1;
+        when slot > scope { slot <- first; }
+    }
+    give slot;
+}
+
+task find_in_list(s: []Info, scope: i64, name: text) -> i64 {
     vary d = s[scope].head;
     cycle d != 0 {
         when s[d].word == name { give d; }
         d <- s[d].prev;
     }
     give 0;
+}
+
+pub task find(s: []Info, scope: i64, name: text) -> i64 {
+    when s[scope].head == 0 { give 0; }
+    bind slot = module_slot(s, scope, name);
+    when slot != 0 { give s[slot].global_slot; }
+    give find_in_list(s, scope, name);
 }
 
 pub task builtin(name: text) -> bool {
@@ -112,7 +147,10 @@ task declare(s: mut []Info, i: i64) -> Result[i64, lexer::Issue] {
             when name == "_" { give Err(lexer::issue(351, pos)); }
         }
     }
-    bind older = find(s[:], scope, name);
+    bind slot = module_slot(s[:], scope, name);
+    vary older = 0;
+    when slot != 0 { older <- s[slot].global_slot; }
+    else { older <- find_in_list(s[:], scope, name); }
     when older != 0 {
         when k == "generic" { give Err(lexer::issue(339, pos)); }
         when k == "member" {
@@ -132,6 +170,7 @@ task declare(s: mut []Info, i: i64) -> Result[i64, lexer::Issue] {
             p <- s[p].scope;
         }
     }
+    when slot != 0 { s[slot].global_slot <- i; }
     s[i].prev <- s[scope].head;
     s[scope].head <- i;
     give Ok(1);

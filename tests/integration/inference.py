@@ -19,6 +19,7 @@ task first[T](xs: []T) -> T { give xs[0]; }
 task later[T](x: T) -> i64 { show x; give 0; }
 task opaque[T](p: *void, x: T) -> T { give x; }
 task unknown[T](x: i64) -> i64 { give x; }
+task bad[T](x: T) -> i64 { give x; }
 """
 with tempfile.TemporaryDirectory(dir=".") as scratch:
     work = Path(scratch).resolve()
@@ -44,6 +45,7 @@ task main() -> i64 {
         assert (p.returncode, p.stdout.splitlines(), p.stderr) == (
             0, ["1", "1", "point", "text", "7", "ok", "12", "9", "3", "done"], ""), p
     for body, code in [
+        ('show bad(true);', 301),
         ('show same(1, "x");', 437),
         ('show unknown(1);', 437),
         ('show name(1);', 426),
@@ -54,3 +56,13 @@ task main() -> i64 {
         src.write_text(defs + "task main() -> i64 { " + body + " give 0; }")
         p = sp.run([driver, "check", src], cwd=work, capture_output=True, text=True, timeout=30)
         assert p.returncode == 1 and f"E{code}" in p.stderr, (body, p)
+
+    # Twelve concrete bodies exceed both initial MIR capacities. Deliberate
+    # collisions share the first and last eight characters of every name.
+    names = [f"TestType{i:02}LongName" for i in range(12)]
+    src.write_text("task sum[T](x:T)->i64 { vary a=0;" + "a <- a + 1;" * 40 + "give a;}" +
+                   "".join(f"record {name} {{ x:i64; }}" for name in names) +
+                   "task main()->i64 {" + "".join(f"show sum({name}(1));" for name in names) +
+                   "give 0;}")
+    p = sp.run([driver, "run", src, "-O0"], cwd=work, text=True, capture_output=True, timeout=90)
+    assert (p.returncode, p.stdout.splitlines(), p.stderr) == (0, ["40"] * len(names), ""), p

@@ -143,7 +143,7 @@ task quoted(src: []i64, start: i64, strings: mut []i64) -> Result[i64, Issue] {
     cycle i < len(src) {
         vary c = src[i];
         when c == 34 {
-            strings[dest] <- 0;
+            when len(strings) != 0 { strings[dest] <- 0; }
             give Ok(i + 1);
         }
         when c == 10 { give Err(issue(103, start)); }
@@ -154,7 +154,7 @@ task quoted(src: []i64, start: i64, strings: mut []i64) -> Result[i64, Issue] {
             when c == 0 { give Err(issue(106, start)); }
             i <- i + 1;
         }
-        strings[dest] <- c;
+        when len(strings) != 0 { strings[dest] <- c; }
         dest <- dest + 1;
     }
     give Err(issue(103, start));
@@ -220,8 +220,11 @@ task next_token(src: []i64, start: i64, strings: mut []i64) -> Result[Token, Iss
 }
 
 // src comes from source::unpack. Reserve a final slot for End.
+// An empty output validates escapes without storing decoded literals.
 pub task scan(src: []i64, tokens: mut []Token, strings: mut []i64) -> Result[i64, Issue] {
-    when len(strings) < len(src) { give Err(issue(101, 0)); }
+    when len(strings) != 0 {
+        when len(strings) < len(src) { give Err(issue(101, 0)); }
+    }
     vary i = skip(src, 0);
     vary count = 0;
     cycle i < len(src) {

@@ -30,7 +30,7 @@ pub const Lease = 20;
 
 // strings marks region references requiring initialization. contains_fn
 // tracks indirect calls that can retain new region data in a captured cell.
-pub record Type { tag: i64; a: i64; b: i64; width: i64; strings: bool; alignment: i64; contains_fn: bool; }
+pub record Type { tag: i64; a: i64; b: i64; width: i64; strings: bool; alignment: i64; contains_fn: bool; head: i64; link: i64; }
 
 // Limit expansion of shared subtrees, e.g. Pair[T,T] nested many times.
 task describe(s: []sy::Info, t: []Type, id: i64, budget: i64) -> text {
@@ -78,17 +78,48 @@ task mismatch(s: []sy::Info, t: []Type, pos: i64, expected: i64, actual: i64) ->
     give lexer::mismatch(pos, describe(s, t, expected, 128), describe(s, t, actual, 128));
 }
 
+// Keep IDs in discovery order. Bucket heads share the populated prefix
+// of the arena so a small set of types never touches its full capacity.
+// Slot zero holds the bucket count. IDs and bucket indices are one-based.
+task bucket(tag: i64, a: i64, b: i64, size: i64) -> i64 {
+    give 1 + (((tag * 65537) ^ (a * 1000003) ^ (b * 9176)) & (size - 1));
+}
+
 task intern(t: mut []Type, tag: i64, a: i64, b: i64) -> i64 {
-    vary i = numeric::Char + 1;
-    cycle i <= t[0].a {
+    vary size = t[0].head;
+    bind used = t[0].a;
+    when used >= size {
+        when size * 2 < len(t) {
+            size <- size * 2;
+            t[0].head <- size;
+            vary j = 1;
+            cycle j <= size { t[j].head <- 0; j <- j + 1; }
+            j <- numeric::Char + 1;
+            cycle j <= used {
+                bind h = bucket(t[j].tag, t[j].a, t[j].b, size);
+                t[j].link <- t[h].head;
+                t[h].head <- j;
+                j <- j + 1;
+            }
+        }
+    }
+    bind h = bucket(tag, a, b, size);
+    vary i = t[h].head;
+    cycle i != 0 {
         when t[i].tag == tag {
             when t[i].a == a { when t[i].b == b { give i; } }
         }
-        i <- i + 1;
+        i <- t[i].link;
     }
+    i <- used + 1;
     when i >= len(t) { t[0].b <- 1; give 0; }
-    t[i] <- Type(tag, a, b, 0, false, 8, false);
-    when tag == Callable { t[i] <- Type(tag, a, b, 16, true, 8, true); }
+    t[i] <- Type(tag, a, b, 0, false, 8, false, t[i].head, t[h].head);
+    when tag == Callable {
+        t[i].width <- 16;
+        t[i].strings <- true;
+        t[i].contains_fn <- true;
+    }
+    t[h].head <- i;
     t[0].a <- i;
     give i;
 }
@@ -1070,16 +1101,17 @@ task c_record(s: []sy::Info, t: []Type, id: i64) -> bool {
 pub task check(s: mut []sy::Info, t: mut []Type, buf: mut []i64) -> Result[i64, lexer::Issue] {
     vary i = 1;
     cycle i <= Void {
-        t[i] <- Type(i, 0, 0, 8, i == Text, 8, false);
+        t[i] <- Type(i, 0, 0, 8, i == Text, 8, false, 0, 0);
         i <- i + 1;
     }
     t[Pointer].a <- Int;
     cycle i <= numeric::Char {
         bind width = numeric::width(i);
-        t[i] <- Type(Int, 0, 0, width, false, width, false);
+        t[i] <- Type(Int, 0, 0, width, false, width, false, 0, 0);
         i <- i + 1;
     }
     t[0].a <- numeric::Char;
+    t[0].head <- 8;
     i <- 1;
     cycle i < len(s) {
         bind k = s[i].kind;

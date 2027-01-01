@@ -8,10 +8,10 @@ task run() -> Result[i64, text] {
     vary library = "std";
     when os::arg_count() > 2 { give Err("usage: load FILE [STD_DIRECTORY]"); }
     when os::arg_count() == 2 { library <- os::arg(1)?; }
-    vary budget = modules::initial();
+    vary budget = modules::initial(entry);
     cycle budget.files > 0 {
         vary units = heap[modules::Unit](budget.files + 1, modules::empty());
-        vary nodes = heap[ast::Node](3 * budget.tokens + 1, ast::empty());
+        vary nodes = heap[ast::Node](budget.nodes + 1, ast::empty());
         vary tokens = heap[lexer::Token](budget.tokens);
         vary data = heap(budget.bytes_used);
         match modules::load(entry, library, edit(units), edit(nodes), edit(tokens), edit(data)) {

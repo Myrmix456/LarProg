@@ -10,6 +10,13 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 larc = Path(sys.argv[1]).resolve()
 runner = root / "benchmarks/run.py"
+checker = larc.with_name("larc-check" + larc.suffix)
+frontend = json.loads(sp.check_output([sys.executable, runner.with_name("compiler.py"),
+                                      checker, "--runs", "1", "--size", "64"], timeout=120))
+assert set(frontend["cases"]) == {case + "-" + mode for case in ("tiny", "tasks", "types", "bootstrap")
+                                 for mode in ("check", "llvm")}
+for result in frontend["cases"].values():
+    assert result["samples"] == [result["median"]] and len(result["sha256"]) == 64
 sys.path.insert(0, str(runner.parent))
 order = runpy.run_path(str(runner))["balanced_order"]
 for count in range(1, 8):

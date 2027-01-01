@@ -11,7 +11,7 @@ task inspect(s: text, dump: bool) -> Result[i64, lexer::Issue] {
     vary data = heap(size);
     bind written = source::unpack(s, edit(data));
     vary tokens = heap[lexer::Token](lexer::MaxTokens + 1);
-    vary strings = heap(size);
+    vary strings = heap(0);
     bind count = lexer::scan(data[:], edit(tokens), edit(strings))?;
     vary events = heap[parser::Event](3 * (count + 1), parser::empty());
     bind total = parser::parse(tokens[:count + 1], data[:], edit(events))?;

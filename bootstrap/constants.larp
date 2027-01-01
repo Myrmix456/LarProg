@@ -4,6 +4,21 @@ use lexer;
 // Literals mirror byte offsets in the current graph. Concatenations start
 // after the final byte, independently of the seed lexer's input limits.
 pub const Extra = 1048577;
+pub task capacity(size: i64, tokens: []lexer::Token) -> i64 {
+    // Constant text concatenation requires both a literal and a plus.
+    vary literal = false;
+    vary plus = false;
+    vary i = 0;
+    cycle i < len(tokens) {
+        when tokens[i].kind == lexer::String { literal <- true; }
+        when tokens[i].kind == 43 { plus <- true; }
+        when literal { when plus { give size + Extra; } }
+        i <- i + 1;
+    }
+    when literal { give size + 1; }
+    give 1;
+}
+
 pub task decode(data: []i64, tokens: []lexer::Token, strings: mut []i64) -> i64 {
     strings[0] <- len(data) + 1;
     vary i = 0;
@@ -55,6 +70,7 @@ task concat(buf: mut []i64, a: i64, b: i64, pos: i64) -> Result[i64, lexer::Issu
         }
         i <- i + 1;
     }
+    when dst >= len(buf) { give Err(lexer::issue(375, pos)); }
     buf[dst] <- 0;
     buf[0] <- dst + 1;
     give Ok(start);
