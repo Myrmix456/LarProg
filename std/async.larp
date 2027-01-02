@@ -98,3 +98,13 @@ pub task await(job: Future) -> Result[i64, text] {
     }
     give Ok(result);
 }
+
+extern "C" task larstd_yield_now() -> i64;
+pub task yield_now() -> bool { unsafe { give larstd_yield_now() != 0; } }
+
+// Return from the current step after a successful request. The next
+// invocation receives state and owns a fresh local region.
+extern "C" task larstd_reschedule(state: i64) -> i64;
+pub task reschedule(state: i64) -> bool {
+    unsafe { give larstd_reschedule(state) != 0; }
+}

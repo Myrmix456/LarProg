@@ -9,6 +9,172 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "budget.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+// The MSVC C17 reference tests do not require /experimental:c11atomics.
+// The runtime itself is also compiled with Clang and Zig on Windows.
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+typedef volatile __int64 Counter;
+static int64_t load_counter(Counter *p) {
+  return _InterlockedCompareExchange64(p, 0, 0);
+}
+static int change_counter(Counter *p, int64_t *old, int64_t value) {
+  int64_t found = _InterlockedCompareExchange64(p, value, *old);
+  if (found == *old) return 1;
+  *old = found;
+  return 0;
+}
+#else
+#include <stdatomic.h>
+typedef _Atomic(int64_t) Counter;
+static int64_t load_counter(Counter *p) {
+  return atomic_load_explicit(p, memory_order_relaxed);
+}
+static int change_counter(Counter *p, int64_t *old, int64_t value) {
+  return atomic_compare_exchange_strong_explicit(p, old, value,
+                                                 memory_order_relaxed, memory_order_relaxed);
+}
+#endif
+
+static Counter used_bytes, peak_bytes, hard_limit = -1, soft_limit;
+
+static int64_t read_limit(void) {
+  const char *s = getenv("LARPROG_MEMORY_BYTES");
+  int64_t n = 0;
+  if (!s) return 0;
+  for (; *s; ++s) {
+    if (*s < '0' || *s > '9' || n > (INT64_MAX - (*s - '0')) / 10) {
+      fputs("LP: invalid LARPROG_MEMORY_BYTES\n", stderr);
+      exit(2);
+    }
+    n = n * 10 + (*s - '0');
+  }
+  return n;
+}
+
+int64_t larstd_memory_limit(void) {
+  int64_t value = load_counter(&hard_limit);
+  if (value >= 0) return value;
+  int64_t configured = read_limit();
+  return change_counter(&hard_limit, &value, configured) ? configured : value;
+}
+
+int64_t larstd_memory_used(void) { return load_counter(&used_bytes); }
+int64_t larstd_memory_peak(void) { return load_counter(&peak_bytes); }
+
+// An initial availability hint controls only optional caches, never the
+// success of a mandatory allocation. Sampling on every access would put
+// a system call in the inner loop of lp_local_buffer.
+static int64_t available_target(void) {
+#ifdef _WIN32
+  MEMORYSTATUSEX info = {0};
+  info.dwLength = sizeof info;
+  if (GlobalMemoryStatusEx(&info) && info.ullAvailPhys)
+    return (int64_t)(info.ullAvailPhys / 2);
+#elif defined(_SC_AVPHYS_PAGES) && defined(_SC_PAGESIZE)
+  long pages = sysconf(_SC_AVPHYS_PAGES), bytes = sysconf(_SC_PAGESIZE);
+  if (pages > 0 && bytes > 0 && pages <= INT64_MAX / bytes)
+    return (int64_t)pages * bytes / 2;
+#endif
+  return INT64_MAX;
+}
+
+int64_t larstd_memory_pressure(void) {
+  int64_t target = load_counter(&soft_limit);
+  if (!target) {
+    int64_t ceiling = larstd_memory_limit();
+    int64_t hint = available_target();
+    if (ceiling && ceiling - ceiling / 8 < hint) hint = ceiling - ceiling / 8;
+    if (change_counter(&soft_limit, &target, hint)) target = hint;
+  }
+  return larstd_memory_used() >= target;
+}
+
+// Only these counters are shared. Do not invoke user code, take subsystem
+// locks or wait for other owners to free memory on the allocation path.
+static int reserve_bytes(int64_t bytes) {
+  int64_t limit = larstd_memory_limit();
+  if (!limit) limit = INT64_MAX;
+  int64_t old = larstd_memory_used();
+  do {
+    if (bytes > limit - old) return 0;
+  } while (!change_counter(&used_bytes, &old, old + bytes));
+  int64_t peak = larstd_memory_peak();
+  while (peak < old + bytes && !change_counter(&peak_bytes, &peak, old + bytes)) {}
+  return 1;
+}
+
+static void release_bytes(int64_t bytes) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  _InterlockedExchangeAdd64(&used_bytes, -bytes);
+#else
+  atomic_fetch_sub_explicit(&used_bytes, bytes, memory_order_relaxed);
+#endif
+}
+
+typedef struct {
+  _Alignas(max_align_t) size_t total;
+  // Keep the 16-byte alignment supplied by the x64 Windows CRT even when
+  // the compiler's max_align_t has only 8-byte alignment.
+  size_t padding;
+} Allocation;
+
+static void *allocate_block(void *ptr, size_t size, int zero) {
+  if (!size) size = 1;
+  if (size > PTRDIFF_MAX - sizeof(Allocation)) return NULL;
+  size_t total = sizeof(Allocation) + size;
+  // Count both copies until the allocator has released the old block.
+  if (!reserve_bytes((int64_t)total)) return NULL;
+  Allocation *prev = ptr ? (Allocation *)ptr - 1 : NULL;
+  size_t previous = prev ? prev->total : 0;
+  Allocation *block = prev ? realloc(prev, total) :
+                      zero ? calloc(1, total) : malloc(total);
+  if (!block) {
+    release_bytes((int64_t)total);
+    return NULL;
+  }
+  if (previous) release_bytes((int64_t)previous);
+  block->total = total;
+  return block + 1;
+}
+
+void *lp_malloc(size_t size) { return allocate_block(NULL, size, 0); }
+void *lp_calloc(size_t count, size_t width) {
+  if (width && count > SIZE_MAX / width) return NULL;
+  return allocate_block(NULL, count * width, 1);
+}
+void lp_free(void *ptr) {
+  if (!ptr) return;
+  Allocation *block = (Allocation *)ptr - 1;
+  size_t total = block->total;
+  free(block);
+  release_bytes((int64_t)total);
+}
+void *lp_realloc(void *ptr, size_t size) {
+  if (!size) {
+    lp_free(ptr);
+    return NULL;
+  }
+  return allocate_block(ptr, size, 0);
+}
+
+#ifdef LP_TEST_STORAGE
+// Only the single-threaded unit harness can change policy between cases.
+int lp_test_budget(int64_t limit) {
+  if (larstd_memory_used() || limit < 0) return 0;
+  hard_limit = limit;
+  soft_limit = peak_bytes = 0;
+  return 1;
+}
+#endif
+
 typedef struct {
   int64_t left;
   size_t width;
@@ -22,7 +188,7 @@ static void *storage(int64_t n, size_t width, size_t header) {
   if (n < 0 || (uint64_t)n > (PTRDIFF_MAX - header) / width)
     fail();
   size_t bytes = header + (size_t)n * width;
-  void *p = calloc(1, bytes ? bytes : sizeof(int64_t));
+  void *p = lp_calloc(1, bytes ? bytes : sizeof(int64_t));
   if (!p)
     fail();
 #if defined(__linux__) && defined(__aarch64__) && defined(MADV_HUGEPAGE)
@@ -135,17 +301,24 @@ static Tile *new_tile(unsigned capacity) {
   return t;
 }
 
-static Tile *convert_tile(Tile *old, unsigned capacity) {
+static Tile *convert_tile(Tile *old, unsigned capacity, int optional) {
   if (capacity < TILE && old->capacity < TILE) {
-    Tile *resized = realloc(old, sizeof(Tile) + capacity * sizeof(int64_t));
+    Tile *resized = lp_realloc(old, sizeof(Tile) + capacity * sizeof(int64_t));
     if (!resized) {
-      if (capacity < old->capacity) return old;
+      if (optional) return old;
       fail();
     }
     resized->capacity = capacity;
     return resized;
   }
-  Tile *t = new_tile(capacity);
+  // Demotion is optional. If the packed replacement does not fit alongside
+  // this live tile, keep the dense one with its already updated contents.
+  Tile *t = lp_calloc(1, sizeof(Tile) + capacity * sizeof(int64_t));
+  if (!t) {
+    if (optional) return old;
+    fail();
+  }
+  t->capacity = capacity;
   t->used = old->used;
   if (old->capacity == TILE) {
     unsigned j = 0;
@@ -161,8 +334,14 @@ static Tile *convert_tile(Tile *old, unsigned capacity) {
       if (old->bits[k / 64] & bit_at(k))
         t->items[k] = old->items[j++];
   }
-  free(old);
+  lp_free(old);
   return t;
+}
+
+static void release_tile(Group **entry, Tile **slot) {
+  lp_free(*slot);
+  *slot = NULL;
+  if (--(*entry)->live == 0) { lp_free(*entry); *entry = NULL; }
 }
 
 void lp_flex_set(void *owner, int64_t index, int64_t value) {
@@ -186,7 +365,8 @@ void lp_flex_set(void *owner, int64_t index, int64_t value) {
   if (t->capacity == TILE) {
     t->used += (value != 0) - (t->items[k] != 0);
     t->items[k] = value;
-    if (t->used <= DEMOTE) *slot = convert_tile(t, 64);
+    if (!t->used) release_tile(entry, slot);
+    else if (t->used <= DEMOTE) *slot = convert_tile(t, 64, 1);
     return;
   }
   uint64_t mask = bit_at(k);
@@ -196,9 +376,7 @@ void lp_flex_set(void *owner, int64_t index, int64_t value) {
   if (present) {
     if (value) { t->items[pos] = value; return; }
     if (--t->used == 0) {
-      free(t);
-      *slot = NULL;
-      if (--g->live == 0) { free(g); *entry = NULL; }
+      release_tile(entry, slot);
       return;
     }
     t->bits[k / 64] &= ~mask;
@@ -206,16 +384,24 @@ void lp_flex_set(void *owner, int64_t index, int64_t value) {
     if (pos < t->used)
       memmove(t->items + pos, t->items + pos + 1, (t->used - pos) * sizeof(int64_t));
     if (t->capacity > 2 && t->used <= t->capacity / 4)
-      *slot = convert_tile(t, t->capacity / 2);
+      *slot = convert_tile(t, t->capacity / 2, 1);
   } else {
-    if (t->used == t->capacity)
-      *slot = t = convert_tile(t, t->capacity * 2);
+    if (t->used == t->capacity) {
+      *slot = t = convert_tile(t, t->capacity * 2, 0);
+      if (t->capacity == TILE) {
+        // A previous optional promotion failed. This insertion now
+        // requires the dense representation and uses a direct index.
+        t->items[k] = value;
+        ++t->used;
+        return;
+      }
+    }
     if (pos < t->used)
       memmove(t->items + pos + 1, t->items + pos, (t->used - pos) * sizeof(int64_t));
     t->bits[k / 64] |= mask;
     t->prefixes += prefix_delta(k);
     t->items[pos] = value;
-    if (++t->used == PROMOTE) *slot = convert_tile(t, TILE);
+    if (++t->used == PROMOTE) *slot = convert_tile(t, TILE, 1);
   }
 }
 
@@ -235,11 +421,11 @@ void lp_flex_free(void *owner) {
   for (size_t i = 0; i < f->groups; ++i) {
     Group *g = f->directory[i];
     if (!g) continue;
-    for (unsigned j = 0; j < GROUP; ++j) free(g->tiles[j]);
-    free(g);
+    for (unsigned j = 0; j < GROUP; ++j) lp_free(g->tiles[j]);
+    lp_free(g);
   }
-  free(f->dense);
-  free(f);
+  lp_free(f->dense);
+  lp_free(f);
 }
 
 // One lazy page per activation with a heap allocation inside a loop.
@@ -250,7 +436,8 @@ void *lp_local_buffer(void **slot, int64_t n, int64_t width, const void *initial
   if (width <= 0 || n <= 0 || n > PAGE_BYTES / width)
     return lp_buffer(n, width, initial);
   if (!slot[0]) {
-    slot[0] = malloc(PAGE_BYTES);
+    if (larstd_memory_pressure()) return lp_buffer(n, width, initial);
+    slot[0] = lp_malloc(PAGE_BYTES);
     if (!slot[0])
       return lp_buffer(n, width, initial);
   } else if (!slot[1]) {
@@ -264,10 +451,14 @@ void *lp_local_buffer(void **slot, int64_t n, int64_t width, const void *initial
 void lp_local_release(void **slot, void *p) {
   if (!p)
     return;
-  if (p == slot[0])
-    slot[1] = p;
-  else
-    free(p);
+  if (p == slot[0]) {
+    if (!larstd_memory_pressure()) {
+      slot[1] = p;
+      return;
+    }
+    slot[0] = slot[1] = NULL;
+  }
+  lp_free(p);
 }
 void *lp_arena_typed(int64_t n, int64_t width) {
   if (width <= 0)
@@ -284,7 +475,6 @@ void *lp_alloc_typed(void *owner, int64_t n, const void *initial) {
   a->left -= n;
   return initialize(a->data + a->left * a->width, n, a->width, initial);
 }
-void lp_free(void *p) { free(p); }
 
 // Pool layout: capacity, element width, occupancy words, then payload. The placement
 // function sees only the read-only occupancy slice, never a raw address.

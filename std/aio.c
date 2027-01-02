@@ -13,12 +13,16 @@
 #include "aio.h"
 #include "../compiler/include/utf8.h"
 #include <stdlib.h>
+#include "budget.h"
 #include <string.h>
 
 #include "http.h"
 const char *lp_concat(const char *, const char *);
 void lp_worker_begin(void);
+void *lp_mark(void);
 void lp_reset(void *);
+int lp_io_acquire(void);
+void lp_worker_release(void);
 
 enum { READ_FILE, WRITE_FILE, APPEND_FILE, HTTP_REQUEST, RECEIVE };
 enum { EMPTY, QUEUED, ACTIVE, LISTENING, POLLING, READY, DISCARDED };
@@ -38,7 +42,8 @@ static Job *jobs[BUCKETS], *head, *tail;
 // All counts include work submitted before a newly started worker takes
 // the registry lock. Active cancellations stay busy until perform returns.
 static size_t queued;
-static int started, busy, stopping, registered;
+static int started, busy, helpers, worker_limit, stopping, registered;
+static _Thread_local int executing_io;
 
 static void dequeue(Job *job) {
   --queued;
@@ -90,7 +95,7 @@ static int wait_change(int ms) {
 
 static char *copy_text(const char *s) {
   size_t size = strlen(s) + 1;
-  char *p = malloc(size);
+  char *p = lp_malloc(size);
   if (p)
     memcpy(p, s, size);
   return p;
@@ -100,9 +105,9 @@ static int64_t read_text(FILE *f, char **output) {
   size_t size = 0, cap = 4096;
   char *buf = NULL;
   for (;;) {
-    char *next = realloc(buf, cap + 1);
+    char *next = lp_realloc(buf, cap + 1);
     if (!next) {
-      free(buf);
+      lp_free(buf);
       return -3;
     }
     buf = next;
@@ -111,7 +116,7 @@ static int64_t read_text(FILE *f, char **output) {
       break;
     if (cap == MAX_BYTES) {
       if (fgetc(f) != EOF) {
-        free(buf);
+        lp_free(buf);
         return -4;
       }
       break;
@@ -119,14 +124,14 @@ static int64_t read_text(FILE *f, char **output) {
     cap *= 2;
   }
   if (ferror(f) || !feof(f)) {
-    free(buf);
+    lp_free(buf);
     return -3;
   }
   buf[size] = 0;
   const char *p = buf;
   while (p < buf + size) {
     if (!*p || decode_utf8(&p) < 0) {
-      free(buf);
+      lp_free(buf);
       return -5;
     }
   }
@@ -159,11 +164,11 @@ static int64_t perform(Job *job) {
 // The registry owns jobs and their copies. An active worker exclusively
 // owns the buffers until it publishes completion under the registry lock.
 static void recycle(Job *job) {
-  free(job->path);
-  free(job->input);
-  free(job->output);
-  free(job->method);
-  free(job->mime);
+  lp_free(job->path);
+  lp_free(job->input);
+  lp_free(job->output);
+  lp_free(job->method);
+  lp_free(job->mime);
   if (job->reader)
     lp_net_release_reader(job->reader);
   if (job->id) {
@@ -171,8 +176,37 @@ static void recycle(Job *job) {
     Job **link = &jobs[job->id % BUCKETS];
     while (*link != job) link = &(*link)->chain;
     *link = job->chain;
-    free(job);
+    lp_free(job);
   }
+}
+
+// Claim under the registry lock. The entry stays live during perform, even
+// if a concurrent cancellation discards it. A caller helping its own job
+// must preserve the strings and captured values of the surrounding task.
+static void execute_io(Job *job, int helping) {
+  dequeue(job);
+  if (helping) ++helpers;
+  else ++busy;
+  job->state = ACTIVE;
+  leave();
+  executing_io = 1;
+  void *mark = lp_mark();
+  int64_t result = perform(job);
+  lp_reset(mark);
+  executing_io = 0;
+  lp_free(job->path);
+  lp_free(job->input);
+  job->path = job->input = NULL;
+  enter();
+  if (helping) --helpers;
+  else --busy;
+  if (job->state == DISCARDED)
+    recycle(job);
+  else {
+    job->code = result;
+    job->state = READY;
+  }
+  notify();
 }
 
 #ifdef _WIN32
@@ -191,34 +225,27 @@ static void *worker(void *unused)
         break;
       continue;
     }
-    dequeue(job);
-    ++busy;
-    job->state = ACTIVE;
-    leave();
-    int64_t result = perform(job);
-    lp_reset(NULL);
-    free(job->path);
-    free(job->input);
-    job->path = job->input = NULL;
-    enter();
-    --busy;
-    if (job->state == DISCARDED)
-      recycle(job);
-    else {
-      job->code = result;
-      job->state = READY;
-    }
-    notify();
+    execute_io(job, 0);
   }
   leave();
+  lp_worker_release();
   return 0;
 }
 
 static void shutdown_pool(void) {
+  // A fatal allocation failure in perform may itself call exit(). Never
+  // try to join that same worker or wait for our own in-flight operation.
+  if (executing_io) return;
   enter();
   stopping = 1;
   wake_workers();
   notify();
+  // A hard shared limit may have prevented every I/O thread from starting.
+  // Finish accepted writes even if their handles were never collected.
+  while (helpers || (!started && head)) {
+    if (!started && head && helpers < worker_limit) execute_io(head, 1);
+    else if (!wait_change(-1)) break;
+  }
   leave();
   for (int i = 0; i < started; ++i) {
 #ifdef _WIN32
@@ -239,21 +266,28 @@ static void shutdown_pool(void) {
   leave();
 }
 
-// Called before enqueueing one file or HTTP operation. A failed expansion
-// can still use existing workers. Never queue work with no worker at all.
+// If no worker can be reserved, an unbounded waiter can run its own
+// operation. A genuine OS thread creation failure retains the old error.
 static int ensure_worker(void) {
-  if (started < WORKERS && queued >= (size_t)(started - busy)) {
+  if (!worker_limit) {
+    const char *value = getenv("LARPROG_IO_WORKERS");
+    worker_limit = value && value[0] >= '1' && value[0] <= '0' + WORKERS && !value[1]
+                     ? value[0] - '0' : WORKERS;
+  }
+  if (started + helpers < worker_limit && queued >= (size_t)(started - busy)) {
+    if (!lp_io_acquire()) return 1;
 #ifdef _WIN32
     workers[started] = (HANDLE)_beginthreadex(NULL, 0, worker, NULL, 0, NULL);
-    if (!workers[started])
-      return started != 0;
+    if (!workers[started]) {
 #else
-    if (pthread_create(&workers[started], NULL, worker, NULL))
-      return started != 0;
+    if (pthread_create(&workers[started], NULL, worker, NULL)) {
 #endif
+      lp_worker_release();
+      return started != 0;
+    }
     ++started;
   }
-  return started != 0;
+  return 1;
 }
 
 int64_t larstd_aio_workers(void) {
@@ -301,30 +335,32 @@ static int64_t submit(int64_t kind, const char *path, const char *input, int64_t
     }
   }
 
+  Job *live = lp_malloc(sizeof *live);
+  if (!live) { recycle(&job); return 0; }
   enter();
   if (!registered && !stopping)
     registered = atexit(shutdown_pool) == 0;
-  if (registered && !stopping && serial < INT64_MAX) {
-    Job *live = malloc(sizeof *live);
-    if (live && (kind == RECEIVE || ensure_worker())) {
-      job.id = next_id();
-      *live = job;
-      size_t index = job.id % BUCKETS;
-      live->chain = jobs[index];
-      jobs[index] = live;
-      if (kind != RECEIVE) {
-        live->prev = tail;
-        if (tail) tail->next = live;
-        else head = live;
-        tail = live;
-        ++queued;
-        if (started > busy) signal_work();
-      }
-    } else free(live);
+  if (registered && !stopping && serial < INT64_MAX &&
+      (kind == RECEIVE || ensure_worker())) {
+    job.id = next_id();
+    *live = job;
+    size_t index = job.id % BUCKETS;
+    live->chain = jobs[index];
+    jobs[index] = live;
+    if (kind != RECEIVE) {
+      live->prev = tail;
+      if (tail) tail->next = live;
+      else head = live;
+      tail = live;
+      ++queued;
+      if (started > busy) signal_work();
+    }
   }
   leave();
-  if (!job.id)
+  if (!job.id) {
+    lp_free(live);
     recycle(&job);
+  }
   return job.id;
 }
 
@@ -377,7 +413,12 @@ int64_t larstd_aio_wait(int64_t id, int64_t timeout_ms) {
       remaining = 0;
     }
     first = 0;
-    if (job->state == LISTENING) {
+    if (job->state == QUEUED && !started && timeout_ms < 0 && !stopping &&
+        helpers < worker_limit) {
+      // No blocking operation may run from poll or a bounded wait. After
+      // execution look up the handle again: cancellation may have freed it.
+      execute_io(job, 1);
+    } else if (job->state == LISTENING) {
       job->state = POLLING;
       leave();
       // Limit cancellation latency when another thread is in await().
@@ -419,6 +460,6 @@ const char *lp_aio_take(int64_t id, int64_t *code) {
   }
   leave();
   const char *result = data && *code >= 0 ? lp_concat(data, "") : "";
-  free(data);
+  lp_free(data);
   return result;
 }

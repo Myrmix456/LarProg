@@ -1,6 +1,7 @@
 #include "locks.h"
 #include <stdatomic.h>
 #include <stdlib.h>
+#include "budget.h"
 #ifdef _WIN32
 #include <process.h>
 #endif
@@ -174,7 +175,7 @@ static size_t bucket(int64_t id, size_t capacity) {
 }
 
 static void resize_index(Index *index, size_t capacity) {
-  Entry **slots = capacity == INITIAL_BUCKETS ? index->inline_slots : calloc(capacity, sizeof *slots);
+  Entry **slots = capacity == INITIAL_BUCKETS ? index->inline_slots : lp_calloc(capacity, sizeof *slots);
   if (!slots) return; // A larger index is optional. Existing chains remain valid.
   for (size_t i = 0; i < index->capacity; ++i) {
     Entry *entry = index->slots[i];
@@ -187,7 +188,7 @@ static void resize_index(Index *index, size_t capacity) {
       entry = next;
     }
   }
-  if (index->slots != index->inline_slots) free(index->slots);
+  if (index->slots != index->inline_slots) lp_free(index->slots);
   index->slots = slots;
   index->capacity = capacity;
 }
@@ -238,11 +239,15 @@ typedef struct Task {
   int64_t argument, result;
   int64_t (*fn)(int64_t);
   Queue *queue;
-  unsigned char done, joining, skipped;
+  unsigned char done, joining, skipped, resume;
   atomic_int requested;
 } Task;
 static _Thread_local Task *running;
-enum { POOL = 4 };
+unsigned lp_compute_limit(void);
+int lp_worker_acquire(void);
+void lp_worker_release(void);
+void lp_compute_started(void);
+enum { POOL = 256 };
 // The last deque accepts external submissions in FIFO order. Each worker
 // owns the tail of its own deque. Thieves take from the opposite end.
 // All queue pointers are protected by the same lock as the handle table.
@@ -302,6 +307,17 @@ static void complete(Task *t) {
 #endif
 }
 
+static void enqueue(Queue *q, Task *t);
+
+// Only the executing worker may set the next state. Publish it after the
+// step returns, so defers and region cleanup precede any new invocation.
+int64_t larstd_reschedule(int64_t state) {
+  if (!running || running->parent || running->resume) return 0;
+  running->argument = state;
+  running->resume = 1;
+  return 1;
+}
+
 // Enter and return with the registry locked. Never run user code under
 // the lock. A worker can claim the next job in the same critical section
 // that publishes the previous result, without an extra lock handoff.
@@ -322,6 +338,16 @@ static void execute_task(Task *t, int inherit) {
   enter();
   caller = outer_caller;
   end_wait();
+  if (t->resume) {
+    t->resume = 0;
+    if (!atomic_load_explicit(&t->requested, memory_order_acquire)) {
+      // FIFO behind existing external work, even on a one-worker pool.
+      enqueue(&queues[POOL], t);
+      if (workers > busy) signal_work();
+      return;
+    }
+    t->skipped = 1;
+  }
   complete(t);
 }
 
@@ -347,22 +373,56 @@ static void enqueue(Queue *q, Task *t) {
   ++queued;
 }
 
+static _Thread_local unsigned cursor, burst;
+
 // Prefer depth-first execution for locality. Periodically take the oldest
 // job from a rotating queue, including our own, to bound starvation under
 // continuous local submission. An idle worker scans every queue before sleep.
-static Task *take_work(unsigned *cursor, unsigned *burst) {
+static Task *take_work(void) {
   if (!queued) return NULL;
-  if (local_queue->last && *burst < 8) {
-    ++*burst;
+  if (local_queue->last && burst < 8) {
+    ++burst;
     return local_queue->last;
   }
-  *burst = 0;
-  for (unsigned n = 0; n <= POOL; ++n) {
-    Queue *q = &queues[*cursor];
-    *cursor = (*cursor + 1) % (POOL + 1);
+  burst = 0;
+  for (unsigned n = 0; n <= workers; ++n) {
+    Queue *q = &queues[cursor == workers ? POOL : cursor];
+    cursor = (cursor + 1) % (workers + 1);
     if (q->first) return q->first;
   }
   return NULL;
+}
+
+// A join or group drain pins t. Run the requested child first, then
+// rotate normally so a rescheduled consumer cannot starve its producer.
+// The registry remains locked between restoring and replacing the edge.
+static void help_or_wait(Task *t) {
+  Task *next = t;
+  while (running && t->queue) {
+    caller->waiting = &next->wait;
+    unlink_task(next);
+    execute_task(next, 0);
+    if (!t->done) caller->waiting = &t->wait;
+    if (t->queue) next = take_work();
+  }
+  wait_until_done(t);
+  end_wait();
+}
+
+// A cooperative handoff preserves the caller's region and dependency edge.
+// Bound the stack used by chains of explicit handoffs.
+static _Thread_local unsigned handoffs;
+int64_t larstd_yield_now(void) {
+  if (!running || handoffs >= 32) return 0;
+  enter();
+  Task *t = take_work();
+  if (!t || !begin_wait(&t->wait)) { leave(); return 0; }
+  unlink_task(t);
+  ++handoffs;
+  execute_task(t, 0);
+  --handoffs;
+  leave();
+  return 1;
 }
 
 #ifdef _WIN32
@@ -372,12 +432,12 @@ static void *schedule_loop(void *owner)
 #endif
 {
   local_queue = owner;
-  unsigned cursor = (unsigned)(local_queue - queues) + 1, burst = 0;
+  cursor = (unsigned)(local_queue - queues) + 1;
   lp_worker_begin();
   enter();
   for (;;) {
     Task *t;
-    while (!(t = take_work(&cursor, &burst))) wait_work();
+    while (!(t = take_work())) wait_work();
     unlink_task(t);
     ++busy;
     execute_task(t, 0);
@@ -389,39 +449,36 @@ static void *schedule_loop(void *owner)
 // Grow by at most one thread per submission. Count queued work as well as
 // occupied workers, since several submissions can precede the first dequeue.
 static int ensure_worker(void) {
-  if (!worker_limit) {
-    const char *value = getenv("LARPROG_WORKERS");
-    worker_limit = value && value[0] >= '1' && value[0] <= '0' + POOL && !value[1]
-                     ? (unsigned)(value[0] - '0') : POOL;
-  }
-  if (workers < worker_limit && queued >= workers - busy) {
+  if (!worker_limit) worker_limit = lp_compute_limit();
+  if (workers < worker_limit && queued >= workers - busy && lp_worker_acquire()) {
 #ifdef _WIN32
     HANDLE h = (HANDLE)_beginthreadex(NULL, 0, schedule_loop, &queues[workers], 0, NULL);
-    if (!h) return workers != 0;
+    if (!h) { lp_worker_release(); return workers != 0; }
     CloseHandle(h);
 #else
     pthread_t thread;
-    if (pthread_create(&thread, NULL, schedule_loop, &queues[workers])) return workers != 0;
+    if (pthread_create(&thread, NULL, schedule_loop, &queues[workers])) { lp_worker_release(); return workers != 0; }
     pthread_detach(thread);
 #endif
     ++workers;
+    lp_compute_started();
   }
   return workers != 0;
 }
 
 int64_t larstd_group(void) {
-  Group *g = calloc(1, sizeof *g);
+  Group *g = lp_calloc(1, sizeof *g);
   if (!g) return 0;
   enter();
   int64_t id = -next_id();
   if (id) publish(&groups, &g->entry, id);
   leave();
-  if (!id) free(g);
+  if (!id) lp_free(g);
   return id;
 }
 
 static int64_t schedule(int64_t fn, int64_t argument, int64_t group, int forked) {
-  Task *t = calloc(1, sizeof *t);
+  Task *t = lp_calloc(1, sizeof *t);
   if (!t) return 0;
   atomic_init(&t->requested, 0);
   t->fn = (int64_t (*)(int64_t))(uintptr_t)fn;
@@ -431,7 +488,7 @@ static int64_t schedule(int64_t fn, int64_t argument, int64_t group, int forked)
   int64_t id = group && (!g || g->sealed) ? 0 : -next_id();
   if (!id || ((!running || forked) && !ensure_worker())) {
     leave();
-    free(t);
+    lp_free(t);
     return 0;
   }
   publish(&tasks, &t->entry, id);
@@ -520,15 +577,7 @@ int64_t larstd_finish_group(int64_t id) {
       leave();
       return -1;
     }
-    if (running && t->queue) {
-      // Help a queued member without inheriting an unrelated waiter's
-      // cancellation token. The draining claim keeps every member alive.
-      unlink_task(t);
-      execute_task(t, 0);
-    } else {
-      wait_until_done(t);
-      end_wait();
-    }
+    help_or_wait(t);
   }
   unpublish(&groups, &g->entry);
   for (Task *t = g->members; t; t = t->older) unpublish(&tasks, &t->entry);
@@ -536,9 +585,9 @@ int64_t larstd_finish_group(int64_t id) {
   while (g->members) {
     Task *t = g->members;
     g->members = t->older;
-    free(t);
+    lp_free(t);
   }
-  free(g);
+  lp_free(g);
   return count;
 }
 
@@ -567,14 +616,7 @@ static int64_t future_status(int64_t id, int64_t *result) {
     return -1;
   }
   t->joining = 1;
-  if (running && t->queue) {
-    // All workers may be awaiting a fork. The join claim pins this task
-    // while we run it, without inheriting the waiter's cancellation token.
-    unlink_task(t);
-    execute_task(t, 0);
-  }
-  wait_until_done(t);
-  end_wait();
+  help_or_wait(t);
   int skipped = t->skipped;
   if (!skipped) *result = t->result;
   unpublish(&tasks, &t->entry);
@@ -584,7 +626,7 @@ static int64_t future_status(int64_t id, int64_t *result) {
     if (t->older) t->older->newer = t->newer;
   }
   leave();
-  free(t);
+  lp_free(t);
   return skipped ? -2 : 1;
 }
 

@@ -2,6 +2,7 @@
 // window creation separate from presentation for off-screen tests.
 #include <stdint.h>
 #include <stdlib.h>
+#include "budget.h"
 
 static _Thread_local uint32_t *pixels;
 static _Thread_local int width, height, closing;
@@ -159,14 +160,14 @@ static void process(int ms) {
 int64_t larstd_gui_close(void) {
   if (!pixels) return 0;
   destroy_window();
-  free(pixels);
+  lp_free(pixels);
   pixels = NULL;
   return 1;
 }
 
 int64_t larstd_gui_open(const char *title, int64_t w, int64_t h) {
   if (pixels || w < 1 || h < 1 || w > 4096 || h > 4096) return 0;
-  pixels = calloc((size_t)w * (size_t)h, sizeof *pixels);
+  pixels = lp_calloc((size_t)w * (size_t)h, sizeof *pixels);
   if (!pixels) return 0;
   width = (int)w;
   height = (int)h;

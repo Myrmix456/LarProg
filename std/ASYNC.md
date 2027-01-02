@@ -21,13 +21,37 @@ The pool starts with no threads. Its first submission starts one worker.
 Each subsequent submission can add one worker when the existing workers
 are busy or needed by queued jobs. Workers remain available for reuse
 until the process exits. Sequential submissions with an await between
-them normally use one worker. The default maximum is four.
+them normally use one worker. See [resource limits](RESOURCES.md)
+for automatic sizing, shared capacity with I/O and overrides.
 
-Set `LARPROG_WORKERS` before starting the process to limit the pool on
-smaller devices. Use a single digit from `1` through `4`. Missing or
-invalid settings use the default. The runtime reads the setting once,
-when the first pool task is submitted. The setting does not affect
-dedicated threads or the file and HTTP pools.
+## Cooperative execution
+
+A queued task may call `async::reschedule(next)` and return. On success
+its current result is ignored. The same future, group, task identity and
+cancellation request survive. After normal cleanup the worker publishes
+the next invocation at the tail of the shared FIFO. It can run on a
+different worker. Only the i64 argument crosses steps. Do not retain local
+addresses or hold thread-affine resources across steps.
+
+```larp
+task countdown(n: i64) -> i64 {
+    when n == 0 { give 42; }
+    when async::reschedule(n - 1) { give 0; }
+    give -1;
+}
+```
+
+A second request within a step returns false. So do requests outside
+the pool or inside synchronous inline children. Cancellation before
+redispatch discards the next step and await returns an error. A worker
+joining or draining a queued child may execute all its steps directly
+without growing the call stack. Do not depend on sibling execution order.
+
+`async::yield_now()` instead runs one queued step on the same thread
+and returns true after restoring the current task's region and identity.
+It returns false outside pooled work, at 32 nested handoffs, or if no
+work can be claimed. A blocking step can delay the caller indefinitely.
+Neither operation automatically transforms blocking calls into continuations.
 
 With one worker, a parent awaiting its queued child can run it directly.
 If a parent instead blocks on a channel waiting for a message from that

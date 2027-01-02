@@ -420,6 +420,9 @@ int main(int argc, char **argv) {
     if (platform || text)
       args[n++] = "-D_CRT_SECURE_NO_WARNINGS";
 #endif
+    if (threads || libs.aio) platform = true;
+    if (platform || text || sync || net || libs.aio || libs.http || libs.gui ||
+        libs.stream || libs.gpu) memory = true;
     if (platform)
       args[n++] = ROOT_PATH "/std/platform.c";
     if (memory)

@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "../std/budget.h"
 #include <string.h>
 
 static _Thread_local int mode;
@@ -15,7 +16,7 @@ static void report(void) {
   for (size_t line = 1; line < capacity; ++line)
     if (visits[line])
       fprintf(stderr, "larc-coverage %zu %" PRIu64 "\n", line, visits[line]);
-  free(visits);
+  lp_free(visits);
 }
 
 void lp_debug_start(int64_t requested) {
@@ -28,7 +29,7 @@ void lp_debug_line(int64_t line) {
   if (mode == 2) {
     if ((uint64_t)line >= capacity) {
       size_t n = (size_t)line + 64;
-      uint64_t *p = realloc(visits, n * sizeof *visits);
+      uint64_t *p = lp_realloc(visits, n * sizeof *visits);
       if (!p) exit(2);
       memset(p + capacity, 0, (n - capacity) * sizeof *p);
       visits = p;

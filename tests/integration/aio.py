@@ -1,5 +1,6 @@
 """Overlapping local HTTP requests, files, cancellation and TCP readiness."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -194,12 +195,87 @@ task main() -> i64 {
 '''
 
 
+limited = r'''
+use std.aio;
+use std.async;
+use std.fs;
+use std.thread;
+
+task fetch(id: i64) -> i64 {
+    match aio::await(aio::Operation(id)) {
+        Ok(done) { give done.code; }
+        Err(msg) { give -1; }
+    }
+}
+
+task read_back(n: i64) -> Result[i64, text] {
+    bind path = "budget" + ".dat";
+    bind data = path + "-region";
+    bind write = aio::write_file(path, data)?;
+    when n == 0 {
+        when aio::poll(write)? { give Err("poll executed a write"); }
+        when aio::wait(write, 2)? { give Err("timed wait executed a write"); }
+    }
+    bind saved = aio::await(write)?;
+    bind read_op = aio::read_file(path)?;
+    bind result = aio::await(read_op)?;
+    when result.data != data { give Err("caller region was reset"); }
+    when data != "budget.dat-region" { give Err("corrupt text"); }
+    give Ok(aio::workers());
+}
+
+task worker(n: i64) -> i64 {
+    match read_back(n) { Ok(k) { give k; } Err(reason) { show reason; give -1; } }
+}
+
+task test(url: text, expected: i64) -> Result[i64, text] {
+    bind first = async::spawn(worker, expected)?;
+    when async::await(first)? != expected { give Err("unexpected worker count"); }
+    bind reply = aio::await(aio::get(url + "/single")?)?;
+    when reply.data != "/single" { give Err("HTTP body"); }
+    bind pending = aio::get(url + "/budget")?;
+    bind thread_job = thread::spawn(fetch, pending.id)?;
+    vary ready = false;
+    cycle !ready {
+        match fs::size("active.dat") { Ok(n) { ready <- n == 2; } Err(msg) {} }
+    }
+    bind blocked = aio::write_file("forbidden.dat", "bad")?;
+    when aio::workers() != expected { give Err("worker limit exceeded"); }
+    bind skipped = aio::cancel(blocked)?;
+    bind dropped = aio::cancel(pending)?;
+    bind release = fs::write("resume.dat", "ok")?;
+    when thread::join(thread_job)? != -1 { give Err("cancelled result"); }
+    bind last = aio::write_file("exit.dat", "saved")?;
+    give Ok(expected);
+}
+
+task main() -> i64 {
+    bind url = input();
+    bind expected = read();
+    match test(url, expected) {
+        Ok(n) { show n; give 0; }
+        Err(msg) { show msg; give 1; }
+    }
+}
+'''
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_GET(self):
-        if self.path == "/held":
+        if self.path == "/single":
+            pass
+        elif self.path == "/budget":
+            self.server.marker.with_name("active.dat").write_bytes(b"ok")
+            until = time.monotonic() + 8
+            while not self.server.marker.with_name("resume.dat").exists():
+                if time.monotonic() >= until:
+                    self.send_error(503)
+                    return
+                time.sleep(0.01)
+        elif self.path == "/held":
             self.server.active.set()
             self.server.release.wait(timeout=8)
         elif self.path == "/ack":
@@ -248,12 +324,13 @@ with tempfile.TemporaryDirectory(dir=".") as scratch, ThreadingHTTPServer(("127.
     http.marker = work / "release.dat"
     threading.Thread(target=http.serve_forever, daemon=True).start()
     try:
+        defaults = dict(os.environ, LARPROG_IO_WORKERS="4", LARPROG_MAX_THREADS="8")
         for mode, opt in (("larprog", "-O0"), ("larprog", "-O3"), ("c", "-O3")):
             http.active = threading.Event()
             http.release = threading.Event()
             proc = sp.run([larc, "run", src, "--compiler=" + mode, opt], cwd=work,
                           input=f"http://127.0.0.1:{http.server_port}\n".encode(),
-                          capture_output=True, timeout=100)
+                          capture_output=True, timeout=100, env=defaults)
             assert not proc.returncode and not proc.stderr, proc
             assert proc.stdout.decode().splitlines() == [
                 "200", "/a", "404", "/b", "3", "4", "πx🌍", "7",
@@ -266,6 +343,21 @@ with tempfile.TemporaryDirectory(dir=".") as scratch, ThreadingHTTPServer(("127.
             assert (work / "drained.dat").read_bytes() == b"done"
             (work / "drained.dat").unlink()
             http.marker.unlink()
+        src.write_text(limited, encoding="utf8")
+        for mode in ("larprog", "c"):
+            sp.run([larc, "build", src, "--compiler=" + mode, "-O2"],
+                   cwd=work, check=True, timeout=100, env=defaults)
+            for total, io_limit, expected in ((1, 1, 0), (2, 4, 1), (8, 1, 1)):
+                env = dict(defaults, LARPROG_MAX_THREADS=str(total),
+                           LARPROG_IO_WORKERS=str(io_limit), LARPROG_WORKERS="1")
+                proc = sp.run([src.with_suffix(larc.suffix)], cwd=work, env=env,
+                              input=f"http://127.0.0.1:{http.server_port}\n{expected}\n",
+                              text=True, capture_output=True, timeout=30)
+                assert (proc.returncode, proc.stdout.strip(), proc.stderr) == (0, str(expected), ""), proc
+                assert not (work / "forbidden.dat").exists()
+                assert (work / "exit.dat").read_bytes() == b"saved"
+                for file in ("exit.dat", "active.dat", "resume.dat"):
+                    (work / file).unlink()
     finally:
         http.shutdown()
 

@@ -67,15 +67,31 @@ task fetch(url: text) -> Result[text, text] {
   workers. Collect results promptly to release retained response buffers.
 * `aio::workers() -> i64` reports the number of file and HTTP(S) workers
   started by this process, including idle workers. The pool starts empty.
-  The first submission starts one worker. Each subsequent submission may
+  When capacity is available the first submission starts one worker.
+  Each subsequent submission may
   start one more when queued and active operations occupy all existing
   workers, up to four. Sequential submissions with an await between them
   reuse one worker. A TCP receive does not start a worker.
+* Set `LARPROG_IO_WORKERS` before the first file or HTTP submission to cap
+  concurrent file and HTTP operations. Use a single digit from 1 through 4.
+  Missing and invalid values default to 4. The shared `LARPROG_MAX_THREADS`
+  limit may leave fewer slots for I/O. Caller-assisted operations count
+  against the I/O limit and do not start an additional thread.
+* When the shared limit leaves no I/O worker, submissions can queue. In
+  this case `await(op)` or `wait(op, -1)` can execute that operation on
+  the caller's thread, even ahead of other queued operations. A blocking
+  native call occupies the caller until it returns, including after a
+  cancellation request. Polling and timed waits do not run blocking calls.
+  A polling loop alone cannot advance such a queue. Use an unbounded wait,
+  cancel the operation or provide capacity for background workers. With
+  one worker slot in total, avoid protocols that require concurrent
+  blocking requests to complete one another.
 * New jobs wake one idle worker. Completion and cancellation use a separate
   notification for callers waiting for results. The runtime copies
   inputs at submission. Active native calls can finish after cancellation,
   retaining their slot until completion. Cancellation cannot undo writes.
-  Normal process exit waits for outstanding file and HTTP work.
+  Normal process exit drains outstanding file and HTTP work, even if a
+  tight thread budget prevented the pool from starting.
 * TCP receives reserve a single reader on a connected `net::Socket`.
   Polling or waiting drives the read with epoll on Linux and an overlapped
   peek via IOCP on Windows. A pending socket consumes no pool worker. A send may proceed

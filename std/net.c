@@ -31,6 +31,7 @@ typedef socklen_t AddressSize;
 #include "../compiler/include/utf8.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include "budget.h"
 #include <string.h>
 
 const char *lp_concat(const char *, const char *);
@@ -203,7 +204,7 @@ const char *lp_udp_receive(int64_t id, int64_t *status) {
   Entry *e = claim(id, DATAGRAM, READING);
   if (!e)
     return "";
-  char *data = malloc(65536);
+  char *data = lp_malloc(65536);
   int n = -1;
   if (data) {
 #ifdef _WIN32
@@ -227,7 +228,7 @@ const char *lp_udp_receive(int64_t id, int64_t *status) {
       *status = -2;
     }
   }
-  free(data);
+  lp_free(data);
   return result;
 }
 

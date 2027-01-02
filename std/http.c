@@ -1,6 +1,7 @@
 #include "../compiler/include/utf8.h"
 #include <stdint.h>
 #include <stdlib.h>
+#include "budget.h"
 #include <string.h>
 #include "http.h"
 
@@ -65,7 +66,7 @@ static size_t append(char *chunk, size_t width, size_t count, void *context) {
     size_t cap = body->capacity ? body->capacity : 8192;
     while (cap < body->size + bytes)
       cap *= 2;
-    char *data = realloc(body->data, cap + 1);
+    char *data = lp_realloc(body->data, cap + 1);
     if (!data)
       return 0;
     body->data = data;
@@ -313,7 +314,7 @@ const char *lp_http_request(const char *method, const char *url, const char *dat
     else
       result = lp_concat(body.data, "");
   }
-  free(body.data);
+  lp_free(body.data);
   return result;
 }
 

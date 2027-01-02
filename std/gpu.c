@@ -2,6 +2,7 @@
 // Only CL_DEVICE_TYPE_GPU is eligible. A missing device is observable from LP.
 #include "locks.h"
 #include <stdlib.h>
+#include "budget.h"
 #include <string.h>
 #ifndef _WIN32
 #include <dlfcn.h>
@@ -69,7 +70,7 @@ static Handle discover(void) {
 #undef LOAD
   U n = 0;
   if (cl.GetPlatformIDs(0, NULL, &n) || !n || n > 1024) goto failed;
-  Handle *ids = calloc(n, sizeof *ids);
+  Handle *ids = lp_calloc(n, sizeof *ids);
   if (!ids) goto failed;
   Handle device = NULL;
   if (!cl.GetPlatformIDs(n, ids, NULL)) {
@@ -78,7 +79,7 @@ static Handle discover(void) {
       device = NULL;
     }
   }
-  free(ids);
+  lp_free(ids);
   if (device) return device;
 failed:
 #ifdef _WIN32
@@ -107,7 +108,7 @@ static _Thread_local size_t count;
 int64_t larstd_gpu_start(int64_t n) {
   if (pairs || n < 1 || (uint64_t)n > SIZE_MAX / 16 || !larstd_gpu_available())
     return 0;
-  pairs = calloc((size_t)n, 16);
+  pairs = lp_calloc((size_t)n, 16);
   if (!pairs) return 0;
   count = (size_t)n;
   return 1;
@@ -124,7 +125,7 @@ int64_t larstd_gpu_read(int64_t i) {
 }
 
 void larstd_gpu_finish(void) {
-  free(pairs);
+  lp_free(pairs);
   pairs = NULL;
   count = 0;
 }

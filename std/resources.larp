@@ -1,0 +1,15 @@
+// Process-wide hosted runtime counters. Dedicated threads are outside the
+// pool limit but their managed allocations still count toward the byte limit.
+extern "C" task larstd_workers() -> i64;
+extern "C" task larstd_worker_limit() -> i64;
+extern "C" task larstd_memory_limit() -> i64;
+extern "C" task larstd_memory_used() -> i64;
+extern "C" task larstd_memory_peak() -> i64;
+extern "C" task larstd_memory_pressure() -> i64;
+
+pub task workers() -> i64 { unsafe { give larstd_workers(); } }
+pub task limit() -> i64 { unsafe { give larstd_worker_limit(); } }
+pub task memory_limit() -> i64 { unsafe { give larstd_memory_limit(); } }
+pub task memory_used() -> i64 { unsafe { give larstd_memory_used(); } }
+pub task memory_peak() -> i64 { unsafe { give larstd_memory_peak(); } }
+pub task pressure() -> bool { unsafe { give larstd_memory_pressure() != 0; } }

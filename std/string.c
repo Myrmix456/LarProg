@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include "../compiler/include/lp_paths.h"
 #include <stdlib.h>
+#include "budget.h"
 #include <string.h>
 
 // A mark denotes the head before a region. Returned text stays in the caller's
@@ -34,7 +35,7 @@ void lp_reset(void *mark) {
     if (recent.text == p->data)
       recent = (TextIndex){0};
     head = p->prev;
-    free(p);
+    lp_free(p);
   }
 }
 static void finish(void) { lp_reset(NULL); }
@@ -48,7 +49,7 @@ static char *reserve_text(size_t n) {
   if (!registered && atexit(finish))
     fail("cannot register text cleanup");
   registered = 1;
-  Block *p = malloc(sizeof(Block) + n + 1);
+  Block *p = lp_malloc(sizeof(Block) + n + 1);
   if (!p)
     fail("out of memory");
   p->prev = head;
@@ -89,15 +90,15 @@ static char **process_args(int argc, char **argv) {
   wchar_t **wide = parse ? parse(cmd, &count) : NULL;
   FreeLibrary(shell);
   if (!wide) return NULL;
-  char **values = count == argc ? calloc((size_t)argc + 1, sizeof *values) : NULL;
+  char **values = count == argc ? lp_calloc((size_t)argc + 1, sizeof *values) : NULL;
   if (values) {
     for (int i = 1; i < argc; ++i) {
       int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, NULL, 0, NULL, NULL);
       if (!n) continue;
-      values[i] = malloc((size_t)n);
+      values[i] = lp_malloc((size_t)n);
       if (values[i] && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1,
                                            values[i], n, NULL, NULL)) {
-        free(values[i]);
+        lp_free(values[i]);
         values[i] = NULL;
       }
     }
@@ -140,14 +141,14 @@ const char *lp_read_text(const char *path, int64_t *status) {
   if (!file)
     return "";
   size_t n = 0, cap = 4096;
-  char *buf = malloc(cap + 1);
+  char *buf = lp_malloc(cap + 1);
   while (buf) {
     n += fread(buf + n, 1, cap - n, file);
     if (n < cap)
       break;
-    char *next = cap <= (SIZE_MAX - 1) / 2 ? realloc(buf, cap * 2 + 1) : NULL;
+    char *next = cap <= (SIZE_MAX - 1) / 2 ? lp_realloc(buf, cap * 2 + 1) : NULL;
     if (!next) {
-      free(buf);
+      lp_free(buf);
       buf = NULL;
       break;
     }
@@ -156,7 +157,7 @@ const char *lp_read_text(const char *path, int64_t *status) {
   }
   int ok = buf && feof(file) && !ferror(file);
   if (fclose(file) || !ok) {
-    free(buf);
+    lp_free(buf);
     return "";
   }
   buf[n] = 0;
@@ -173,7 +174,7 @@ const char *lp_read_text(const char *path, int64_t *status) {
   }
   char *result = reserve_text(n);
   memcpy(result, buf, n);
-  free(buf);
+  lp_free(buf);
   return result;
 }
 
@@ -258,20 +259,20 @@ const char *lp_sub(const char *s, int64_t lo, int64_t hi) {
 }
 const char *lp_input(void) {
   size_t n = 0, cap = 128;
-  char *line = malloc(cap);
+  char *line = lp_malloc(cap);
   if (!line)
     fail("out of memory");
   int c;
   while ((c = getchar()) != '\n' && c != EOF) {
     if (!c || n >= 1048576) {
-      free(line);
+      lp_free(line);
       fail("invalid text input");
     }
     if (n + 1 == cap) {
       cap *= 2;
-      char *tmp = realloc(line, cap);
+      char *tmp = lp_realloc(line, cap);
       if (!tmp) {
-        free(line);
+        lp_free(line);
         fail("out of memory");
       }
       line = tmp;
@@ -282,7 +283,7 @@ const char *lp_input(void) {
     n--;
   char *r = reserve_text(n);
   memcpy(r, line, n);
-  free(line);
+  lp_free(line);
   lp_chars(r);
   return r;
 }

@@ -1,6 +1,7 @@
 #include "locks.h"
 #include <string.h>
 #include <stdlib.h>
+#include "budget.h"
 
 // The registry lock protects all fields. A logical mutex can remain held
 // across LarProg calls without keeping the registry locked.
@@ -127,7 +128,7 @@ static PermitQueue *semaphores;
 
 int64_t larstd_semaphore(int64_t initial, int64_t limit) {
   if (initial < 0 || initial > limit || limit < 1) return 0;
-  PermitQueue *s = calloc(1, sizeof *s);
+  PermitQueue *s = lp_calloc(1, sizeof *s);
   if (!s) return 0;
   enter();
   int64_t id = next_id();
@@ -137,7 +138,7 @@ int64_t larstd_semaphore(int64_t initial, int64_t limit) {
     s->limit = limit;
     s->next = semaphores;
     semaphores = s;
-  } else free(s);
+  } else lp_free(s);
   leave();
   return id;
 }
@@ -212,7 +213,7 @@ int64_t larstd_permit(int64_t id, int64_t op) {
     } else if (op == END_PERMITS) {
       *slot = s->next;
       while (s->head) signal_waiter(s, -1);
-      free(s);
+      lp_free(s);
       result = 1;
     } else if (op == WAITING_PERMITS) result = s->waiting;
   }
@@ -231,7 +232,7 @@ typedef struct Channel {
 static Channel *channels;
 int64_t larstd_channel(int64_t capacity) {
   if (capacity < 1 || capacity > 16777216) return 0;
-  Channel *c = calloc(1, sizeof *c + (size_t)capacity * sizeof(int64_t));
+  Channel *c = lp_calloc(1, sizeof *c + (size_t)capacity * sizeof(int64_t));
   if (!c) return 0;
   enter();
   int64_t id = next_id();
@@ -240,7 +241,7 @@ int64_t larstd_channel(int64_t capacity) {
     c->id = id;
     c->next = channels;
     channels = c;
-  } else free(c);
+  } else lp_free(c);
   leave();
   return id;
 }
@@ -259,7 +260,7 @@ int64_t larstd_exchange(int64_t id, int64_t op, int64_t value, int64_t *out) {
   } else if (op == 5) {
     if (c->closed && !c->waiters && !c->used) {
       *slot = c->next;
-      free(c);
+      lp_free(c);
       ok = 1;
     }
   } else if (op >= 0 && op < 4) {

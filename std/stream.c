@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include "../compiler/include/lp_paths.h"
 #include <stdlib.h>
+#include "budget.h"
 #include <string.h>
 
 const char *lp_concat(const char *, const char *);
@@ -135,7 +136,7 @@ const char *lp_stream_line(int64_t id, int64_t *status) {
   if (!slot)
     return "";
   size_t used = 0, capacity = 256;
-  char *data = malloc(capacity + 1);
+  char *data = lp_malloc(capacity + 1);
   if (!data) {
     release(slot);
     return "";
@@ -151,7 +152,7 @@ const char *lp_stream_line(int64_t id, int64_t *status) {
     else {
       if (used == capacity) {
         capacity *= 2;
-        char *larger = realloc(data, capacity + 1);
+        char *larger = lp_realloc(data, capacity + 1);
         if (!larger) {
           error = -1;
           continue;
@@ -174,7 +175,7 @@ const char *lp_stream_line(int64_t id, int64_t *status) {
     if (decode_utf8(&p) < 0)
       error = -2;
   const char *line = error ? "" : lp_concat(data, "");
-  free(data);
+  lp_free(data);
   *status = error;
   return line;
 }

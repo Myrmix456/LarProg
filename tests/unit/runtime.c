@@ -1,5 +1,7 @@
 #include <stdint.h>
 #include <string.h>
+#include "../../std/budget.h"
+int lp_test_budget(int64_t limit);
 void *lp_mark(void);
 void lp_reset(void *);
 void lp_set_args(int, char **);
@@ -19,7 +21,6 @@ void *lp_pool(int64_t);
 void *lp_claim(void *, int64_t, int64_t);
 void *lp_arena_typed(int64_t, int64_t);
 void *lp_alloc_typed(void *, int64_t, const void *);
-void lp_free(void *);
 void *lp_pool_typed(int64_t, int64_t);
 void *lp_claim_typed(void *, int64_t, int64_t, const void *);
 void *lp_map(void *);
@@ -30,6 +31,98 @@ void lp_flex_set(void *, int64_t, int64_t);
 int64_t lp_flex_get(const void *, int64_t);
 unsigned lp_flex_capacity(const void *, int64_t);
 void lp_flex_free(void *);
+
+static int budget(void) {
+  if (!lp_test_budget(0) || larstd_memory_limit()) return 50;
+  unsigned char *p = lp_calloc(4, 17);
+  if (!p || p[0] || p[67]) return 51;
+  int64_t charged = larstd_memory_used();
+  if (charged <= 68 || charged != larstd_memory_peak()) return 52;
+  if (lp_test_budget(1)) return 53;
+  lp_free(p);
+  lp_free(NULL);
+  if (larstd_memory_used() || larstd_memory_peak() != charged) return 54;
+  if (!lp_test_budget(charged) || lp_malloc(69) || larstd_memory_used()) return 55;
+  p = lp_realloc(NULL, 68);
+  if (!p || larstd_memory_used() != charged || !larstd_memory_pressure()) return 56;
+  p[0] = 17;
+  p[67] = 42;
+  if (lp_realloc(p, 69) || lp_malloc(1)) return 57;
+  if (p[0] != 17 || p[67] != 42 || larstd_memory_peak() != charged) return 58;
+  if (lp_realloc(p, 0) || larstd_memory_used()) return 59;
+  if (!lp_test_budget(2 * charged + 1)) return 60;
+  p = lp_malloc(68);
+  if (!p) return 61;
+  p[67] = 91;
+  if (lp_realloc(p, 70) || larstd_memory_used() != charged) return 62;
+  p = lp_realloc(p, 69);
+  if (!p || p[67] != 91 || larstd_memory_used() != charged + 1 ||
+      larstd_memory_peak() != 2 * charged + 1) return 63;
+  lp_free(p);
+  if (!lp_test_budget(0) || lp_calloc(SIZE_MAX, 2) ||
+      lp_malloc(SIZE_MAX) || larstd_memory_used() || larstd_memory_peak()) return 64;
+
+  // Cache is optional. Release it under pressure, then allocate exactly
+  // the requested size while the caller still owns a much larger buffer.
+  if (!lp_test_budget(4608)) return 65;
+  void *slots[2] = {NULL, NULL};
+  void *page = lp_local_buffer(slots, 1, 8, NULL);
+  if (slots[0] != page || !larstd_memory_pressure()) return 66;
+  lp_local_release(slots, page);
+  if (slots[0] || slots[1] || larstd_memory_used()) return 67;
+  void *held = lp_malloc(4100);
+  if (!held) return 68;
+  void *tiny = lp_local_buffer(slots, 1, 8, NULL);
+  if (slots[0] || !tiny) return 69;
+  lp_local_release(slots, tiny);
+  lp_free(held);
+  if (!lp_test_budget(0)) return 70;
+
+  // Measure the actual dense allocation, then force a failed, optional
+  // tile demotion. Existing elements and the current write must survive.
+  void *owner = lp_flex_new(65536);
+  for (int i = 0; i < 128; ++i) lp_flex_set(owner, i, i + 1);
+  int64_t peak = larstd_memory_peak();
+  int64_t dense = larstd_memory_used();
+  lp_flex_free(owner);
+  if (!lp_test_budget(peak)) return 71;
+  owner = lp_flex_new(65536);
+  for (int i = 0; i < 128; ++i) lp_flex_set(owner, i, i + 1);
+  held = lp_malloc((size_t)(peak - dense - (charged - 68)));
+  if (!held || larstd_memory_used() != peak) return 72;
+  for (int i = 0; i < 80; ++i) lp_flex_set(owner, i, 0);
+  if (lp_flex_capacity(owner, 0) != 256 || lp_flex_get(owner, 79) ||
+      lp_flex_get(owner, 80) != 81) return 73;
+  lp_free(held);
+  lp_flex_set(owner, 80, 0);
+  if (lp_flex_capacity(owner, 0) != 64 || lp_flex_get(owner, 81) != 82) return 74;
+  lp_flex_free(owner);
+  if (!lp_test_budget(peak)) return 75;
+  owner = lp_flex_new(65536);
+  int64_t empty = larstd_memory_used();
+  for (int i = 0; i < 128; ++i) lp_flex_set(owner, i, i + 1);
+  held = lp_malloc((size_t)(peak - dense - (charged - 68)));
+  if (!held) return 77;
+  for (int i = 0; i < 128; ++i) lp_flex_set(owner, i, 0);
+  lp_free(held);
+  if (lp_flex_capacity(owner, 0) || larstd_memory_used() != empty) return 78;
+  lp_flex_free(owner);
+
+  // The packed tile already holds element 128. Deny only its optional
+  // promotion, then permit a noncontiguous insertion that requires growth.
+  owner = lp_flex_new(65536);
+  for (int i = 0; i < 127; ++i) lp_flex_set(owner, i, i + 1);
+  held = lp_malloc(1);
+  if (!held) return 79;
+  lp_flex_set(owner, 127, 128);
+  if (lp_flex_capacity(owner, 0) != 128 || lp_flex_get(owner, 127) != 128) return 80;
+  lp_free(held);
+  lp_flex_set(owner, 222, 42);
+  if (lp_flex_get(owner, 222) != 42 || lp_flex_get(owner, 128) ||
+      lp_flex_get(owner, 127) != 128) return 81;
+  lp_flex_free(owner);
+  return lp_test_budget(0) ? 0 : 82;
+}
 
 static int adaptive_storage(void) {
   lp_flex_free(NULL);
@@ -86,8 +179,11 @@ static int adaptive_storage(void) {
   return 0;
 }
 int main(void) {
+  int accounting = budget();
+  if (accounting) return accounting;
   int adaptive = adaptive_storage();
   if (adaptive) return adaptive;
+  if (larstd_memory_used()) return 76;
   char *args[] = {"program", "\xd1\x97", "\xf0\x9f", NULL};
   int64_t status;
   lp_set_args(3, args);

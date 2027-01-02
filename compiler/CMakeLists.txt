@@ -31,7 +31,7 @@ foreach(suite integration/profiling integration/benchmarks integration/vectors i
         integration/scheduling integration/contracts integration/targets integration/publish
         integration/devtools integration/gpu integration/differential integration/reborrows
         integration/bitwise integration/regions integration/compatibility integration/workload
-        integration/utf8 integration/tasklog integration/defer integration/inference fuzz/smoke)
+        integration/utf8 integration/tasklog integration/defer integration/inference integration/resources fuzz/smoke)
  larprog_test(${suite} "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/${suite}.py" "${driver}")
 endforeach()
 add_executable(larc_seed src/driver/main.c)
@@ -111,7 +111,7 @@ foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net 
  endif()
  add_custom_command(OUTPUT "${obj}"
     COMMAND ${tool} -O2 -g0 ${flags} -c "${PROJECT_SOURCE_DIR}/${unit}.c" -o "${obj}"
-    DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h include/lp_paths.h ../std/locks.h ../std/aio.h ../std/http.h VERBATIM)
+    DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h include/lp_paths.h ../std/locks.h ../std/aio.h ../std/http.h ../std/budget.h VERBATIM)
  list(APPEND runtime_objects "${obj}")
 endforeach()
 set(driver_source "${PROJECT_SOURCE_DIR}/bootstrap/larc.larp")

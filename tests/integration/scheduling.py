@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(dir=".") as scratch:
 
     # Several blocking protocol tests intentionally occupy all four workers.
     # Keep them independent of the user's chosen limit.
-    full_pool = dict(os.environ, LARPROG_WORKERS="4")
+    full_pool = dict(os.environ, LARPROG_WORKERS="4", LARPROG_MAX_THREADS="4")
 
     def run(code, expected, mode="larprog"):
         src.write_text(code, encoding="utf8")
@@ -558,8 +558,9 @@ task main() -> i64 {
         sp.run([larc, "build", src, "--compiler=" + mode, "-O2"],
                cwd=work, timeout=90, check=True)
         for setting, capacity in ((None, 4), ("1", 1), ("2", 2), ("3", 3), ("4", 4),
-                                  ("0", 4), ("5", 4), ("1x", 4), ("", 4)):
-            env = os.environ.copy()
+                                  ("5", 5), ("0", 4), ("257", 4), ("1x", 4), ("", 4)):
+            # Bound automatic sizing on hosts with more than four CPUs.
+            env = dict(os.environ, LARPROG_MAX_THREADS=str(max(4, capacity)))
             if setting is None:
                 env.pop("LARPROG_WORKERS", None)
             else:
