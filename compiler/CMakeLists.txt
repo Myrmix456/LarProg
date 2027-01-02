@@ -96,9 +96,11 @@ ${Python3_EXECUTABLE}
 " NEWLINE_STYLE UNIX)
 # Zig emits a temporary absolute object path in Windows CodeView records
 # even with -g0. Give Clang a stable logical object name at compile time.
+# Prebuilt COFF objects also need a deterministic timestamp instead
+# of the wall clock value used by incremental Microsoft linkers.
 set(object_flags "")
 if(WIN32)
- set(object_flags -Xclang "-object-file-name=larprog-host")
+ set(object_flags -mno-incremental-linker-compatible -Xclang "-object-file-name=larprog-host")
 endif()
 set(host_object "${support}/host.o")
 add_custom_command(OUTPUT "${host_object}"
@@ -113,7 +115,7 @@ foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net 
  set(obj "${support}/${name}.o")
  set(flags "")
  if(WIN32)
-  list(APPEND flags -Xclang "-object-file-name=larprog-${name}")
+  list(APPEND flags -mno-incremental-linker-compatible -Xclang "-object-file-name=larprog-${name}")
  endif()
  if(name STREQUAL "freestanding")
   list(APPEND flags -ffreestanding -fno-sanitize=all -fno-stack-protector)
