@@ -120,7 +120,13 @@ static void release_bytes(int64_t bytes) {
 }
 
 typedef struct {
+#if defined(_MSC_VER) && !defined(__clang__)
+  // MSVC's C headers do not expose max_align_t. The supported Windows
+  // x64 CRT supplies 16-byte alignment.
+  __declspec(align(16)) size_t total;
+#else
   _Alignas(max_align_t) size_t total;
+#endif
   // Keep the 16-byte alignment supplied by the x64 Windows CRT even when
   // the compiler's max_align_t has only 8-byte alignment.
   size_t padding;
