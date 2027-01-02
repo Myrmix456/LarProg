@@ -415,14 +415,14 @@ int main(int argc, char **argv) {
     if ((libs.sqlite || libs.gui || libs.gpu) && !win) args[n++] = "-ldl";
     if ((threads || sync || net || libs.stream || libs.sqlite) && !win)
       args[n++] = "-pthread";
-#if defined(_WIN32) && !defined(USE_ZIG)
-    // Match the MSVC bootstrap flags for the portable CRT calls in std.
-    if (platform || text)
-      args[n++] = "-D_CRT_SECURE_NO_WARNINGS";
-#endif
     if (threads || libs.aio) platform = true;
     if (platform || text || sync || net || libs.aio || libs.http || libs.gui ||
         libs.stream || libs.gpu) memory = true;
+#if defined(_WIN32) && !defined(USE_ZIG)
+    // Match the MSVC bootstrap flags for the portable CRT calls in std.
+    if (memory)
+      args[n++] = "-D_CRT_SECURE_NO_WARNINGS";
+#endif
     if (platform)
       args[n++] = ROOT_PATH "/std/platform.c";
     if (memory)
