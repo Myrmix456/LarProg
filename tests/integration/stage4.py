@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from provenance import identify
+from provenance import identify, object_inventory
 
 
 def digest(data):
@@ -143,6 +143,11 @@ if __name__ == "__main__":
             raise AssertionError("second build still references the original tree")
         if not Path(paths[7]).resolve().is_relative_to(build):
             raise AssertionError("second build reused original support objects")
+        rebuilt = object_inventory(Path(paths[7]), identity["compiler"])
+        if rebuilt != identity["objects"]:
+            names = sorted(k for k in rebuilt.keys() | identity["objects"].keys()
+                           if rebuilt.get(k) != identity["objects"].get(k))
+            raise AssertionError(f"runtime objects differ across independent builds: {names}")
         print("Checking original tree", flush=True)
         result = verify(installed, manifest, work, artifacts, baseline)
         print("Checking independent tree", flush=True)

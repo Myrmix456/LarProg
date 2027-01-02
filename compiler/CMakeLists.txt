@@ -94,9 +94,15 @@ $<CONFIG>
 ${support}
 ${Python3_EXECUTABLE}
 " NEWLINE_STYLE UNIX)
+# Zig emits a temporary absolute object path in Windows CodeView records
+# even with -g0. Give Clang a stable logical object name at compile time.
+set(object_flags "")
+if(WIN32)
+ set(object_flags -Xclang "-object-file-name=larprog-host")
+endif()
 set(host_object "${support}/host.o")
 add_custom_command(OUTPUT "${host_object}"
-    COMMAND ${tool} -O2 -g0 -DHAS_ZIG=${zig} -c "${CMAKE_CURRENT_SOURCE_DIR}/src/driver/host.c" -o "${host_object}"
+    COMMAND ${tool} -O2 -g0 ${object_flags} -DHAS_ZIG=${zig} -c "${CMAKE_CURRENT_SOURCE_DIR}/src/driver/host.c" -o "${host_object}"
     DEPENDS src/driver/host.c src/driver/process.h include/lp_paths.h VERBATIM)
 # Compile the native ABI once. Subsequent host builds consume objects,
 # including both parts of the self-hosted compiler.
@@ -106,14 +112,24 @@ foreach(unit std/platform std/mem std/string std/io std/thread std/sync std/net 
  get_filename_component(name "${unit}" NAME)
  set(obj "${support}/${name}.o")
  set(flags "")
+ if(WIN32)
+  list(APPEND flags -Xclang "-object-file-name=larprog-${name}")
+ endif()
  if(name STREQUAL "freestanding")
-  set(flags -ffreestanding -fno-sanitize=all -fno-stack-protector)
+  list(APPEND flags -ffreestanding -fno-sanitize=all -fno-stack-protector)
  endif()
  add_custom_command(OUTPUT "${obj}"
     COMMAND ${tool} -O2 -g0 ${flags} -c "${PROJECT_SOURCE_DIR}/${unit}.c" -o "${obj}"
     DEPENDS "${PROJECT_SOURCE_DIR}/${unit}.c" include/utf8.h include/lp_paths.h ../std/locks.h ../std/aio.h ../std/http.h ../std/budget.h VERBATIM)
  list(APPEND runtime_objects "${obj}")
 endforeach()
+# Derive the preview inventory from the same targets used in this build.
+set(sdk_inventory "larc ${PROJECT_VERSION}\n")
+foreach(obj IN LISTS runtime_objects host_object)
+ get_filename_component(filename "${obj}" NAME)
+ string(APPEND sdk_inventory "${filename}\n")
+endforeach()
+file(GENERATE OUTPUT "${stages}/sdk-objects.txt" CONTENT "${sdk_inventory}" NEWLINE_STYLE UNIX)
 set(driver_source "${PROJECT_SOURCE_DIR}/bootstrap/larc.larp")
 set(first_driver "${stages}/one/larc${CMAKE_EXECUTABLE_SUFFIX}")
 set(first_checker "${stages}/one/larc-check${CMAKE_EXECUTABLE_SUFFIX}")

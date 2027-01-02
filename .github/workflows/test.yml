@@ -123,6 +123,8 @@ jobs:
         if: runner.os == 'Windows'
         run: cmake -S . -B build -A x64 -DLP_CC="C:/Program Files/LLVM/bin/clang.exe"
       - run: cmake --build build --config ${{ matrix.config }} --parallel 3
+      - name: Check preview object inventory rules
+        run: python tests/unit/sdk_inventory.py
       - name: Run reference and integration suites
         run: ctest --test-dir build -C ${{ matrix.config }} -E "^bootstrap/stage4$" -j 3 --output-on-failure
       - name: Measure native ARM64 loops

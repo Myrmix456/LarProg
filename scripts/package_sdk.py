@@ -49,8 +49,10 @@ def build(driver, output, report):
             shutil.copy2(pair / (name + driver.suffix), dest)
         support = payload / "support"
         support.mkdir()
-        for obj in Path(paths[7]).glob("*.o"):
-            shutil.copyfile(obj, support / obj.name)
+        for key, expected in identity["objects"].items():
+            shutil.copyfile(Path(paths[7]) / Path(key).name, payload / key)
+            if digest(payload / key) != expected:
+                raise ValueError("runtime object changed during packaging: " + key)
         for folder in ("std", "runtime", "bootstrap", "compiler/include", "scripts"):
             for path in (ROOT / folder).rglob("*"):
                 if path.suffix in {".c", ".h", ".larp", ".md", ".py"}:

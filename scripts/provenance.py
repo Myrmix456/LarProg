@@ -28,6 +28,17 @@ def clean_revision():
                            text=True, timeout=30).strip()
 
 
+def object_inventory(support, compiler):
+    lines = (support.parent / "sdk-objects.txt").read_text(encoding="utf8").splitlines()
+    if not lines or lines[0] != compiler:
+        raise ValueError("CMake version does not match the compiler")
+    expected = lines[1:]
+    actual = sorted(path.name for path in support.glob("*.o"))
+    if not expected or sorted(expected) != actual:
+        raise ValueError(f"runtime object inventory mismatch: expected {sorted(expected)}, got {actual}")
+    return {"support/" + name: digest(support / name) for name in actual}
+
+
 def identify(driver):
     paths = driver.with_name("larc.paths").read_text(encoding="utf8").splitlines()
     if (len(paths) != 9 or paths[0] != "LarProgPaths1" or paths[6] == "BinarySDK"
@@ -41,9 +52,7 @@ def identify(driver):
                 for tool in (seed, driver)]
     if not versions[0].startswith("larc ") or versions[0] != versions[1]:
         raise ValueError("compiler version mismatch between seed and self-hosted driver")
-    objects = {"support/" + path.name: digest(path) for path in support.glob("*.o")}
-    if not objects:
-        raise ValueError("no runtime objects found")
+    objects = object_inventory(support, versions[0])
     return dict(revision=clean_revision(), platform=host(), backend=kind, version=version,
                 compiler=versions[0], objects=objects,
                 installer_sha256=digest(ROOT / "scripts/install_sdk.py"))

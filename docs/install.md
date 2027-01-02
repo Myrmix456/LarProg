@@ -9,7 +9,10 @@ SDK and MSVC linker environment. Linux builds require a native linker and libc.
 
 Stage 4 records the clean source revision, target host, compiler and
 backend versions, installer digest and support object digests. Both drivers
-must agree on the version. An exported or modified tree can run the
+and CMake must agree on the version. The build generates
+`sdk-objects.txt` from its runtime targets. Both Stage 4 trees must have
+exactly those objects with matching SHA-256 digests. If you have stale
+objects from an older checkout, configure a new build directory. An exported or modified tree can run the
 verification suite but its report cannot be packaged as a verified preview.
 Regenerate older reports before packaging. The installer cross-checks this
 identity against the preview manifest. This checks consistency within the
