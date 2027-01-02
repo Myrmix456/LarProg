@@ -5,6 +5,31 @@ permissions:
   contents: read
 
 jobs:
+  runtime-stress:
+    name: Hosted runtime stress (${{ matrix.sanitizer }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [thread, "address,undefined"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Race cancellation, channel closure and task record reuse
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          clang -std=c17 -pthread -O1 -g -fno-omit-frame-pointer \
+            -fsanitize=${{ matrix.sanitizer }} tests/unit/runtime_stress.c \
+            std/thread.c std/platform.c std/sync.c std/mem.c std/string.c -o runtime-stress
+          for n in 1 4 8; do
+            for limit in 0 2097152; do
+              echo "workers=$n memory=$limit"
+              LARPROG_WORKERS=$n LARPROG_MEMORY_BYTES=$limit timeout 60s ./runtime-stress
+            done
+          done
+
   arrays:
     name: Linux array benchmarks
     if: github.event_name == 'push'

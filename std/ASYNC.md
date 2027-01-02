@@ -12,6 +12,14 @@ load falls to one handle per four buckets. Resizing keeps task addresses
 stable, including active waits. A failed resize leaves the current index
 usable. Retained futures still occupy memory until collected or drained.
 
+With no hard memory limit, nested forks and large sets of live tasks
+can share pages of 16 task records. The registry switches external
+submissions to pages at 256 live tasks and back at 128. Empty pages
+are released immediately. A retained task can pin the remaining slots
+on its page. With a byte limit each record is charged individually.
+The scheduler avoids sending another wakeup when queued work already
+covers all idle workers.
+
 Only the owner of an individual join or the current group drain may wait
 for a result. Completion and cancellation of queued work wake that waiter
 directly. Requesting cancellation of a running job does not publish an

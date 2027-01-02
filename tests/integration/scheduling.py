@@ -85,11 +85,13 @@ task main() -> i64 {
     # indexes repeatedly grow, shrink and return to inline storage.
     run("""
 use std.async;
+use std.resources;
 task identity(n: i64) -> i64 { give n; }
 task check() -> Result[i64, text] {
     vary groups = heap[async::Group](4097);
     vary jobs = heap[async::Future](4097);
     vary round = 0;
+    bind baseline = resources::memory_used();
     cycle round < 3 {
         vary i = 0;
         cycle i < len(groups) {
@@ -108,6 +110,8 @@ task check() -> Result[i64, text] {
             match async::finish(groups[slot]) { Ok(n) { give Err("stale group"); } Err(msg) {} }
             i <- i + 1;
         }
+        bind live = resources::memory_used() - baseline;
+        when live != 0 { give Err("retained vacant task storage"); }
         round <- round + 1;
     }
     give Ok(round);

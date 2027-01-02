@@ -1,6 +1,7 @@
 #include "locks.h"
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
 #include "budget.h"
 #ifdef _WIN32
 #include <process.h>
@@ -239,6 +240,7 @@ typedef struct Task {
   int64_t argument, result;
   int64_t (*fn)(int64_t);
   Queue *queue;
+  struct TaskPage *page;
   unsigned char done, joining, skipped, resume;
   atomic_int requested;
 } Task;
@@ -323,8 +325,9 @@ int64_t larstd_reschedule(int64_t state) {
 // that publishes the previous result, without an extra lock handoff.
 static void execute_task(Task *t, int inherit) {
   leave();
-  void *mark = lp_mark();
-  int64_t outer = lp_task_id();
+  // Only nested dispatch has an enclosing region or identity to save.
+  void *mark = running ? lp_mark() : NULL;
+  int64_t outer = running ? lp_task_id() : 0;
   WaitNode *outer_caller = caller;
   caller = &t->wait;
   Task *outer_task = running;
@@ -343,7 +346,7 @@ static void execute_task(Task *t, int inherit) {
     if (!atomic_load_explicit(&t->requested, memory_order_acquire)) {
       // FIFO behind existing external work, even on a one-worker pool.
       enqueue(&queues[POOL], t);
-      if (workers > busy) signal_work();
+      if (queued <= workers - busy) signal_work();
       return;
     }
     t->skipped = 1;
@@ -380,6 +383,7 @@ static _Thread_local unsigned cursor, burst;
 // continuous local submission. An idle worker scans every queue before sleep.
 static Task *take_work(void) {
   if (!queued) return NULL;
+  if (queues[POOL].first && workers == 1 && !local_queue->last) return queues[POOL].first;
   if (local_queue->last && burst < 8) {
     ++burst;
     return local_queue->last;
@@ -387,7 +391,7 @@ static Task *take_work(void) {
   burst = 0;
   for (unsigned n = 0; n <= workers; ++n) {
     Queue *q = &queues[cursor == workers ? POOL : cursor];
-    cursor = (cursor + 1) % (workers + 1);
+    cursor = cursor == workers ? 0 : cursor + 1;
     if (q->first) return q->first;
   }
   return NULL;
@@ -477,21 +481,96 @@ int64_t larstd_group(void) {
   return id;
 }
 
+// The registry lock also protects page membership. Full pages leave the
+// available list. A sparse tail can pin at most 16 slots per retained job.
+// With a hard byte limit use exact allocations so free space stays fungible.
+enum { PAGE_TASKS = 16 };
+typedef struct TaskPage {
+  struct TaskPage *next, *prev;
+  Task *available;
+  unsigned live;
+  Task slots[PAGE_TASKS];
+} TaskPage;
+static TaskPage *pages;
+// An approximate hint is sufficient: the actual choice is protected by
+// the registry and either representation can coexist with the other.
+static atomic_int bulk_tasks;
+
+static void unlink_page(TaskPage *p) {
+  if (p->prev) p->prev->next = p->next;
+  else pages = p->next;
+  if (p->next) p->next->prev = p->prev;
+}
+
+static void link_page(TaskPage *p) {
+  p->prev = NULL;
+  p->next = pages;
+  if (pages) pages->prev = p;
+  pages = p;
+}
+
+static Task *claim_task(void) {
+  if (!pages) {
+    if (larstd_memory_limit() || larstd_memory_pressure())
+      return lp_calloc(1, sizeof(Task));
+    TaskPage *fresh = lp_malloc(sizeof *fresh);
+    if (!fresh) return lp_calloc(1, sizeof(Task));
+    fresh->live = 0;
+    fresh->available = NULL;
+    for (unsigned i = PAGE_TASKS; i--;) {
+      fresh->slots[i].next = fresh->available;
+      fresh->available = &fresh->slots[i];
+    }
+    link_page(fresh);
+  }
+  TaskPage *p = pages;
+  Task *t = p->available;
+  p->available = t->next;
+  if (++p->live == PAGE_TASKS) unlink_page(p);
+  memset(t, 0, sizeof *t);
+  t->page = p;
+  return t;
+}
+
+static void retire_task(Task *t) {
+  TaskPage *p = t->page;
+  if (!p) { lp_free(t); return; }
+  if (p->live == PAGE_TASKS) link_page(p);
+  t->next = p->available;
+  p->available = t;
+  if (!--p->live) {
+    unlink_page(p);
+    lp_free(p);
+  }
+}
+
 static int64_t schedule(int64_t fn, int64_t argument, int64_t group, int forked) {
-  Task *t = lp_calloc(1, sizeof *t);
-  if (!t) return 0;
+  Task *t;
+  // Nested forks fan out from competing workers. Share their page
+  // immediately rather than making each contend on the byte counter.
+  int bulk = (running && forked) || atomic_load_explicit(&bulk_tasks, memory_order_relaxed);
+  if (bulk) {
+    enter();
+    t = claim_task();
+    if (!t) { leave(); return 0; }
+  } else {
+    t = lp_calloc(1, sizeof *t);
+    if (!t) return 0;
+  }
   atomic_init(&t->requested, 0);
   t->fn = (int64_t (*)(int64_t))(uintptr_t)fn;
   t->argument = argument;
-  enter();
+  if (!bulk) enter();
   Group *g = group ? (Group *)*find_slot(&groups, group) : NULL;
   int64_t id = group && (!g || g->sealed) ? 0 : -next_id();
   if (!id || ((!running || forked) && !ensure_worker())) {
+    retire_task(t);
     leave();
-    lp_free(t);
     return 0;
   }
   publish(&tasks, &t->entry, id);
+  if (tasks.count == INITIAL_BUCKETS && !larstd_memory_limit())
+    atomic_store_explicit(&bulk_tasks, 1, memory_order_relaxed);
   if (g) {
     t->group = g;
     t->older = g->members;
@@ -507,7 +586,7 @@ static int64_t schedule(int64_t fn, int64_t argument, int64_t group, int forked)
     enqueue(local_queue ? local_queue : &queues[POOL], t);
     // Completion waiters cannot make progress until a task finishes. Wake
     // just one idle worker instead of broadcasting to the entire registry.
-    if (workers > busy) signal_work();
+    if (queued <= workers - busy) signal_work();
   }
   leave();
   return id;
@@ -580,13 +659,15 @@ int64_t larstd_finish_group(int64_t id) {
     help_or_wait(t);
   }
   unpublish(&groups, &g->entry);
-  for (Task *t = g->members; t; t = t->older) unpublish(&tasks, &t->entry);
-  leave();
   while (g->members) {
     Task *t = g->members;
     g->members = t->older;
-    lp_free(t);
+    unpublish(&tasks, &t->entry);
+    retire_task(t);
   }
+  if (tasks.count < INITIAL_BUCKETS / 2)
+    atomic_store_explicit(&bulk_tasks, 0, memory_order_relaxed);
+  leave();
   lp_free(g);
   return count;
 }
@@ -625,8 +706,15 @@ static int64_t future_status(int64_t id, int64_t *result) {
     else t->group->members = t->older;
     if (t->older) t->older->newer = t->newer;
   }
-  leave();
-  lp_free(t);
+  if (tasks.count == INITIAL_BUCKETS / 2)
+    atomic_store_explicit(&bulk_tasks, 0, memory_order_relaxed);
+  if (t->page) {
+    retire_task(t);
+    leave();
+  } else {
+    leave();
+    lp_free(t);
+  }
   return skipped ? -2 : 1;
 }
 
