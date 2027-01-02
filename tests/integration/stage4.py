@@ -8,6 +8,9 @@ import subprocess as sp
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from provenance import identify
+
 
 def digest(data):
     return sha256(data).hexdigest()
@@ -127,6 +130,7 @@ if __name__ == "__main__":
     cmake, config, *options = sys.argv[3:]
     report = manifest.with_name("stage4.json")
     report.unlink(missing_ok=True)
+    identity = identify(installed)
     artifacts = {}
     baseline = {}
     with tempfile.TemporaryDirectory(dir=".") as scratch, tempfile.TemporaryDirectory() as other:
@@ -145,6 +149,9 @@ if __name__ == "__main__":
         verify(second, second_plan, folder, artifacts, baseline)
         result["independent_builds"] = 2
         result["platform"] = sys.platform
+    if identify(installed) != identity:
+        raise RuntimeError("Stage 4 inputs changed during verification")
+    result["provenance"] = identity
     for suite, checks in result["optional_checks"].items():
         for name, status in checks.items():
             print(f"{suite} {name}: {status}")

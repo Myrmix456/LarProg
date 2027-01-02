@@ -47,7 +47,21 @@ with tempfile.TemporaryDirectory() as temp:
     tamper(original, "install")
     tamper(installer, "install")
     if metadata["stage4"]:
-        tamper(work / "source/stage4.json", "install")
+        report = work / "source/stage4.json"
+        tamper(report, "install")
+        # A rehashed report from another build must still be rejected.
+        manifest = work / "source/manifest.json"
+        raw_report, raw_manifest = report.read_bytes(), manifest.read_bytes()
+        for key in ("revision", "compiler", "version", "platform", "installer_sha256", "objects"):
+            evidence = json.loads(raw_report)
+            evidence["provenance"][key] = {} if key == "objects" else "wrong"
+            report.write_bytes(json.dumps(evidence).encode())
+            altered = dict(metadata, report_sha256=hashlib.sha256(report.read_bytes()).hexdigest())
+            manifest.write_bytes(json.dumps(altered).encode())
+            setup("install", first, True)
+            assert not first.exists()
+        report.write_bytes(raw_report)
+        manifest.write_bytes(raw_manifest)
     run(sys.executable, "-I", installer, "install", first, "--backend", work / "missing", fail=True)
     assert not first.exists()
     setup("install", first)
@@ -58,6 +72,7 @@ with tempfile.TemporaryDirectory() as temp:
     setup("remove", second)
     assert not second.exists()
     driver = first / "bin" / ("larc.exe" if os.name == "nt" else "larc")
+    assert run(driver, "--version").stdout.decode().strip() == metadata["compiler"]
     src = work / "hello.larp"
     src.write_text('use std.math; task main() -> i64 { show math::max(41,42); give 0; }')
     assert run(driver, "run", src).stdout.strip() == b"42"

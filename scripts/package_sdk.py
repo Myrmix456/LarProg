@@ -9,23 +9,18 @@ import tempfile
 import zipfile
 
 from install_sdk import digest, host, inventory
+from provenance import identify
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def build(driver, output, report):
     paths = driver.with_name("larc.paths").read_text(encoding="utf8").splitlines()
-    if len(paths) != 9 or paths[0] != "LarProgPaths1" or paths[6] == "BinarySDK":
-        raise ValueError("package from a source build with a complete LarProgPaths1")
-    if Path(paths[1]).resolve() != ROOT:
-        raise ValueError("driver belongs to another source tree")
-    revision = sp.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    if sp.check_output(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ROOT):
+    identity = identify(driver)
+    revision = identity["revision"]
+    if not revision:
         raise ValueError("commit or isolate local changes before packaging a revision")
-    backend = Path(paths[2])
-    kind = "zig" if backend.stem == "zig" else "clang"
-    version = sp.check_output([backend, "version" if kind == "zig" else "--version"],
-                              text=True).splitlines()[0]
+    kind, version = identity["backend"], identity["version"]
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temp:
         work = Path(temp)
@@ -41,6 +36,8 @@ def build(driver, output, report):
             data = json.loads(report.read_text(encoding="utf8"))
             plan = Path(paths[7]).parent / "tests.txt"
             tests = [block.splitlines()[0] for block in plan.read_text(encoding="utf8").strip().split("\n\n")]
+            if data.get("provenance") != identity:
+                raise ValueError("Stage 4 provenance does not match this build")
             if (data["platform"] != sys.platform or set(tests) != set(data["tests"])
                     or len(tests) != len(data["tests"])
                     or data["independent_builds"] != 2 or data["artifacts"] != artifacts
@@ -65,9 +62,13 @@ def build(driver, output, report):
         shutil.copyfile(ROOT / "tests/sdk.py", bundle / "verify_sdk.py")
         shutil.copyfile(ROOT / "docs/install.md", bundle / "README.md")
         metadata = dict(platform=host(), backend=kind, version=version, revision=revision,
-                        stage4=bool(report), files=inventory(payload),
+                        stage4=bool(report), compiler=identity["compiler"], files=inventory(payload),
                         installer_sha256=digest(bundle / "install.py"),
-                        report_sha256=digest(report) if report else None)
+                        report_sha256=digest(bundle / "stage4.json") if report else None)
+        if identify(driver) != identity:
+            raise ValueError("build changed while packaging")
+        if report and json.loads((bundle / "stage4.json").read_bytes()) != data:
+            raise ValueError("Stage 4 report changed while packaging")
         (bundle / "manifest.json").write_bytes(json.dumps(metadata, indent=2, sort_keys=True).encode())
         name = f"larprog-preview-{revision[:12]}-{host()}.zip"
         with zipfile.ZipFile(work / name, "w") as archive:

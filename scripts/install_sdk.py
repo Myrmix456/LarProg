@@ -69,7 +69,15 @@ def manifest(source):
         check_path(report)
         if metadata["report_sha256"] != digest(report):
             raise ValueError("Stage 4 checksum mismatch")
-        artifact = json.loads(report.read_text(encoding="utf8"))["artifacts"]
+        evidence = json.loads(report.read_text(encoding="utf8"))
+        identity = evidence.get("provenance", {})
+        for key in ("platform", "revision", "backend", "version", "compiler", "installer_sha256"):
+            if not metadata.get(key) or metadata[key] != identity.get(key):
+                raise ValueError("Stage 4 provenance mismatch: " + key)
+        objects = {k: v for k, v in metadata["files"].items() if k.startswith("support/")}
+        if not objects or identity.get("objects") != objects:
+            raise ValueError("Stage 4 runtime mismatch")
+        artifact = evidence["artifacts"]
         for name in ("larc", "larc-check"):
             binary = name + (".exe" if os.name == "nt" else "")
             if metadata["files"]["bin/" + binary] != artifact[binary]:

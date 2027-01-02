@@ -7,6 +7,14 @@ and the backend listed in manifest.json. The installer checks its version.
 Zig and Clang are external dependencies. Windows Clang requires the Windows
 SDK and MSVC linker environment. Linux builds require a native linker and libc.
 
+Stage 4 records the clean source revision, target host, compiler and
+backend versions, installer digest and support object digests. Both drivers
+must agree on the version. An exported or modified tree can run the
+verification suite but its report cannot be packaged as a verified preview.
+Regenerate older reports before packaging. The installer cross-checks this
+identity against the preview manifest. This checks consistency within the
+bundle. Authenticity still requires a trusted digest or signature.
+
 Verify the archive SHA-256 against the trusted build output before extraction.
 Use Get-FileHash on Windows or sha256sum on Linux. An adjacent checksum alone
 cannot establish who produced the archive.
